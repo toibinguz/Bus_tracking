@@ -9,9 +9,9 @@
   "flow_remaining_month": 0,
   "incident_daily_budget": 80,
   "incident_monthly_limit": 2500,
-  "incident_used_today": 2,
-  "incident_used_month": 2140,
-  "incident_remaining_today": 78,
-  "incident_remaining_month": 360,
-  "last_updated": "2026-11-29 05:11:05"
+  "incident_used_today": 3,
+  "incident_used_month": 2141,
+  "incident_remaining_today": 77,
+  "incident_remaining_month": 359,
+  "last_updated": "2026-11-29 05:28:35"
 }
