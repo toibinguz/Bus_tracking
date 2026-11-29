@@ -1,4 +1,4 @@
-﻿# Đề cương báo cáo học phần Lưu trữ và xử lý dữ liệu lớn
+# Đề cương báo cáo học phần Lưu trữ và xử lý dữ liệu lớn
 
 **Tên đề tài đề xuất**
 
@@ -10,6 +10,9 @@ Báo cáo giúp một giảng viên hoặc sinh viên lần đầu tiếp xúc v
 
 Đi từ bài toán đến kiến trúc tổng thể, sau đó trình bày Batch, Speed và Serving theo các nhánh của luồng dữ liệu. Mỗi lớp cần xác định đầu vào, cách xử lý, dữ liệu được lưu, đầu ra và thành phần sử dụng đầu ra đó. Giải thích lựa chọn công nghệ tại bước sử dụng. Ví dụ cụ thể giúp làm rõ các bước khó hiểu. Các sơ đồ chi tiết phải nối được với sơ đồ tổng thể.
 
+**Giai đoạn hiện tại**
+
+Hoàn thiện các bản thảo thiết kế trong `ban-thao/`, tập trung vào cấu trúc, cơ chế, luồng dữ liệu và lý do lựa chọn kỹ thuật. Kết quả đo và biểu đồ thực nghiệm được lựa chọn sau khi các phần thiết kế được duyệt. Các tham số cấu hình cần thiết cho giải thích thiết kế được ghi rõ là cấu hình.
 ## 1. Bài toán dự báo thời gian xe buýt đến trạm
 
 ### 1.1. Mục tiêu và phạm vi ứng dụng
@@ -95,20 +98,7 @@ Dùng một ví dụ để giải thích ETA khi mới có ít lịch sử và k
 
 ## 6. Kết quả triển khai và đánh giá
 
-### 6.1. Kết quả lưu trữ và xử lý dữ liệu
-
-Trình bày quy mô dữ liệu đã tổ chức và một lần chạy thật trên HDFS/Spark. Chọn bảng rút gọn về đầu vào, sản phẩm, thời gian và môi trường chạy để người đọc hiểu hệ thống đã xử lý được gì. Giải thích đơn vị và phạm vi ngay cạnh kết quả.
-
-### 6.2. Kết quả phối hợp giữa các lớp Lambda
-
-Dùng phép thử yêu cầu ETA đầu tiên để kiểm tra việc sử dụng lịch sử do Speed tích lũy. Mô tả điều kiện thử và kết quả đối chiếu hai đặc trưng vận tốc với luồng nhận quan sát liên tục. Bổ sung kết quả đo phục vụ có điều kiện rõ ràng khi giúp đánh giá hệ thống đã triển khai.
-
-### 6.3. Kết quả giải quyết bài toán ETA
-
-Giới thiệu baseline đối chiếu, mẫu đánh giá, cách dựng nhãn qua trạm và ý nghĩa của sai số tuyệt đối trung bình tính bằng giây trước khi trình bày biểu đồ. So mô hình và baseline trên cùng tập mẫu. Chọn thêm kết quả theo số trạm còn lại hoặc một lượt xe trong phiên trực tiếp khi chúng giúp hiểu chất lượng dự báo. Ghi rõ thời điểm qua trạm được ước tính từ GPS.
-
-Mỗi kết quả phải truy về phép đo thực hiện từ ngày 29/11/2026 trở đi. Chọn số liệu giúp người đọc đánh giá một kết quả cụ thể và giải thích bằng ngôn ngữ đơn giản.
-
+Phần này được xây dựng ở giai đoạn sau, dựa trên cấu trúc và nội dung thiết kế đã hoàn thiện. Khi đó nhóm quyết định cần số liệu và biểu đồ nào để thể hiện quy mô lưu trữ/xử lý, mức hoàn thiện của hệ thống và chất lượng giải quyết bài toán ETA, cùng vị trí trình bày phù hợp.
 ## 7. Kết luận và đóng góp của nhóm
 
 Tổng hợp hệ thống đã xây dựng theo ba lớp Lambda, kết quả về lưu trữ/xử lý dữ liệu và mức đáp ứng bài toán ETA. Nêu đóng góp thực tế của các thành viên. Đưa tài liệu tham khảo đã sử dụng vào cuối báo cáo.
