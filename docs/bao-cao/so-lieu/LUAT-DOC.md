@@ -1,6 +1,6 @@
 # LUẬT ĐỌC SỐ — bắt buộc cho AI viết báo cáo
 
-Sinh tự động 2026-11-29T19:19:37+07:00 từ `build_claims.py`. **Không sửa tay.**
+Sinh tự động 2026-11-29T20:17:54+07:00 từ `build_claims.py`. **Không sửa tay.**
 
 ## 0. Một nguồn sự thật duy nhất
 

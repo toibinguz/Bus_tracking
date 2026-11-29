@@ -1,6 +1,6 @@
 # Sổ nhận định — claims chống ảo giác
 
-Sinh tự động ngày 2026-11-29T19:19:37+07:00 từ `build_claims.py`. Tổng **6,218** claim / **48** artifact.
+Sinh tự động ngày 2026-11-29T20:17:54+07:00 từ `build_claims.py`. Tổng **6,218** claim / **48** artifact.
 
 - **Dùng được (fresh):** đo/đọc 29/11/2026 — trích được.
 - **Cấu hình (reference):** mô tả mô hình/phương pháp (đọc 29/11 từ `model.json`) — cấu hình, không phải kết quả đo.
@@ -722,14 +722,14 @@ Sinh tự động ngày 2026-11-29T19:19:37+07:00 từ `build_claims.py`. Tổng
 | p99 sec | 3.2386 | s | 96 | `p99_sec` |
 | mean sec | 0.1971 | s | 96 | `mean_sec` |
 | max sec | 3.3563 | s | 96 | `max_sec` |
-| calls | 192 |  |  | `by_route.17.calls` |
-| p50 sec | 0.08 | s | 192 | `by_route.17.p50_sec` |
-| calls | 192 |  |  | `by_route.19.calls` |
-| p50 sec | 0.0425 | s | 192 | `by_route.19.p50_sec` |
-| calls | 192 |  |  | `by_route.27.calls` |
-| p50 sec | 0.1789 | s | 192 | `by_route.27.p50_sec` |
-| calls | 192 |  |  | `by_route.32.calls` |
-| p50 sec | 0.1688 | s | 192 | `by_route.32.p50_sec` |
+| calls | 24 |  |  | `by_route.17.calls` |
+| p50 sec | 0.08 | s | 24 | `by_route.17.p50_sec` |
+| calls | 24 |  |  | `by_route.19.calls` |
+| p50 sec | 0.0425 | s | 24 | `by_route.19.p50_sec` |
+| calls | 24 |  |  | `by_route.27.calls` |
+| p50 sec | 0.1789 | s | 24 | `by_route.27.p50_sec` |
+| calls | 24 |  |  | `by_route.32.calls` |
+| p50 sec | 0.1688 | s | 24 | `by_route.32.p50_sec` |
 
 #### `speed-coverage.csv`
 

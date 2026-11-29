@@ -29,8 +29,8 @@ Ba đơn vị đếm phải tách bạch ngay từ đầu:
 - **một dòng dự báo ETA** — một lần hệ thống trả lời “xe X còn bao lâu tới trạm Y”.
 
 Một lượt qua trạm sinh ra **nhiều** dòng dự báo (mỗi chu kỳ hỏi lại một lần), còn một bản tin GPS
-chỉ là dữ liệu thô. Trộn ba đơn vị này là nguồn gốc của phần lớn lỗi diễn giải trong các hệ ETA,
-nên mọi bảng trong báo cáo đều ghi rõ đang đếm cái gì.
+chỉ là dữ liệu thô. Trộn ba đơn vị này là lỗi hay gặp khi đọc kết quả, nên mọi bảng trong báo
+cáo đều ghi rõ đang đếm cái gì.
 
 Phạm vi nhóm thực hiện: dữ liệu GPS của xe buýt Hà Nội trên **49 tuyến**, toàn bộ chức năng từ thu
 thập, lưu trữ, xử lý lịch sử, tính đặc trưng, huấn luyện mô hình đến trả ETA theo trạm. Sản phẩm
@@ -52,17 +52,25 @@ Hệ thống dùng bốn nguồn:
 - **Sự cố giao thông TomTom** — bản ghi sự cố theo thời điểm và vị trí, dùng làm ngữ cảnh cho
   baseline và mô hình.
 
-Một bản ghi GPS rút gọn (giá trị minh họa):
+Một bản ghi GPS thật, rút gọn trường (lấy từ `data/raw/2026-11-19/bus/batch_050048.jsonl`):
 
 ```json
-{"vehicle_id": …, "plate": …, "route_id": …, "lat": …, "lon": …, "speed": …,
- "direction": …, "current_station_id": …, "next_station_id": …,
- "device_update_time": …, "crawled_at": …, "quality_status": …}
+{"vehicle_id": 231968, "plate": "29B20547", "route_id": 2,
+ "lat": 20.950966, "lon": 105.74707, "speed": 0.0,
+ "direction": 1, "heading_deg": 233.89,
+ "current_station_id": 1470, "next_station_id": 1750,
+ "device_update_time": "2026-11-19T05:01:17+07:00",
+ "crawled_at": "2026-11-19T05:02:11+07:00",
+ "quality_status": "ACTIVE_VALID"}
 ```
 
-`device_update_time` là thời điểm thiết bị ghi nhận, `crawled_at` là thời điểm crawler nhận; chênh
-lệch hai trường là độ trễ thu. Trong ngày mẫu **2026-11-19**, nhánh GPS ghi **640.945** bản tin của
-**730** biển số trên **49** tuyến; nhánh sự cố ghi **18.719** bản ghi.
+Bản ghi cho biết xe nào (`vehicle_id`, `plate`), ở đâu (`lat`, `lon`), hướng nào (`direction`), gần
+trạm nào (`current_station_id`, `next_station_id`), thiết bị ghi lúc nào (`device_update_time`) và
+crawler nhận lúc nào (`crawled_at`); chênh lệch hai mốc là **độ trễ thu** (bản ghi này gần một
+phút).
+`quality_status` cho biết bản tin có dùng được không. Trường `speed` chỉ là tốc độ tức thời, không
+đủ để biết xe đang tiến hay đứng — Batch phải dựng lại quỹ đạo. Trong ngày mẫu **2026-11-19**, nhánh
+GPS ghi **640.945** bản tin của **730** biển số trên **49** tuyến; nhánh sự cố ghi **18.719** bản ghi.
 
 ### 1.3. Các yêu cầu lưu trữ và xử lý
 
@@ -159,13 +167,14 @@ flowchart LR
 | Kho trung chuyển Hugging Face | Lô JSONL thô theo ngày và loại | Crawler | Bước nhập Bronze |
 | HDFS (Bronze) | Lô thô bất biến, định danh theo nội dung | Bước nhập lô | Batch (Silver) |
 | Parquet (Silver/Gold) | Dữ liệu đã làm sạch, phân vùng theo tuyến/ngày; bảng đoạn và mẫu đặc trưng | Batch (Spark) | Batch, bước huấn luyện, phép đo |
-| SQLite phục vụ | Bảng thời gian từng đoạn đã tổng hợp | Batch | Serving |
-| SQLite speed view | Chuỗi quan sát gần đây theo xe | Speed worker | Serving |
+| SQLite phục vụ (`serving_bus_system.db`) | Hai nhóm bảng: **danh mục** (tuyến/chiều/trạm/hình tuyến, `canonical_*`) và **baseline** (`agg_segment_travel_times`) | Batch / khởi tạo dữ liệu | Batch, Serving |
+| SQLite speed view (`speed_view.db`) | Chuỗi quan sát gần đây theo xe | Speed worker | Serving |
 
 Công nghệ được chọn theo đúng chỗ dùng: **HDFS** giữ lịch sử phân tán và chịu lỗi; **Parquet** là
 định dạng cột để chỉ đọc cột/phân vùng cần; **Spark** chia công việc xử lý lịch sử trên cụm;
 **SQLite** ở máy chạy ứng dụng để Serving đọc nhanh bảng đã chuẩn bị, và ở chế độ WAL để worker
-ghi trong lúc Serving đọc.
+ghi trong lúc Serving đọc. Serving đọc **cùng một file `serving_bus_system.db`**: nhóm bảng danh mục
+để biết thứ tự trạm/hình tuyến, nhóm baseline để tra thời gian đoạn — không có DB danh mục riêng.
 
 ### 2.3. Cách nhóm áp dụng Lambda cho bài toán ETA
 
@@ -174,9 +183,10 @@ ghi trong lúc Serving đọc.
 trong cửa sổ 180 s và 300 s). Serving ghép lịch sử đó với bảng baseline của Batch và với vị trí
 xe tự truy vấn tại thời điểm hỏi.
 
-Hai tiến trình có lịch độc lập: worker Speed chạy nền liên tục kể cả khi không có ai xem, còn
-Serving chỉ khởi động khi có yêu cầu. Vì mỗi yêu cầu ETA cần vị trí mới nhất, Serving vẫn tự lấy
-GPS live cho tuyến đang xem thay vì chỉ dựa vào speed view. Hai nhánh cùng phục vụ một kết quả:
+Hai tiến trình có lịch độc lập: worker Speed chạy nền liên tục kể cả khi không có ai xem; Serving
+chạy trong tiến trình web, khởi động khi web mở và chỉ xử lý request khi có người hỏi. Vì mỗi yêu
+cầu ETA cần vị trí mới nhất, Serving vẫn tự lấy GPS live cho tuyến đang xem thay vì chỉ dựa vào
+speed view. Hai nhánh cùng phục vụ một kết quả:
 Batch cho biết “đoạn này thường mất bao lâu”, Speed cho biết “xe này đang chạy thế nào”, Serving
 kết hợp cả hai. Hình 1 đánh dấu ba khung tương ứng ba lớp và hai đường nạp lịch sử/GPS live vào
 Serving.
@@ -188,9 +198,10 @@ Serving.
 ### 3.1. Thu thập, chuyển lô và lưu dữ liệu gốc
 
 Crawler gom bản tin thành tệp JSONL theo ngày và theo loại, đặt dưới `data/raw/<ngày>/` trên đĩa
-local. Mỗi lô có định danh theo nội dung (băm SHA-256 của tệp), nhờ đó có thể tìm lại đúng đầu vào
-của một lần xử lý và chạy lại mà không sinh bản ghi trùng. Dữ liệu thô trải **40 ngày**, từ
-**2026-10-08** đến **2026-11-19**.
+local. Mỗi lô có `batch_id` băm từ **`(dataset, đường dẫn nguồn, hash nội dung)`**; đường dẫn object
+Bronze dùng riêng **`sha256=<hash nội dung>`**. Vì vậy cùng nội dung nhưng khác đường dẫn nguồn vẫn
+là hai lô khác nhau; nhập lại đúng một lô trỏ về cùng object, không tạo bản ghi trùng. Ở Silver,
+`event_id` mới là khóa khử trùng. Dữ liệu thô trải **40 ngày**, từ **2026-10-08** đến **2026-11-19**.
 
 Lô được đẩy lên kho trung chuyển Hugging Face, rồi nhập vào **Bronze trên HDFS**. Cây thư mục rút
 gọn:
@@ -201,8 +212,9 @@ data/raw/2026-11-19/
   incidents/batch_050048.jsonl
 ```
 
-Giữ dữ liệu gốc là để có thể xử lý lại khi logic làm sạch thay đổi: Bronze là bất biến, mọi bước
-sau đều dẫn xuất được từ đây.
+Trên HDFS, lô nằm ở `.../bronze/hf_raw/category=bus/sha256=<digest>/batch.jsonl`; giữ cả đường dẫn
+gốc và băm để truy vết. Dữ liệu gốc là để có thể xử lý lại khi logic làm sạch thay đổi: Bronze là
+bất biến, mọi bước sau đều dẫn xuất được từ đây.
 
 ### 3.2. Làm sạch và xây dựng dữ liệu hành trình Silver
 
@@ -213,7 +225,7 @@ tổng hợp thành hai đầu ra Gold: bảng thời gian từng đoạn và m�
 ~~~mermaid
 flowchart LR
     B["Bronze: JSONL theo ngày"] --> V["Kiểm tra trường & chất lượng"]
-    V --> D["Khử trùng (biển, thời điểm)"]
+    V --> D["Khử trùng theo event_id"]
     D --> J["Nhóm theo xe / hành trình"]
     J --> P["Chiếu GPS lên hình tuyến"]
     P --> S["Silver Parquet (tuyến × ngày)"]
@@ -226,13 +238,37 @@ flowchart LR
     F --> M["Huấn luyện mô hình"]
 ~~~
 
-Spark chia công việc theo lô và theo phân vùng, nhưng vẫn giữ các quan sát của một hành trình đi
-cùng nhau: sau khi khử trùng và sắp xếp theo xe/thời gian, bước chiếu mới chạy trên từng nhóm
-hành trình. Nhờ vậy một hành trình không bị cắt sang hai máy khác nhau.
+Batch biến một bản tin GPS thành một dòng Silver theo bốn ý; giải thích bằng dữ liệu trước, tên hàm
+để ở cuối mục.
 
-Bản ghi Silver mang khóa xử lý (xe, thời điểm quan sát), tọa độ, mã tuyến và kết quả chiếu lên
-hình tuyến. Parquet được tổ chức theo **tuyến × ngày**, phù hợp với nhu cầu chọn cột (vĩ độ, kinh
-độ, thời điểm) và chọn phạm vi (một tuyến, một ngày) ở bước sau, thay vì đọc cả bản ghi.
+**1. Kiểm tra và chuẩn hóa.** Bản tin phải có toạ độ hợp lệ, thời gian thiết bị có múi giờ và đủ
+trường định danh. Bản ghi thiếu/sai bị loại ngay, không đi tiếp.
+
+**2. Bỏ bản ghi trùng.** Cùng một xe, cùng thời điểm, cùng toạ độ là cùng một quan sát; nếu nó xuất
+hiện ở hai lô, chỉ giữ một và ghi lại cả hai lô nguồn.
+
+**3. Gom thành hành trình.** Các quan sát của một xe được sắp theo thời gian. Chỉ khi hai bản tin
+cách nhau quá **300 s** mới coi là hành trình mới (xe mất tín hiệu); không cắt theo nửa đêm, nên
+một chuyến qua nhiều giờ vẫn liền mạch.
+
+**4. Chiếu lên hình tuyến.** Mỗi tuyến có một đường polyline. Chiếu một điểm GPS lên đường đó cho
+biết điểm nằm **cách đầu tuyến bao nhiêu mét** (`s_bus_m`) và **lệch ngang bao nhiêu**
+(`cross_track_m`). Hai vị trí liên tiếp cho biết xe đã đi được bao xa (`Δs`); `Δs/Δt` là vận tốc.
+
+Ví dụ minh họa với bản ghi ở mục 1.2 (giá trị chiếu là giả định): giả sử bản ghi được chiếu
+`s_bus_m = 4.300 m`; bản tin kế tiếp cách 30 s có `s_bus_m = 4.500 m`. Khi đó `Δs = 200 m`,
+`Δt = 30 s`, vận tốc dẫn xuất = 200/30·3,6 = 24 km/h. Nếu `Δs` âm quá 20 m (nhiễu GPS) hoặc vận
+tốc vượt 80 km/h, Batch để trống vận tốc thay vì ghi giá trị sai.
+
+Kết quả là một dòng Silver gồm định danh sự kiện, tuyến, xe, thời điểm thiết bị, hướng, toạ độ,
+`s_bus_m`, `cross_track_m`, vận tốc dẫn xuất. Parquet ghi theo **tuyến × ngày** để bước sau chỉ đọc
+cột/phân vùng cần.
+
+*Cách hiện thực (tra code, không cần để hiểu luồng):* `canonical_event_id` dựng khóa sự kiện;
+`merge_bus` gộp lô nguồn; `iter_vehicle_sessions` cắt phiên theo `STALE_DELTA_T_MAX_SEC`;
+`project_vehicle_session` chiếu HMM và tính `derived_speed_kmh`. Khóa sắp xếp là
+`(route_id, vehicle_id, observed_ms, event_id)` nhưng **partitioner chỉ dùng `route_id + vehicle_id`**,
+nên mọi quan sát của một xe vào cùng một phân vùng; nhờ vậy một hành trình không bị cắt sang hai máy.
 
 ### 3.3. Tổng hợp Gold và chuẩn bị dữ liệu dự báo
 
@@ -240,14 +276,25 @@ Từ Silver, Batch suy ra thời điểm xe qua trạm, tính thời gian đi t�
 theo tuyến, chiều, loại ngày và khung giờ. Baseline là thống kê lịch sử: mỗi ô cho biết một đoạn
 đường thường mất bao lâu.
 
-Song song, Batch tạo **mẫu đặc trưng** cùng nhãn ETA. Nguyên tắc là chỉ dùng thông tin đã có tại
-thời điểm dự báo; nhãn là thời gian thực còn lại tới trạm. Dữ liệu được chia theo thời gian thành
-phần huấn luyện và phần đánh giá, không trộn ngẫu nhiên. Các nhóm đặc trưng gồm vị trí tương đối
-trên tuyến, khoảng cách còn lại, vận tốc trượt 180 s/300 s, giờ/ngày và ngữ cảnh sự cố.
+Song song, Batch tạo **mẫu đặc trưng** cùng nhãn ETA. Nhãn là thời gian thực còn lại tới trạm:
+`eta_seconds = crossing_epoch − as_of`, trong đó `crossing_epoch` là lúc `s_bus_m` vượt qua vị trí
+trạm đích trên hình tuyến. Thời gian từng đoạn là hiệu hai lần qua trạm liên tiếp; gom theo
+tuyến/chiều/loại ngày/khung giờ/quality tier cho `tt_p50_sec` của baseline.
 
-Mô hình ETA không thay baseline mà **hiệu chỉnh** nó: baseline cho mức nền theo đoạn đường, mô
-hình điều chỉnh theo trạng thái xe và điều kiện thời điểm. Đầu ra Batch vì thế có hai dạng: bảng
+Mẫu đặc trưng dùng **tên cột thật** (`modules/eta/features/causal_eta.py`): `remaining_distance_m`,
+`n_stations_ahead`, `direction_id`, `baseline_eta_p50_sec`, `ego_speed_avg_3min_kmh`,
+`ego_speed_avg_5min_kmh`, …; nhãn `eta_seconds`. Chỉ dùng thông tin có tại `as_of`; dữ liệu chia
+theo thời gian, không trộn ngẫu nhiên. **Hai vận tốc trượt trong mẫu Batch được tái tạo từ chuỗi
+quan sát lịch sử**, không lấy từ Speed; ở Serving, cùng hai đặc trưng đó được tính từ speed view và
+quan sát live.
+
+Mô hình ETA không thay baseline mà **hiệu chỉnh** nó: `BASE = baseline_eta_p50_sec`, mô hình học
+phần dư `eta_seconds − BASE` rồi cộng lại baseline khi dự báo. Đầu ra Batch vì thế có hai dạng: bảng
 baseline chuyển sang SQLite phục vụ, và mô hình đã huấn luyện được Serving nạp khi khởi động.
+
+Ví dụ minh họa (không phải số đo): xe còn **nửa đoạn hiện tại** có P50 180 s, rồi còn **một đoạn**
+P50 120 s; baseline ≈ 0,5·180 + 120 = 210 s. Mô hình dự báo phần dư −20 s, ETA ≈ 190 s. Nếu mô
+hình không dùng được, ETA = baseline.
 
 **Cấu trúc rút gọn của hai đầu ra Gold.**
 
@@ -262,10 +309,10 @@ baseline chuyển sang SQLite phục vụ, và mô hình đã huấn luyện đ�
 
 | Mẫu đặc trưng | Ý nghĩa |
 |---|---|
-| `route`, `direction`, `vehicle` | Định danh lượt dự báo |
-| `distance_m`, `remaining_hops` | Khoảng cách và số trạm còn lại |
-| `ego_speed_avg_3min_kmh`, `ego_speed_avg_5min_kmh` | Hai vận tốc trượt lấy từ Speed |
-| `hour`, `day_type` | Điều kiện thời điểm |
+| `route`, `direction_id`, `vehicle` | Định danh lượt dự báo |
+| `remaining_distance_m`, `n_stations_ahead` | Khoảng cách và số trạm còn lại |
+| `ego_speed_avg_3min_kmh`, `ego_speed_avg_5min_kmh` | Hai vận tốc trượt **tái tạo từ lịch sử ở Batch** |
+| `hour_slot`, `day_type` | Điều kiện thời điểm |
 | `eta_seconds` | Nhãn: thời gian thực còn lại tới trạm |
 
 ### 3.4. Triển khai local và Docker/HDFS
@@ -277,155 +324,196 @@ môi trường. Cùng một logic chạy được ở hai chế độ:
 - **Docker/HDFS** — HDFS gồm một namenode và hai datanode; Spark gồm một master và hai worker.
   Batch đọc lô từ HDFS, ghi Silver/Gold dạng Parquet, và phân phối công việc cho các worker.
 
-Sơ đồ triển khai rút gọn:
+Sơ đồ triển khai rút gọn (tách metadata, block và task):
 
 ~~~mermaid
 flowchart LR
     C["Crawler"] --> HF["Kho trung chuyển"]
     HF --> IMP["Tiến trình nhập lô"]
-    IMP --> NN["HDFS namenode<br/>điều phối metadata"]
-    NN --> DN["Datanode<br/>giữ block"]
-    DN --> DRV["Spark driver<br/>nhận job"]
-    DRV --> WK["Spark worker<br/>xử lý partition"]
-    WK --> PQ["Parquet trên HDFS"]
+    IMP -->|"ghi block"| DN["Datanode"]
+    IMP -->|"đăng ký metadata"| NN["Namenode"]
+    NN -->|"vị trí block"| DRV["Spark driver"]
+    DRV -->|"giao task"| EX["Executor (worker)"]
+    EX -->|"đọc block"| DN
+    EX -->|"ghi kết quả"| DN
+    EX -->|"báo trạng thái"| DRV
 ~~~
 
-Vai trò: crawler tạo lô; tiến trình nhập lô đẩy lô bất biến vào Bronze; namenode giữ metadata và
-điều phối, datanode giữ block dữ liệu; Spark driver nhận job và chia partition, worker xử lý từng
-partition; kết quả ghi lại Parquet trên HDFS. Khác biệt cốt lõi giữa local và cụm là chỗ đọc/ghi và
-cách chia việc, không phải logic làm sạch. Mục tiêu local là vòng phát triển ngắn; mục tiêu cụm là
-xử lý lịch sử nhiều ngày trên dữ liệu lớn.
+Vai trò: crawler tạo lô; tiến trình nhập lô ghi block vào datanode và đăng ký metadata với namenode;
+namenode giữ tên tệp/block/vị trí, **không** chuyển dữ liệu; driver xin vị trí block rồi giao task;
+executor đọc/ghi block và báo trạng thái về driver. Khác biệt cốt lõi giữa local và cụm là chỗ
+đọc/ghi và cách chia việc, không phải logic làm sạch. Mục tiêu local là vòng phát triển ngắn; mục
+tiêu cụm là xử lý lịch sử nhiều ngày trên dữ liệu lớn.
 
 ---
 
 ## 4. Speed Layer — duy trì lịch sử quan sát gần thời điểm thực
 
-### 4.1. Vai trò đối với đặc trưng vận tốc
+### 4.1. Vì sao ETA cần lịch sử vận tốc
 
-Mô hình ETA cần hai đặc trưng vận tốc trượt: trung bình trong **180 s** và **300 s** gần nhất của
-từng xe. Hai cửa sổ này được tính từ chuỗi vị trí, nên phải có lịch sử quan sát trước thời điểm
-hỏi.
+Mô hình ETA cần biết xe đang chạy nhanh hay chậm, không chỉ vị trí. Hai đặc trưng vận tốc là trung
+bình trong **180 s** và **300 s** gần nhất. Ví dụ minh họa: nếu một xe đi được 600 m trong 180 s và
+1.100 m trong 300 s, hai vận tốc là 600/180·3,6 = 12 km/h và 1.100/300·3,6 = 13,2 km/h. (Số minh
+họa, không phải đo.)
 
-Vấn đề: khi người dùng vừa mở web, Serving chưa có lịch sử trong bộ nhớ. Nếu chỉ dựa vào quan sát
-từ lúc web mở, request đầu tiên sẽ thiếu đặc trưng. Vì thế một **worker chạy nền** liên tục thu
-GPS và ghi vào speed view, để khi Serving khởi động có sẵn cửa sổ 180 s/300 s để đọc lại.
+Vì vậy phải có chuỗi vị trí trước thời điểm hỏi. Khi web vừa mở, bộ nhớ Serving chưa có chuỗi;
+nếu chỉ dùng quan sát từ lúc mở, request đầu thiếu **một phần** đặc trưng (các cửa sổ chưa đủ).
+Worker nền thu GPS liên tục và ghi vào speed view để Serving đọc lại.
 
-### 4.2. Thu dữ liệu và duy trì speed view
+### 4.2. Speed thu gì và lưu thế nào
 
-**Hình 3.** Luồng dữ liệu Speed. Worker thu GPS BusMap, bổ sung TimBus theo điều kiện, cập nhật
-snapshot sự cố, chuẩn hóa rồi ghi vào SQLite speed view; Serving đọc lại theo cửa sổ thời gian.
+**Hình 3.** Luồng dữ liệu Speed. Worker chạy nền, ghi lô quan sát vào speed view; Serving đọc lại
+theo thứ tự để dựng đặc trưng.
 
 ~~~mermaid
 flowchart LR
-    G["GPS BusMap"] --> P["Worker Speed (poller nền)"]
-    TB["GPS TimBus"] --> P
-    T["Sự cố TomTom"] --> P
-    P -->|"chuẩn hóa, lọc theo tuyến"| W["SQLite WAL: speed view"]
-    W -->|"cửa sổ 180 s / 300 s"| S["Serving: đặc trưng vận tốc"]
+    G["GPS BusMap"] --> P["Worker nền (45 s/lượt)"]
+    TB["TimBus (bù khi thiếu)"] --> P
+    T["Sự cố TomTom (120 s/lần)"] --> P
+    P -->|"lô quan sát theo tuyến/chiều"| W["SQLite WAL: speed view"]
+    W -->|"phát lại theo seq"| S["Serving: dựng đặc trưng"]
 ~~~
 
-Worker giữ thời gian và thứ tự quan sát, loại bỏ bản ghi hết hạn khỏi cửa sổ lưu. Dữ liệu chính
-gồm các lô quan sát theo tuyến/chiều, mỗi lô mang thời điểm và danh sách xe. SQLite chạy ở chế độ
-**WAL**, cho phép worker ghi trong khi Serving đọc mà không chặn nhau.
+Worker lặp theo từng tuyến/chiều với **chu kỳ mặc định 45 s** (cấu hình được): gọi BusMap, ghi một
+lô gồm thời điểm chạy lượt và danh sách xe. Khi một xe không được cập nhật **≥ 60 s** hoặc biến mất
+giữa tuyến, nhánh TimBus (2 worker) cố bù; nhánh này bỏ qua xe mà **chính nó** vừa cập nhật TimBus
+**< 45 s** (`max_age_sec = poll_interval_sec`) để tránh ghi đè. Sự cố đồng bộ mỗi **120 s**.
+
+Ba mốc thời gian phải tách:
+
+- Với lô BusMap, `observed_epoch` là **thời điểm worker chạy lượt đó** (`now_ts`), không phải thời
+  điểm GPS của từng xe; thời gian GPS nằm trong payload của từng xe.
+- `created_at` là lúc worker ghi bản ghi; **dọn TTL dùng `created_at`** (`DELETE ... WHERE
+  created_at < cutoff`).
+- `seq` là **thứ tự công bố lô**, không bảo đảm thứ tự thời gian GPS.
+
+Khi phát lại, Serving lọc theo `observed_epoch` ≥ mốc cần và sắp theo `seq`, tức thứ tự công bố;
+muốn đúng thứ tự GPS phải dùng thời gian trong payload.
+
+Mỗi bản ghi có `kind`: `busmap_route` (lô quan sát theo tuyến) hoặc `timbus_hit` (xe bù từ TimBus).
+Speed view lưu tối đa **3.600 s** rồi xóa theo **`created_at`**; **thời hạn lưu** này khác **cửa sổ
+180/300 s** — cửa sổ là phép tính trên chuỗi, không phải tuổi dữ liệu. SQLite chạy **WAL** vì một
+worker ghi liên tục, còn Serving đọc song song; WAL cho phép đọc không chặn ghi.
 
 ### 4.3. Quan hệ với Serving
 
-Speed sở hữu việc ghi và bảo trì speed view; Serving chỉ đọc để phục hồi và cập nhật lịch sử tính
-đặc trưng. Hai tiến trình có vòng đời độc lập: web mở sau vẫn đọc được cửa sổ đã tích lũy; web
-đóng không dừng worker; worker dừng thì speed view giữ nguyên phần đã ghi và Serving dùng phần còn
-hạn. Cơ chế dùng dữ liệu này trong một yêu cầu được trình bày ở Chương 5.
+Speed sở hữu việc ghi và dọn speed view; Serving chỉ đọc. Hai tiến trình có vòng đời độc lập:
+
+- Web mở sau: Serving đọc phần đã tích lũy, nên request đầu vẫn có lịch sử.
+- Web đóng: worker vẫn chạy, speed view tiếp tục được cập nhật.
+- Worker dừng: speed view giữ phần còn hạn; Serving dùng phần đó đến khi hết TTL.
 
 ---
 
 ## 5. Serving Layer — kết hợp dữ liệu và trả dự báo ETA
 
-### 5.1. Dữ liệu và trạng thái dùng khi phục vụ
+### 5.1. Dữ liệu và trạng thái khi phục vụ
 
-Khi phục vụ, Serving dùng bốn nguồn: **bảng baseline** trong SQLite (thời gian đi từng đoạn theo
-điều kiện), **mô hình v3** đã huấn luyện, **lịch sử đọc từ speed view**, và **cache quan sát trong
-bộ nhớ** của tiến trình.
+Serving dùng bốn nguồn: **bảng baseline** trong `serving_bus_system.db` (thời gian từng đoạn),
+**mô hình v3**, **lịch sử trong speed view**, và **trạng thái đặc trưng trong RAM** (chuỗi quan sát
+đã nạp, vận tốc trượt, xe dẫn/đi sau, sự cố).
 
-Lúc khởi động, Serving đọc lại cửa sổ quan sát **180 s / 300 s** đã tích lũy để phục hồi trạng
-thái tính đặc trưng; trong quá trình phục vụ, nó nhận thêm quan sát mới. Cần phân biệt **thời hạn
-lưu speed view** (do worker bảo trì, tính bằng phút) với **cửa sổ vận tốc dùng trong mô hình**
-(180 s và 300 s) — cái sau là phép tính trên chuỗi quan sát, không phải thời hạn lưu.
+Ba việc phải tách:
 
-### 5.2. Luồng xử lý một yêu cầu ETA
+1. **Khởi động:** đọc danh mục tuyến/trạm/hình tuyến và baseline từ SQLite; phát lại speed view vào
+   trạng thái RAM.
+2. **Đồng bộ nền:** tiếp tục nhận lô mới từ speed view.
+3. **Xử lý request:** lấy GPS live, ghép với trạng thái đã có, tính đặc trưng và ETA.
 
-**Hình 4.** Sơ đồ trình tự xử lý một yêu cầu ETA. Worker Speed chạy nền độc lập; web và Serving
-khởi động sau, đọc lại cửa sổ quan sát đã tích lũy rồi mới tính.
+### 5.2. Một yêu cầu ETA đi qua những bước nào
+
+**Hình 4.** Sơ đồ trình tự ba giai đoạn: khởi động, đồng bộ nền, xử lý request. Worker Speed chạy
+nền độc lập; web mở sau, Serving phát lại lịch sử rồi mới tính.
 
 ~~~mermaid
-flowchart LR
-    Q["Chọn tuyến / chiều / trạm"] --> POS["Lấy GPS live theo tuyến"]
-    W["Speed: cửa sổ 180 s / 300 s"] --> FEAT["Tính đặc trưng vận tốc"]
-    POS --> NEAR["Xác định xe đang tiến về trạm"]
-    NEAR --> PROJ["Chiếu lên hình tuyến, tính khoảng cách"]
-    PROJ --> FEAT
-    FEAT --> BASE["Tra baseline trong SQLite"]
-    FEAT --> ML["Hiệu chỉnh bằng mô hình v3"]
-    BASE --> OUT["Danh sách xe + ETA"]
-    ML --> OUT
+sequenceDiagram
+    participant U as Web
+    participant S as Serving
+    participant DB as SQLite
+    participant V as Speed view
+    participant UP as Nguồn GPS live
+    rect rgb(235,245,255)
+    Note over S,V: Giai đoạn 1 — khởi động
+    S->>DB: đọc danh mục + baseline
+    S->>V: phát lại lô (lọc observed_epoch, sắp seq)
+    end
+    rect rgb(240,250,240)
+    Note over V,S: Giai đoạn 2 — đồng bộ nền
+    V-->>S: lô mới
+    end
+    rect rgb(255,248,235)
+    Note over U,UP: Giai đoạn 3 — xử lý request
+    U->>S: tuyến / chiều / trạm
+    S->>UP: GPS live theo tuyến
+    UP-->>S: vị trí xe
+    S->>S: ghép live + lịch sử, tính đặc trưng
+    S->>DB: tra baseline cho các đoạn còn lại
+    S->>S: hiệu chỉnh bằng mô hình (nếu đủ đặc trưng)
+    S-->>U: danh sách xe + ETA
+    end
 ~~~
 
-Các bước: (1) nhận tuyến/chiều/trạm; (2) lấy vị trí live của các xe trên tuyến; (3) xác định xe
-đang tiến về trạm; (4) chiếu lên hình tuyến và tính khoảng cách còn lại; (5) tính đặc trưng, trong
-đó hai vận tốc trượt lấy từ lịch sử Speed; (6) tra baseline; (7) hiệu chỉnh bằng mô hình; (8) trả
-danh sách xe kèm ETA.
+Sơ đồ vẽ đúng ba giai đoạn: request chỉ dùng trạng thái đã nạp, không đọc lại toàn bộ speed view.
 
-Ví dụ hai trạng thái. Khi **mới có ít lịch sử** (xe vừa xuất hiện), đặc trưng vận tốc chưa đủ
-chuỗi nên hệ thống dựa nhiều vào baseline và gắn nhãn `cold_start_causal`. Khi **đã tích lũy đủ**
-quan sát, mô hình hiệu chỉnh baseline theo vận tốc thực của xe. Điều kiện dùng mô hình hay baseline
-theo cài đặt thực tế, và kết quả cuối là danh sách xe kèm ETA hiển thị trên màn hình người dùng.
+Giải thích bằng dữ liệu: mỗi xe live được chiếu lên hình tuyến để biết còn cách trạm bao nhiêu mét;
+từ vị trí hiện tại tới trạm đích, Serving cộng thời gian P50 của các đoạn còn lại — đó là **ETA
+baseline**. Mô hình không thay baseline mà dự báo **phần dư** so với baseline, dựa trên vận tốc
+trượt, xe dẫn/đi sau, sự cố và thời điểm. ETA cuối = baseline + phần dư.
+
+Ví dụ minh họa (không phải số đo): xe còn **nửa đoạn hiện tại** có P50 180 s, rồi còn **một đoạn**
+P50 120 s; baseline ≈ 0,5·180 + 120 = 210 s. Mô hình dự báo phần dư −20 s, ETA ≈ 190 s. Nếu mô
+hình không dùng được, ETA = baseline.
+
+Ba tình huống phải tách:
+
+- **Thiếu một vài giá trị đặc trưng** (ví dụ một trong hai vận tốc 180/300 s chưa đủ chuỗi): bộ đặc
+  trưng **vẫn được dựng**, giá trị thiếu là `None`, mô hình vẫn có thể chạy và trả phần dư. Đây
+  **không** phải fallback.
+- **Không dựng được bộ đặc trưng** (ví dụ thiếu baseline/không có profile tuyến): `features is None`
+  → Serving dùng baseline và gắn `cold_start_causal`; `prediction_source = baseline_fallback`.
+- **Mô hình không dùng được:** `model_unavailable` (chưa nạp) hoặc `unknown_route` (chưa có chỉ
+  mục) → cũng dùng baseline.
+
+Điều kiện lấy từ `serving_service.get_station_eta`: `features is None` → `cold_start_causal`;
+`ml_p50 is None` → `baseline_fallback`. Kết quả cuối là danh sách xe kèm ETA hiển
+thị trên màn hình.
 
 ---
 
 ## 6. Kết quả triển khai và đánh giá
 
-Mọi kết quả dưới đây là phép đo thực hiện ngày **29/11/2026**. Điều kiện đọc được ghi ngay cạnh
-từng bảng/hình; sổ tay đầy đủ ở `so-lieu/README.md`.
+Mọi kết quả dưới đây là phép đo thực hiện ngày **29/11/2026**. Mỗi bảng/hình ghi câu hỏi, phạm vi
+và điều kiện đọc; sổ tay `06-so-tay-dien-giai-so-lieu.md` giữ lát cắt chi tiết.
 
 ### 6.1. Kết quả lưu trữ và xử lý dữ liệu
 
-**Bảng 1.** Sản phẩm Parquet theo tầng (đọc 29/11, `parquet-products.csv` /
-`parquet-size-dist.csv`). “Dòng” là số bản ghi; “byte” là dung lượng nén trên đĩa local, không
-phải bản HDFS nhân bản.
+**Câu hỏi:** hệ thống đã tổ chức được bao nhiêu dữ liệu, và một lần chạy thật trên cụm xử lý được
+gì? **Phạm vi:** toàn kho Parquet (đọc 29/11) và một ngày dữ liệu chạy HDFS/Spark (2026-11-19).
 
-| Sản phẩm | Tệp | Dòng | Byte | p50 (MiB) | Tệp < 1 MiB |
-|---|---:|---:|---:|---:|---:|
-| Gold baseline | 1 | 169.830 | 2.402.119 | 2,2908 | 0 |
-| Gold đặc trưng | 48 | 23.366.292 | 1.568.969.030 | 30,0849 | 0 |
-| Silver sự cố | 46 | 1.414.215 | 25.071.398 | 0,5474 | 45 |
-| Silver GPS | 1.882 | 10.107.944 | 1.133.418.025 | 0,5446 | 1.701 |
-| **Tổng** | **1.977** | — | **2.729.860.572** | — | **1.746** |
+**Bảng 1.** Sản phẩm Parquet theo tầng. “Dòng” là bản ghi; “byte” là nén trên đĩa local, không phải
+bản HDFS nhân bản.
 
-Lớp Gold đặc trưng tuy chỉ **48 tệp** nhưng chiếm **1.568.969.030 byte** — gần **57 %** tổng dung
-lượng — vì mỗi dòng mang 40 đặc trưng. Ngược lại, Silver GPS có tới **1.882 tệp** nhưng trung vị
-chỉ **0,5446 MiB** (P95 **1,0932 MiB**, lớn nhất **1,5006 MiB**) và **1.701 / 1.882** tệp nhỏ hơn
-1 MiB: phân vùng tuyến×ngày quá mịn, là lý do cần gộp tệp nhỏ về sau.
+| Sản phẩm | Tệp | Dòng | Dung lượng |
+|---|---:|---:|---:|
+| Gold baseline | 1 | 169.830 | ≈ 2,3 MiB |
+| Gold đặc trưng | 48 | 23.366.292 | ≈ 1,46 GiB |
+| Silver sự cố | 46 | 1.414.215 | ≈ 24 MiB |
+| Silver GPS | 1.882 | 10.107.944 | ≈ 1,06 GiB |
+| **Tổng** | **1.977** | — | ≈ **2,54 GiB** |
 
-Dữ liệu thô trải **40 ngày** (2026-10-08 → 2026-11-19). Số dòng vật lý mỗi ngày ở **Hình 5**;
-**Hình 6** cho phân bố theo giờ của ngày mẫu — cao nhất **41.879** bản tin lúc 8 giờ, thấp nhất
-**383** bản tin lúc 1 giờ. Ở tầng thô, chất lượng bản tin phân hoạch đủ **640.945** bản tin thành
-`ACTIVE_VALID` **480.123**, `STALE_PING` **85.261**, `IDLE_DEPOT` **75.172**, `GPS_DRIFT_JUMP`
-**311**, `OUT_OF_BOUNDS` **78**; trùng lặp theo `(biển, thời điểm)` là **146.280** bản ghi; không
-trường bắt buộc nào bị thiếu. Độ trễ thu có đuôi nặng: trung vị **60,02 s**, P95 **59.605,337 s**,
-P99 **160.093,246 s**, lớn nhất **229.113,431 s** — dấu hiệu một phần bản tin được đẩy lại từ bộ
-đệm.
+Gold đặc trưng chiếm phần lớn dung lượng vì mỗi dòng mang 40 đặc trưng; Silver GPS gồm nhiều tệp
+nhỏ (chi tiết ở sổ tay). Cắt phân vùng tuyến×ngày chỉ đọc **9.477 / 10.107.944** dòng, nên chọn
+Parquet + phân vùng là hợp lý; việc gộp small-files là bước tiếp theo.
 
-![Hình 5](so-lieu/hinh/raw-volume.png)
+**Hình 5.** Wall-time pipeline lịch sử theo stage trên subset 2 ngày/2 tuyến: `silver` **109,52 s**,
+`features` **4,819 s**, `serving` **1,275 s**, `baseline` **0,359 s**; tổng **118,452 s** (gồm
+**2,479 s** setup). `silver` chiếm phần lớn thời gian vì phải đọc/parse JSONL; tỷ lệ và mẫu số chi
+tiết ở sổ tay.
 
-![Hình 6](so-lieu/hinh/raw-hours.png)
+![Hình 5](so-lieu/hinh/batch-stages.png)
 
-**Hình 7** tách wall-time pipeline lịch sử theo stage trên subset 2 ngày / 2 tuyến: `silver`
-**109,52 s (92,46 %)**, `features` **4,819 s (4,07 %)**, `serving` **1,275 s (1,08 %)**, `baseline`
-**0,359 s (0,30 %)**; tổng **118,452 s** gồm **2,479 s** setup. Chi phí nằm ở đọc và phân tích
-JSONL thô, không ở mô hình hay ghi bảng.
-
-![Hình 7](so-lieu/hinh/batch-stages.png)
-
-**Một lần chạy thật trên HDFS/Spark.** Ngày **2026-11-19**, snapshot dựng lúc **17:12:55** giờ VN,
-xử lý **197 lô** bus + sự cố (**267.653.040 byte**, 118 lô bus / 79 lô sự cố):
+**Bảng 2.** Một ngày dữ liệu đi qua HDFS/Spark. Snapshot dựng **17:12:55 29/11 (VN)**; dữ liệu của
+**2026-11-19**; **197 lô**, **267.653.040 byte**.
 
 | Hạng mục | Giá trị |
 |---|---:|
@@ -442,99 +530,35 @@ xử lý **197 lô** bus + sự cố (**267.653.040 byte**, 118 lô bus / 79 lô
 | Môi trường chạy | Docker HDFS + Spark |
 | Thời gian | 164,023 s |
 
-Đây là hình ảnh thu nhỏ đúng yêu cầu môn học — lưu lịch sử trên HDFS rồi biến nó thành dữ liệu
-sạch bằng tính toán phân tán. Đọc theo phân vùng trên lớp Silver (`parquet-partition-timing.csv`,
-đo 29/11): quét toàn bộ tốn **0,3141 s** cho **10.107.944 dòng**; lọc theo tuyến còn **0,0091 s**
-cho **169.114 dòng** (nhanh **34,516 lần**); lọc theo tuyến×ngày còn **0,0009 s** cho **9.477
-dòng** (nhanh **349 lần**). Phép đo chạy cùng máy, cache nóng, lấy lần nhanh nhất trong ba lần, nên
-chỉ nói lên lợi ích cắt phân vùng.
+Dòng giảm qua từng bước: **640.945** thô → **496.891** sự kiện → **391.088** dòng Silver; tổng đã
+loại **123.126** (17.323 + 105.803). Đây là bằng chứng Batch chạy thật trên cụm.
 
 ### 6.2. Kết quả phối hợp giữa các lớp Lambda
 
-Worker Speed chạy nền độc lập với web: trong phiên đo 29/11, **102** chu kỳ, chỉ **1** lỗi BusMap
-(`busmap_ok` **9.791**, `busmap_error` **1**), **10.760** lần phục hồi từ nguồn live, **475** lượt
-bỏ qua xe đã về bến, **2.571** khoảng hụt trên hành lang, **188** lỗi thượng nguồn; tổng cộng
-**15.530 lô** (**7.490** BusMap, **8.040** TimBus), phủ **47 tuyến** (`speed-health.json`).
+**Câu hỏi:** khi web vừa mở, request ETA đầu tiên có dùng được lịch sử Speed đã tích lũy không?
+**Cách kiểm:** kiểm thử chấp nhận `tests/eta/test_speed_view_acceptance.py` — tiêm chuỗi mẫu, chạy
+request đầu, ghi lại hai đặc trưng `ego_speed_avg_3min_kmh`/`ego_speed_avg_5min_kmh`, so với luồng
+nhận quan sát liên tục; một Serving khởi động lại đọc từ speed view cho cùng kết quả. **Kết quả:**
+đạt. Đây là kiểm thử có kiểm soát, không phải đo hiện trường.
 
-Độ phủ theo tuyến (`speed-coverage-summary.json`): trung vị tuổi tin trải **34,4–75,4 s** (nửa
-giữa **43,5–49,4 s**; tuyến 42 tới **75,4 s**); vận tốc trung vị **10,0–34,0 km/h** (nửa giữa
-**13,8–20,0**; tuyến 101111 tới **34,0 km/h**), trung bình **11,97–32,67 km/h**. Có **20 tuyến**
-không trúng TimBus nên quan sát chỉ đến từ BusMap trong phiên warm; bảng đếm xe đã quan sát,
-không phải tỷ lệ bao phủ trên đội xe đang hoạt động.
-
-**Phép thử phối hợp.** Cơ chế dùng lịch sử ngay ở request đầu được kiểm chứng bằng kiểm thử chấp
-nhận `tests/eta/test_speed_view_acceptance.py`: request ETA đầu tiên sau khi worker tích lũy dùng
-đúng `ego_speed_avg_3min_kmh`/`ego_speed_avg_5min_kmh`; giá trị hai đặc trưng này được đối chiếu
-với luồng nhận quan sát liên tục, và một Serving khởi động lại đọc từ speed view cho cùng kết quả.
-Đây là kiểm thử có mẫu tiêm, không phải phép đo hiện trường.
-
-Phép đo phục vụ có điều kiện rõ ràng: một **vòng poller** thật (gồm gọi mạng) nhận **13** ứng
-viên và tốn **2,24 s**; riêng **Serving** nạp lại **15** lô (2 lô theo tuyến, 13 lượt TimBus) cùng
-**126** sự cố tốn **0,02758 s**. Trên **96** lần gọi `get_station_eta` thật, trung vị **0,1247 s**,
-P90 **0,245 s**, P95 **0,3273 s**, P99 **3,2386 s**, trung bình **0,1971 s**, lớn nhất **3,3563 s**;
-phép đo chỉ bấm giờ toàn hàm nên chưa tách được P99 cao là do cache, mô hình hay SQLite.
-(`runtime-online.json`, `online-latency-summary.json`.)
+**Phục vụ:** một **vòng poller** thật (gồm gọi mạng) tốn **2,24 s**; riêng **Serving** nạp lại
+**15** lô tốn **0,02758 s**. Trên **96** lần gọi `get_station_eta` (**24** lần/tuyến), trung vị
+**0,1247 s**, P95 **0,3273 s**, P99 **3,2386 s**; phép đo bấm giờ toàn hàm nên chưa tách được P99
+cao là do cache, mô hình hay SQLite. Các bộ đếm worker/độ phủ chi tiết ở sổ tay.
 
 ### 6.3. Kết quả giải quyết bài toán ETA
 
-**Cách đọc sai số.** Baseline là bảng thời gian từng đoạn đã tổng hợp từ lịch sử. Mẫu đánh giá là
-các dòng dự báo trên Gold hiện có; nhãn là thời gian thực còn lại tới trạm, suy ra từ chuỗi GPS.
-Sai số tuyệt đối trung bình (**MAE**, giây) là mức lệch trung bình giữa ETA trả và thời gian thực;
-càng nhỏ càng tốt. Mô hình và baseline luôn được chấm trên **cùng dòng**.
+**Cách đọc.** Baseline là bảng P50 thời gian từng đoạn. Nhãn `eta_seconds` là thời gian thực còn
+lại tới trạm, suy từ GPS. MAE là trung bình `|pred − actual|` trên **dòng dự báo**; MAE cân bằng
+theo lượt cho mỗi **lượt qua trạm** trọng số bằng nhau. Hai cách trả lời hai câu hỏi khác nhau.
 
-**(a) Nhóm mốc trạm 1/2/5/10.** Tập gồm **1.763.305 mẫu** trên **48 tuyến**, giai đoạn 13–19/11;
-đây là tập test **in-sample** theo cách chọn vòng dừng, không phải dữ liệu tương lai.
+**Toàn bộ mốc trạm 1–66 (offline).** n = **8.380.786** dòng, **48 tuyến**, 13–19/11. MAE
+**178,972 s → 138,539 s** (giảm **22,6 %**); ≤60 s **33,206 % → 40,72 %**; cân bằng theo lượt
+(**690.358**) **129,456 → 100,117 s**. Trên lát cắt bốn mốc 1/2/5/10 (n = **1.763.305**), MAE
+**100,326 → 77,889 s**; mô hình thấp hơn baseline ở **96/96 cặp tuyến–chiều**. Offline là
+**in-sample** theo cách chọn vòng.
 
-**Bảng 2.** Sai số trên nhóm mốc trạm 1/2/5/10, baseline vs mô hình v3 (n = 1.763.305 mẫu).
-
-| Chỉ số | Baseline | Mô hình v3 |
-|---|---:|---:|
-| MAE | 100,326 s | 77,889 s |
-| Trung vị sai số tuyệt đối | 61,224 s | 42,218 s |
-| P90 \|sai số\| | 217,298 s | 177,999 s |
-| Bias (pred − actual) | −7,319 s | −28,378 s |
-| WAPE | 19,254 % | 14,948 % |
-| Tỷ lệ \|sai số\| ≤ 60 s | 49,186 % | 61,738 % |
-| MAE cân bằng theo lượt qua trạm (655.717 lượt) | 81,063 s | 60,695 s |
-
-Mô hình hạ MAE khoảng **22 %** và nâng tỷ lệ đúng trong 60 s từ **49,186 %** lên **61,738 %**;
-đổi lại bias âm nhiều hơn (**−28,378 s** so với **−7,319 s**), tức mô hình có xu hướng trả ETA sớm
-hơn thực tế — cần cân nhắc khi hiển thị cho hành khách.
-
-**Hình 8** tách MAE, trung vị và P90 theo số trạm còn lại; **Hình 11** và **Hình 12** là phân bố
-sai số (giây và % trên tập ETA thực ≥ 30 s); **Hình 9** xếp theo khoảng cách còn lại và **Hình 10**
-theo từng tuyến×chiều (dưới đường chéo là tốt hơn baseline).
-
-![Hình 8](so-lieu/hinh/test-error-by-hop.png)
-
-![Hình 9](so-lieu/hinh/test-error-by-distance.png)
-
-![Hình 10](so-lieu/hinh/test-error-by-route.png)
-
-![Hình 11](so-lieu/hinh/test-seconds.png)
-
-![Hình 12](so-lieu/hinh/test-pct_ge30.png)
-
-**Bảng 3.** MAE theo số trạm còn lại (mốc chính xác 1/2/5/10 trạm).
-
-| Còn lại | n | MAE baseline | MAE mô hình |
-|---|---:|---:|---:|
-| 1 trạm | 386.017 | 61,549 s | 44,287 s |
-| 2 trạm | 545.534 | 76,503 s | 55,556 s |
-| 5 trạm | 470.844 | 110,057 s | 88,843 s |
-| 10 trạm | 360.910 | 165,114 s | 133,294 s |
-
-Sai số tăng đơn điệu theo số trạm còn lại với cả hai phương pháp, nhưng mô hình luôn thấp hơn
-baseline khoảng **17–29 s**. Trên lát cắt này, mô hình có MAE thấp hơn baseline ở **cả 96/96 cặp
-tuyến–chiều** (`test-error-by-route.csv`), tức cải thiện không dồn vào vài tuyến; đây vẫn là tập
-in-sample.
-
-**(a2) Toàn bộ mốc trạm 1–66.** Vì lát cắt (a) chỉ có bốn mốc, nhóm chấm lại toàn bộ dòng
-`split = test` với mọi mốc: n = **8.380.786 mẫu**, **48 tuyến**, 13–19/11. MAE đi từ **178,972 s**
-xuống **138,539 s** (giảm **22,6 %**); tỷ lệ sai số ≤ 60 s tăng từ **33,206 %** lên **40,72 %**.
-Khi cân bằng theo lượt qua trạm (**690.358** lượt), MAE đi từ **129,456 s** xuống **100,117 s**.
-
-**Bảng 4.** Sai số theo nhóm mốc trạm trên toàn tập test (n = 8.380.786 mẫu).
+**Bảng 3.** Sai số theo nhóm mốc trạm trên toàn tập test (n = 8.380.786).
 
 | Nhóm mốc trạm | n | MAE baseline | MAE mô hình | ≤ 60 s baseline | ≤ 60 s mô hình |
 |---|---:|---:|---:|---:|---:|
@@ -543,85 +567,61 @@ Khi cân bằng theo lượt qua trạm (**690.358** lượt), MAE đi từ **12
 | 6–15 trạm | 3.528.524 | 165,141 s | 132,546 s | 31,248 % | 36,792 % |
 | 16 trạm trở lên | 2.439.137 | 289,189 s | 217,312 s | 17,84 % | 21,784 % |
 
-**(b) Phiên live 29/11.** **226 vòng hỏi ETA**, mỗi vòng cách **25 s**. Phễu mẫu số
-(`live-funnel.json`): **9.040** phản hồi ETA chứa **36.563** dự báo xe, trong đó **15.450** dự báo
-ghép được nhãn thời gian còn lại dương và **15.113** dự báo đạt ngưỡng **≥ 30 s**; phiên ghi
-**308 lượt qua trạm** của **75 xe** trên bốn tuyến. Trên tập **actual ≥ 30 s** (n = **15.113**),
-MAE **117,25 s**, MdAE **68,81 s**, P90 **229,03 s**, bias **−90,03 s**, WAPE **10,87 %**, tỷ lệ
-≤ 60 s **45,02 %**. Nếu cân bằng theo lượt qua trạm (**307** lượt có dự báo), MAE là **88,30 s** —
-thấp hơn vì vài lượt dài đóng góp nhiều dòng; hai số trả lời hai câu hỏi khác nhau.
+Nhóm **16 trạm trở lên** một mình có MAE **217,312 s**, nên không lấy bốn mốc gần để nói “sai số
+tổng thể”. Chi tiết lát cắt giờ/khoảng cách/bracket ở sổ tay.
 
-![Hình 13](so-lieu/hinh/live-session-errors.png)
+**Phiên live 29/11.** **226** vòng, **25 s**/vòng; **9.040** phản hồi → **36.563** dự báo xe →
+**15.450** nhãn dương → **15.113** dự báo ≥30 s; **308** lượt qua trạm của **75** xe. Trên **15.113**
+dự báo ≥30 s, **MAE 117,25 s** (trung bình lệch gần hai phút) và **45,02 %** dự báo lệch không quá
+60 s — tức khoảng một nửa số dự báo đúng trong một phút, nửa còn lại lệch nhiều hơn. Cân bằng theo
+lượt (**307** lượt) cho **88,30 s**; đây là **tác động của cách gán trọng số** (dòng vs lượt), chưa
+có phân tích đóng góp sai số từng lượt nên không kết luận nguyên nhân.
 
-Hai cột biên của biểu đồ giây gộp mọi sai số **|·| > 600 s** (**406** dự báo); biểu đồ cắt tại
-±600 s để phần đuôi không làm bẹt phần còn lại.
+**Hình 6.** Hai ô của phân bố sai số. Ô trái: sai số **giây** trên **15.450** dự báo có nhãn dương.
+Ô phải: sai số **%** trên **15.113** dự báo ≥30 s. Sai số vẽ theo `pred − actual`: **âm** là ETA
+**sớm** hơn thực tế, **dương** là **muộn**. Hai cột biên gộp **406** dự báo |sai số| > 600 s (ô giây
+bị cắt tại ±600 s).
 
-Cách dựng nhãn phải đọc kèm con số trên. Đường đối chiếu là **thời gian còn lại ước tính từ GPS**,
-không phải mốc xe qua trạm đo trực tiếp: trong **308** lượt chỉ **3** lượt đọc trực tiếp khoảng
-cách về 0, **305** lượt còn lại **ngoại suy** từ xu hướng giảm khoảng cách, trong đó **152** lượt
-được xếp mức tin cậy `extrapolated`.
+![Hình 6](so-lieu/hinh/live-session-errors.png)
 
-**Hình 14** (theo số trạm còn lại) và **Hình 15** (theo nguồn dự báo và mức tin cậy) cho thấy chỗ
-yếu, nhưng hai hình lọc khác nhau nên phải đọc kèm điều kiện. Hình 14 dùng **mọi** ETA thực > 0:
-MAE **32,11 / 48,04 / 69,64 / 64,06 / 102,5 s** ứng với **1 / 2 / 3 / 5 / 10** trạm; nếu áp cùng
-điều kiện ≥ 30 s, mốc **1 trạm** đổi thành **40,4 s** (n = **1.037** thay vì **1.372**).
+Theo nguồn dự báo, nhóm `ml_calibrated` có sai số thấp hơn hẳn nhóm `baseline_fallback`; toàn bộ
+fallback là `cold_start_causal`, hai nhóm khác độ khó. Nhãn “xe qua trạm” chủ yếu **ngoại suy**
+(3/308 đọc trực tiếp); ~71 % lượt tiếp cận bị loại, nên live chỉ đại diện thiểu số lượt sạch.
 
-![Hình 14](so-lieu/hinh/live-session-by-hop.png)
+**Hình 7.** Một trạm của một tuyến, một xe, phiên live 29/11 (`live-session-convergence.png`):
+đường xám là thời gian thực còn lại ước tính từ GPS, đường xanh là ETA đã trả. Hình trên **tuyến
+19, trạm 42** (xe `29E-560.03`, **187** dòng) — chuỗi một xe dày nhất; quan sát GPS cuối còn cách
+trạm **157 m**, từ đó **thời điểm qua trạm** được ngoại suy.
 
-![Hình 15](so-lieu/hinh/live-session-by-source.png)
-
-Theo nguồn dự báo, `ml_calibrated` có MAE **82,75 s** (n = **13.063**) còn `baseline_fallback` là
-**337,1 s** (n = **2.050**). Chênh lệch này **không** phải bằng chứng “mô hình kém khi phải rơi về
-baseline”: cả **2.050 / 2.050** dòng fallback đều có lý do `cold_start_causal`, và hai nhóm khác
-độ khó — nhóm fallback có trung vị **12 trạm** còn lại và **1.395,53 s** thời gian còn lại, so với
-**8 trạm** và **800,36 s** ở nhóm mô hình. Mức cải thiện công bằng giữa hai phương pháp nằm ở phần
-chấm offline (mục 6.3(a)/(a2)), nơi cả hai được chấm trên cùng dòng.
-
-Số lượt bị loại vì tiếp cận chưa tin cậy là **747 / 1.055** (~70,8 %) — chỉ khoảng 3/10 lượt tiếp
-cận đủ sạch để chấm.
-
-**Hình 16.** Một trạm của một tuyến, một xe, phiên live 29/11 (`live-session-convergence.png`):
-trục hoành là khoảng cách còn lại tới trạm (giảm dần), trục tung là thời gian. Đường xám là thời
-gian thực còn lại ước tính từ GPS, đường xanh là ETA hệ thống đã trả. Hình vẽ trên **tuyến 19, trạm
-42** (xe `29E-560.03`, **187** dòng dự báo) vì tuyến 32 không đủ quan sát dày cho một trạm đơn lẻ;
-điểm cuối của đường xám là **điểm ngoại suy** — quan sát GPS cuối còn cách trạm **157 m**.
-
-![Hình 16](so-lieu/hinh/live-session-convergence.png)
-
-**Hình 17.** Số lượt qua trạm ghi được theo tuyến trong phiên live 29/11
-(`live-session-arrivals.png`): cột cao thấp phản ánh độ phủ quan sát không đều giữa bốn tuyến đã
-theo dõi, không phải chất lượng dự báo khác nhau.
-
-![Hình 17](so-lieu/hinh/live-session-arrivals.png)
+![Hình 7](so-lieu/hinh/live-session-convergence.png)
 
 ---
 
 ## 7. Kết luận và đóng góp của nhóm
 
-Hệ thống đã hiện thực đủ ba lớp Lambda cho bài toán ETA: Batch lưu và xử lý lịch sử trên
-HDFS/Spark, Speed duy trì lịch sử quan sát gần, Serving ghép baseline, mô hình và trạng thái mới
-để trả ETA. Kết quả lưu trữ/xử lý, phối hợp giữa các lớp và chất lượng dự báo được trình bày ở
-Chương 6.
+Hệ thống đã hiện thực đủ ba lớp Lambda: Batch lưu/xử lý lịch sử trên HDFS/Spark, Speed duy trì
+lịch sử quan sát gần, Serving ghép baseline + mô hình + trạng thái mới để trả ETA. Kết quả chính:
+một ngày **640.945** dòng thô đi qua HDFS/Spark còn **391.088** dòng Silver; request đầu dùng được
+lịch sử Speed (kiểm thử đạt); và trên toàn mốc trạm, MAE giảm **22,6 %** so baseline.
 
-**Đóng góp theo phần việc** (bảng điểm danh từng sinh viên theo sổ phân công của nhóm; ở đây ghi
-theo vai trò):
+**Đóng góp theo phần việc** (bảng điểm danh từng sinh viên theo sổ phân công; ở đây ghi theo vai
+trò):
 
-| Vai trò | Sản phẩm để lại |
+| Vai trò | Sản phẩm / trách nhiệm |
 |---|---|
-| Lưu trữ | Bảng quy mô Parquet theo tầng, độ phủ theo ngày, kiểm tra phân vùng (`parquet-products.csv`, `parquet-size-dist.csv`, `parquet-partition-timing.csv`, **Hình 5–7**) |
-| Batch | Luồng Bronze → Silver → Gold, số dòng vào/ra, tách wall-time từng stage (`batch-stage-timing.json`, **Hình 2, 7**) |
-| Realtime | Cơ chế cửa sổ 180 s / 300 s, độ phủ và độ trễ phục vụ (`speed-*.csv`, `online-latency-summary.json`, **Hình 3–4, 13–17**) |
-| Đánh giá ETA | Bảng baseline/mô hình theo MAE, trung vị, P90, theo tuyến và mốc trạm (`test-*.csv`, `live-summary.json`, **Hình 8–12**) |
-| Biên tập | Dựng hình tổng quan, đánh số và chú thích, hợp nhất số liệu và sổ nhận định (`nhan-dinh.json`, báo cáo này) |
+| Lưu trữ | Thiết kế tầng Bronze/Silver/Gold, phân vùng Parquet, kiểm kê quy mô và small-files |
+| Batch | Luồng nhập lô, làm sạch/khử trùng, nhóm hành trình, chiếu tuyến; chạy HDFS/Spark |
+| Speed | Worker nền, speed view WAL, cửa sổ 180/300 s, TTL và phục hồi lịch sử |
+| Serving | Ghép baseline + mô hình residual, đường GPS live, fallback và độ trễ |
+| Đánh giá | Baseline, nhãn GPS, MAE theo dòng/lượt, phiên live và kiểm thử request đầu |
+| Biên tập | Kiến trúc hình, số liệu, sổ nhận định và bản thảo |
 
-**Hạn chế cần nêu khi đọc.** Phần chấm offline là **in-sample** theo cách chọn vòng huấn luyện;
-nhãn “xe qua trạm” trong phiên live phần lớn là **ngoại suy** từ xu hướng giảm khoảng cách, không
-phải đo trực tiếp; và ~71 % lượt tiếp cận live bị loại vì chưa đủ tin cậy. Các hạn chế chi tiết
-cùng điều kiện đọc từng số được ghi trong `so-lieu/README.md` (mục 6) và `so-lieu/LUAT-DOC.md`.
+Điều kiện đọc và hạn chế của từng phép đo được ghi cạnh kết quả ở Chương 6 và trong
+`06-so-tay-dien-giai-so-lieu.md`; báo cáo không lặp lại danh sách tổng hợp ở phần kết.
 
-**Nguồn tham khảo đã dùng.** Apache Spark/PySpark cho xử lý phân tán, Apache Hadoop HDFS cho lưu
-trữ lịch sử, Apache Parquet (qua pyarrow) cho định dạng cột, SQLite ở chế độ WAL cho phục vụ và
-cửa sổ quan sát, thư viện **XGBoost** cho mô hình v3, Matplotlib/pandas để dựng hình và tổng hợp,
-và Hugging Face Hub làm kho trung chuyển lô JSONL. Nguồn nội bộ: sổ nhận định
-`so-lieu/nhan-dinh.json`, luật đọc `so-lieu/LUAT-DOC.md`, và bộ artifact trong
-`so-lieu/README.md`.
+**Nguồn tham khảo.** Apache Spark/PySpark (xử lý phân tán; spark.apache.org), Apache Hadoop HDFS
+(lưu trữ lịch sử; hadoop.apache.org), Apache Parquet/pyarrow (định dạng cột; parquet.apache.org),
+SQLite WAL (phục vụ và cửa sổ quan sát; sqlite.org/wal.html), XGBoost (mô hình v3;
+xgboost.readthedocs.io), Matplotlib/pandas (hình và tổng hợp), Hugging Face Hub (kho trung chuyển
+lô; huggingface.co/docs/hub). Nguồn nội bộ: `so-lieu/nhan-dinh.json`, `so-lieu/LUAT-DOC.md`,
+`so-lieu/README.md`, `06-so-tay-dien-giai-so-lieu.md`.

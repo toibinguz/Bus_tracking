@@ -63,7 +63,7 @@ def main():
         p50_sec=percentile(lat, 0.5), p90_sec=percentile(lat, 0.9),
         p95_sec=percentile(lat, 0.95), p99_sec=percentile(lat, 0.99),
         mean_sec=round(sum(lat) / len(lat), 4), max_sec=round(max(lat), 4),
-        by_route={r: dict(calls=int(g.size), p50_sec=percentile(g.latency_sec.tolist(), 0.5))
+        by_route={r: dict(calls=int(len(g)), p50_sec=percentile(g.latency_sec.tolist(), 0.5))
                   for r, g in df[df.ok].groupby("route")},
     )
     (OUT / "online-latency-summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf8")
