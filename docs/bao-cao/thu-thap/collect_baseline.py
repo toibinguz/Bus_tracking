@@ -59,7 +59,9 @@ def main():
         hour_slots=[int(df.hour_slot.min()), int(df.hour_slot.max())],
         quality_tiers={int(r.quality_tier): int(r.cells) for r in q.itertuples()},
         overall_p50_speed_kmh=round(float(df.speed_kmh.median()), 2),
+        overall_mean_speed_kmh=round(float(df.speed_kmh.mean()), 2),
         overall_mean_p50_sec=round(float(df.tt_p50_sec.mean()), 2),
+        overall_median_p50_sec=round(float(df.tt_p50_sec.median()), 2),
         manifest_dates="fit<=2026-11-12, train<=2026-11-12, test 2026-11-13",
     )
     (OUT / "baseline-summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf8")

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-29T18:50:48+07:00",
+  "generated_at": "2026-11-29T19:19:37+07:00",
   "artifacts": [
     {
       "path": "baseline-profile.csv",
@@ -77,7 +77,7 @@
       "scope": "bảng agg_segment_travel_times",
       "source": "collect_baseline.py (truy vấn SQLite ngày 29/11)",
       "caveat": "Bảng dựng 27/11 nhưng số là kết quả truy vấn 29/11; vận tốc suy luận từ length*3.6/tt_p50, không phải GPS",
-      "n_claims": 13
+      "n_claims": 15
     },
     {
       "path": "batch-stage-timing.csv",
@@ -143,6 +143,19 @@
       "source": "collect_hdfs_run.py (Spark trên Docker HDFS+Spark)",
       "caveat": "Một ngày mẫu (2026-11-19); 2 executor host × 2 core / 512 MiB; số dòng là của ngày đó",
       "n_claims": 30
+    },
+    {
+      "path": "live-funnel.json",
+      "title": "Phễu mẫu số phiên live và MAE cân bằng theo lượt",
+      "topic": "live",
+      "group": "live-20261129",
+      "freshness": "fresh",
+      "citable": true,
+      "measured_at": "2026-11-29",
+      "scope": "phiên live 29/11, tập actual>=30s",
+      "source": "collect_live_funnel.py (từ progress.json + live-eval.csv)",
+      "caveat": "Cùng tập actual>=30s; MAE theo dự báo và MAE cân bằng theo lượt trả lời hai câu hỏi khác nhau; 406 dự báo |sai số|>600s bị gộp ở hai cột biên của Hình 13",
+      "n_claims": 10
     },
     {
       "path": "live/session_20261129/live-eval-crosstabs.json",
@@ -377,6 +390,19 @@
       "source": "collect_runtime.py online",
       "caveat": "Chỉ 1 chu kỳ và 3 lần gọi; chưa phải phân bố p50/p95",
       "n_claims": 25
+    },
+    {
+      "path": "speed-coverage-summary.json",
+      "title": "Tổng hợp độ phủ Speed theo tuyến",
+      "topic": "processing",
+      "group": "speed-20261129",
+      "freshness": "fresh",
+      "citable": true,
+      "measured_at": "2026-11-29",
+      "scope": "phiên warm 29/11, 47 tuyến",
+      "source": "collect_speed_summary.py (từ speed-coverage.csv)",
+      "caveat": "vehicles_observed đếm xe đã quan sát, không phải tỷ lệ bao phủ trên đội xe đang hoạt động",
+      "n_claims": 14
     },
     {
       "path": "speed-coverage.csv",

@@ -169,6 +169,10 @@ CONTEXT = [
     art("speed-health.json", "Sức khỏe poller Speed Layer", "processing", "fresh", True,
         "collect_realtime.py (speed_view.db)", "phiên warm 29/11",
         "Ảnh chụp sức khỏe tại thời điểm đọc; heartbeat là thời điểm cuối", "speed-20261129"),
+    art("speed-coverage-summary.json", "Tổng hợp độ phủ Speed theo tuyến", "processing", "fresh", True,
+        "collect_speed_summary.py (từ speed-coverage.csv)", "phiên warm 29/11, 47 tuyến",
+        "vehicles_observed đếm xe đã quan sát, không phải tỷ lệ bao phủ trên đội xe đang hoạt động",
+        "speed-20261129"),
     # --- Mô hình và sai số -------------------------------------------------
     art("model-profile.json", "Cấu hình mô hình v3 (mô tả phương pháp)", "model", "reference", True,
         "causal_eta_v3/model.json + manifest (đọc 29/11)", "mô hình đã huấn luyện (đầu vào hợp lệ)",
@@ -216,6 +220,12 @@ CONTEXT = [
         True, "collect_live_session.py reconcile", "4 tuyến × 2 chiều, ~95 phút, 29/11",
         "Thời điểm qua trạm nội suy từ GPS (không phải dừng đỗ); dự báo cùng xe/trạm tương quan; "
         "~71% lượt tiếp cận bị loại; mean_signed_pct toàn cục lệch bởi actual rất nhỏ → dùng tập actual>=30s",
+        "live-20261129"),
+    art("live-funnel.json", "Phễu mẫu số phiên live và MAE cân bằng theo lượt", "live", "fresh", True,
+        "collect_live_funnel.py (từ progress.json + live-eval.csv)",
+        "phiên live 29/11, tập actual>=30s",
+        "Cùng tập actual>=30s; MAE theo dự báo và MAE cân bằng theo lượt trả lời hai câu hỏi khác nhau; "
+        "406 dự báo |sai số|>600s bị gộp ở hai cột biên của Hình 13",
         "live-20261129"),
     art("live/session_20261129/session.json", "Cấu hình phiên live 29/11", "live", "fresh", True,
         "collect_live_session.py run", "4 tuyến × 2 chiều × 5 mốc, interval 25s, 95 phút",

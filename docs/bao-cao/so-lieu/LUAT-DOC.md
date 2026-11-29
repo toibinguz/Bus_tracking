@@ -1,12 +1,12 @@
 # LUẬT ĐỌC SỐ — bắt buộc cho AI viết báo cáo
 
-Sinh tự động 2026-11-29T18:50:48+07:00 từ `build_claims.py`. **Không sửa tay.**
+Sinh tự động 2026-11-29T19:19:37+07:00 từ `build_claims.py`. **Không sửa tay.**
 
 ## 0. Một nguồn sự thật duy nhất
 
 Mọi con số đưa vào báo cáo phải lấy từ `nhan-dinh.json` (bản máy) hoặc `nhan-dinh.md` (bản đọc). Không trích số từ bất kỳ tệp nào khác trong `so-lieu/`. Không suy diễn, không bịa, không làm tròn thêm ngoài giá trị đã lưu.
 
-Quy mô: **6,192** claim / **46** artifact — fresh **6,101**, reference **91**.
+Quy mô: **6,218** claim / **48** artifact — fresh **6,127**, reference **91**.
 
 ## 1. Hai mức độ tươi và hệ quả khi viết
 

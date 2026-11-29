@@ -172,9 +172,10 @@ Gold lưu **một dòng cho mỗi đoạn × điều kiện thời gian**, còn 
 mỗi lần dự báo** — vì thế số dòng hai bảng không so trực tiếp được.
 
 Bảng baseline (truy vấn **29/11** từ `serving_bus_system.db` dựng 27/11,
-`baseline-summary.json`) có **169.830 ô**, phủ **48 tuyến**, với ba loại ngày và khung giờ 5–21. Chất lượng ô phân bậc: tier 0
-**106.561 ô**, tier 1 **39.077**, tier 2 **21.234**, tier 3 **2.958**; vận tốc trung vị toàn
-bảng **21,91 km/h**, thời gian trung vị mỗi ô **119,84 s**. Bảng mẫu đặc trưng (hiện hành)
+`baseline-summary.json`) có **169.830 ô**, phủ **48 tuyến**, với ba loại ngày và khung giờ 5–21.
+Chất lượng ô phân bậc: tier 0 **106.561 ô**, tier 1 **39.077**, tier 2 **21.234**, tier 3
+**2.958**; vận tốc từng ô có **trung vị 21,91 km/h** (trung bình **23,01 km/h**), còn thời gian
+P50 từng ô có **trung bình 119,84 s** (trung vị **97,04 s**). Bảng mẫu đặc trưng (hiện hành)
 là Parquet **48 tệp**, **23.366.292 dòng**, **1.568.969.030 byte**, trung vị **30,0849 MiB**
 mỗi tệp, không tệp nào dưới 1 MiB (`parquet-products.csv`, `parquet-size-dist.csv`).
 
@@ -227,11 +228,14 @@ Con số **226 chu kỳ** ở mục 5.3(b) là **vòng hỏi ETA của chương 
 
 Khi người dùng mở web, Serving mới khởi động và **đọc lại** chuỗi quan sát đã tích lũy,
 đồng thời tự lấy GPS live cho tuyến đang xem. Vì thế ETA vẫn đúng dù web mở sau worker
-nhiều phút. Trong một chu kỳ phục vụ đo được, Serving nhận **13** ứng viên, tất cả ở trạng
-thái `RECOVERED_LIVE`, hoàn tất trong **2,24 s**; phần nạp lại gồm **15** lô (trong đó **2** lô
-theo tuyến và **13** lượt TimBus) cùng **126** sự cố, riêng bước nạp lại này tốn
-**0,02758 s**, và thời gian gọi từng ETA khoảng **0,14–0,17 s** (`runtime-online.json`, hiện
-hành).
+nhiều phút. Trong phép đo, một **vòng poller** thật (gồm gọi mạng) nhận **13** ứng viên, tất
+cả ở trạng thái `RECOVERED_LIVE`, và tốn **2,24 s**; riêng **Serving** nạp lại **15** lô (2 lô
+theo tuyến và 13 lượt TimBus) cùng **126** sự cố tốn **0,02758 s**, và thời gian gọi từng ETA
+khoảng **0,14–0,17 s** (`runtime-online.json`, hiện hành). Cơ chế này được kiểm chứng bằng
+kiểm thử chấp nhận `tests/eta/test_speed_view_acceptance.py`: request ETA đầu tiên sau khi
+worker tích lũy dùng đúng `ego_speed_avg_3min_kmh`/`ego_speed_avg_5min_kmh`, và một Serving
+khởi động lại đọc từ speed view cho cùng đặc trưng — kiểm thử có mẫu tiêm, không phải phép đo
+hiện trường.
 
 Một phạm vi cần nói rõ: phiên live ở mục 5.3(b) khởi tạo Serving **trực tiếp**
 (`BusMapServingService(load_model=True)`, không truyền `speed_view_store`), nên nó đo đường
@@ -241,8 +245,9 @@ trên. Hai đường bổ sung cho nhau, không thay thế nhau.
 
 Độ trễ của **96** lần gọi `get_station_eta` thật (`online-latency-summary.json`, hiện hành):
 trung vị **0,1247 s**, P90 **0,245 s**, P95 **0,3273 s**, P99 **3,2386 s**, trung bình
-**0,1971 s**, lớn nhất **3,3563 s**. Đuôi P99 là gai do làm mới cache thượng nguồn, không
-phải chi phí mô hình. Theo tuyến, trung vị lần lượt: tuyến 19 **0,0425 s**, tuyến 17
+**0,1971 s**, lớn nhất **3,3563 s**. Phép đo chỉ bấm giờ **toàn hàm**, nên chưa tách được P99
+cao là do cache thượng nguồn, mô hình hay SQLite — không quy cho thành phần nào. Theo tuyến,
+trung vị lần lượt: tuyến 19 **0,0425 s**, tuyến 17
 **0,08 s**, tuyến 32 **0,1688 s**, tuyến 27 **0,1789 s**.
 
 Việc tra baseline trong lúc phục vụ đọc từ **SQLite**, không phải Parquet, nên độ trễ ở trên
@@ -309,12 +314,14 @@ cửa sổ **180 s** và **300 s**. Trong phiên warm 29/11, poller hoạt độ
 **2.571** khoảng hụt trên hành lang, **188** lỗi thượng nguồn (`speed-health.json`, hiện
 hành).
 
-Độ phủ theo tuyến được chốt bằng hai chỉ số (`speed-coverage.csv`, hiện hành): tuổi tin GPS
-và vận tốc. Trung vị tuổi tin nằm trong khoảng hẹp **46,6–52,2 s** (tuyến 1 **46,9 s**,
-tuyến 17 **48,5 s**, tuyến 19 **49,4 s**, tuyến 7 **52,2 s**); vận tốc trung vị từ **10,0**
-đến **20,0 km/h** và vận tốc trung bình **11,97–22,01 km/h** tùy tuyến — hợp lý với giao
-thông nội đô giờ thấp điểm. Vài tuyến không có TimBus trúng (`timbus_hits` = **0**) vẫn
-được phủ hoàn toàn bằng BusMap.
+Độ phủ theo tuyến được chốt bằng hai chỉ số (`speed-coverage.csv`, tổng hợp ở
+`speed-coverage-summary.json`, hiện hành): tuổi tin GPS và vận tốc. Trên **47 tuyến**, trung vị
+tuổi tin trải **34,4–75,4 s** (nửa giữa **43,5–49,4 s**; tuyến 42 tới **75,4 s**); vận tốc
+trung vị **10,0–34,0 km/h** (nửa giữa **13,8–20,0**; tuyến 101111 tới **34,0 km/h**) và vận
+tốc trung bình **11,97–32,67 km/h**. Đây là phân bố rộng chứ không phải khoảng hẹp; biên cao
+chủ yếu do vài tuyến tốc độ cao. Có **20 tuyến** không trúng TimBus (`timbus_hits` = **0**) nên
+quan sát chỉ đến từ BusMap trong phiên warm; bảng chỉ đếm **xe đã quan sát**, không phải tỷ lệ
+bao phủ trên đội xe đang hoạt động.
 
 Ở đây nói rõ một khoảng trống số liệu: **biểu đồ vận tốc 180 s / 300 s theo thời gian cho
 một xe cụ thể không có trong sổ nhận định** — phiên warm chỉ lưu phân bố tuổi tin và vận
@@ -379,7 +386,9 @@ lại và **Hình 10** theo từng tuyến×chiều (dưới đường chéo là
 | 10 trạm | 360.910 | 165,114 s | 133,294 s |
 
 Sai số tăng đơn điệu theo số trạm còn lại với cả hai phương pháp — đúng trực giác: càng xa
-trạm đích thì càng khó đoán — nhưng mô hình luôn thấp hơn baseline khoảng **17–29 s**.
+trạm đích thì càng khó đoán — nhưng mô hình luôn thấp hơn baseline khoảng **17–29 s**. Trên
+lát cắt bốn mốc này, mô hình có MAE thấp hơn baseline ở **cả 96/96 cặp tuyến–chiều**
+(`test-error-by-route.csv`), tức cải thiện không dồn vào vài tuyến; đây vẫn là tập in-sample.
 
 **(a2) Tái đo tươi 29/11 trên toàn bộ mốc trạm** (`test-full-cohort-summary.json`, nhóm
 `test-full-20261129`, hiện hành). Vì lát cắt (a) chỉ có bốn mốc trạm, nhóm chấm lại **toàn bộ**
@@ -401,13 +410,20 @@ bằng theo lượt qua trạm (**690.358** lượt), MAE đi từ **129,456 s**
 không được lấy MAE của bốn mốc trạm 1/2/5/10 để nói "sai số tổng thể": nhóm mốc **16 trạm trở
 lên** một mình có MAE **217,312 s**, cao hơn hẳn nhóm ngắn.
 
-**(b) Phiên live 29/11** (`live-summary.json`, `live-eval-crosstabs.json`, nhóm
-`live-20261129`, hiện hành): **226 vòng hỏi ETA**, mỗi vòng cách **25 s**, ghi **9.042** dòng
-raw và **9.040** phản hồi ETA, thu được **308 lượt qua trạm** của **75 xe** trên 4 tuyến.
-Trên tập **actual ≥ 30 s** (n = **15.113** mẫu), MAE **117,25 s**, MdAE **68,81 s**, P90
-**229,03 s**, bias **−90,03 s**, WAPE **10,87 %**, tỷ lệ ≤ 60 s **45,02 %** (**Hình 13**).
+**(b) Phiên live 29/11** (`live-summary.json`, `live-funnel.json`, `live-eval-crosstabs.json`,
+nhóm `live-20261129`, hiện hành): **226 vòng hỏi ETA**, mỗi vòng cách **25 s**. Phễu mẫu số
+(`live-funnel.json`): **9.040** phản hồi ETA chứa **36.563** dự báo xe, trong đó **15.450** dự
+báo ghép được nhãn thời gian còn lại dương và **15.113** dự báo đạt ngưỡng **≥ 30 s** để tính
+sai số; phiên ghi **308 lượt qua trạm** của **75 xe** trên 4 tuyến. Trên tập **actual ≥ 30 s**
+(n = **15.113**), MAE **117,25 s**, MdAE **68,81 s**, P90 **229,03 s**, bias **−90,03 s**,
+WAPE **10,87 %**, tỷ lệ ≤ 60 s **45,02 %** (**Hình 13**). Nếu cân bằng theo lượt qua trạm
+(**307** lượt có dự báo), MAE là **88,30 s** — thấp hơn vì vài lượt dài đóng góp nhiều dòng;
+hai số trả lời hai câu hỏi khác nhau, phải nói rõ cách tính.
 
 ![Hình 13](so-lieu/hinh/live-session-errors.png)
+
+Hai cột biên của biểu đồ giây gộp mọi sai số **|·| > 600 s** (**406** dự báo); biểu đồ cắt
+tại ±600 s để phần đuôi không làm bẹt phần còn lại.
 
 Cách dựng nhãn phải đọc kèm con số trên. Đường đối chiếu ở đây là **thời gian còn lại ước
 tính từ GPS**, không phải mốc xe qua trạm đo trực tiếp: trong **308** lượt qua trạm chỉ

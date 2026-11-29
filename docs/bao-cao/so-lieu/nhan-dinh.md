@@ -1,6 +1,6 @@
 # Sổ nhận định — claims chống ảo giác
 
-Sinh tự động ngày 2026-11-29T18:50:48+07:00 từ `build_claims.py`. Tổng **6,192** claim / **46** artifact.
+Sinh tự động ngày 2026-11-29T19:19:37+07:00 từ `build_claims.py`. Tổng **6,218** claim / **48** artifact.
 
 - **Dùng được (fresh):** đo/đọc 29/11/2026 — trích được.
 - **Cấu hình (reference):** mô tả mô hình/phương pháp (đọc 29/11 từ `model.json`) — cấu hình, không phải kết quả đo.
@@ -223,6 +223,27 @@ Sinh tự động ngày 2026-11-29T18:50:48+07:00 từ `build_claims.py`. Tổng
 | MdAE | 66.67 | s | 7,300 | `by_direction.1.mdae_sec` |
 
 *… còn 30 claim nữa (đã lược để đọc); xem đủ trong `nhan-dinh.json`.*
+
+#### `live-funnel.json`
+
+*Phễu mẫu số phiên live và MAE cân bằng theo lượt* — phiên live 29/11, tập actual>=30s
+
+- Nhóm: `live-20261129` · Nguồn: collect_live_funnel.py (từ progress.json + live-eval.csv)
+- Đo lúc: 2026-11-29 · Độ tươi: **fresh** · Trích được: có
+- Lưu ý: Cùng tập actual>=30s; MAE theo dự báo và MAE cân bằng theo lượt trả lời hai câu hỏi khác nhau; 406 dự báo |sai số|>600s bị gộp ở hai cột biên của Hình 13
+
+| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
+|---|---:|---|---:|---|
+| responses | 9,040 |  |  | `responses` |
+| vehicle predictions | 36,563 | dự báo |  | `vehicle_predictions` |
+| forecasts labelled positive | 15,450 |  |  | `forecasts_labelled_positive` |
+| forecasts actual ge30 | 15,113 |  |  | `forecasts_actual_ge30` |
+| Số lượt qua trạm | 308 | lượt |  | `arrival_events` |
+| crossings with predictions | 307 | dự báo |  | `crossings_with_predictions` |
+| per forecast mae ge30 s | 117.251 | s |  | `per_forecast_mae_ge30_s` |
+| crossing balanced mae ge30 s | 88.296 | s |  | `crossing_balanced_mae_ge30_s` |
+| abs error gt 600 | 406 |  |  | `abs_error_gt_600` |
+| figure clip sec | 600 | s |  | `figure_clip_sec` |
 
 #### `live/session_20261129/session.json`
 
@@ -1350,6 +1371,31 @@ Sinh tự động ngày 2026-11-29T18:50:48+07:00 từ `build_claims.py`. Tổng
 | 92 | 119 |  |  | `health.snapshot.gap_routes_top.92` |
 | count | 95 |  |  | `health.snapshot.incidents.count` |
 | last sync epoch | 1795931381.066373 |  | 95 | `health.snapshot.incidents.last_sync_epoch` |
+
+#### `speed-coverage-summary.json`
+
+*Tổng hợp độ phủ Speed theo tuyến* — phiên warm 29/11, 47 tuyến
+
+- Nhóm: `speed-20261129` · Nguồn: collect_speed_summary.py (từ speed-coverage.csv)
+- Đo lúc: 2026-11-29 · Độ tươi: **fresh** · Trích được: có
+- Lưu ý: vehicles_observed đếm xe đã quan sát, không phải tỷ lệ bao phủ trên đội xe đang hoạt động
+
+| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
+|---|---:|---|---:|---|
+| Số tuyến | 47 | tuyến |  | `routes` |
+| ping age p50 min s | 34.4 | s |  | `ping_age_p50_min_s` |
+| ping age p50 p25 s | 43.5 | s |  | `ping_age_p50_p25_s` |
+| ping age p50 p75 s | 49.4 | s |  | `ping_age_p50_p75_s` |
+| ping age p50 max s | 75.4 | s |  | `ping_age_p50_max_s` |
+| ping age p50 max route | 42 |  |  | `ping_age_p50_max_route` |
+| speed p50 min kmh | 10 | km/h |  | `speed_p50_min_kmh` |
+| speed p50 p25 kmh | 13.8 | km/h |  | `speed_p50_p25_kmh` |
+| speed p50 p75 kmh | 20 | km/h |  | `speed_p50_p75_kmh` |
+| speed p50 max kmh | 34 | km/h |  | `speed_p50_max_kmh` |
+| speed p50 max route | 101,111 |  |  | `speed_p50_max_route` |
+| speed mean min kmh | 11.97 | km/h |  | `speed_mean_min_kmh` |
+| speed mean max kmh | 32.67 | km/h |  | `speed_mean_max_kmh` |
+| routes without timbus | 20 |  |  | `routes_without_timbus` |
 
 ### 1.3. Mô hình & sai số
 
@@ -3134,7 +3180,9 @@ Sinh tự động ngày 2026-11-29T18:50:48+07:00 từ `build_claims.py`. Tổng
 | 2 | 21,234 |  | 169,830 | `quality_tiers.2` |
 | 3 | 2,958 |  | 169,830 | `quality_tiers.3` |
 | overall p50 speed kmh | 21.91 | km/h | 169,830 | `overall_p50_speed_kmh` |
+| overall mean speed kmh | 23.01 | km/h | 169,830 | `overall_mean_speed_kmh` |
 | overall mean p50 sec | 119.84 | s | 169,830 | `overall_mean_p50_sec` |
+| overall median p50 sec | 97.04 | s | 169,830 | `overall_median_p50_sec` |
 
 #### `baseline-profile.csv`
 
@@ -4100,12 +4148,13 @@ Sinh tự động ngày 2026-11-29T18:50:48+07:00 từ `build_claims.py`. Tổng
 | `baseline-route-stats.csv` | Thống kê baseline theo tuyến (truy vấn 29/11) | fresh | có | 240 | baseline-20261129 | collect_baseline.py (truy vấn SQLite ngày 29/11) |
 | `baseline-route-tier.csv` | Ô baseline theo tuyến/chiều/quality tier | fresh | có | 566 | baseline-20261129 | collect_inventory.py (truy vấn SQLite ngày 29/11) |
 | `baseline-slowest.csv` | 30 ô baseline chậm nhất (truy vấn 29/11) | fresh | có | 90 | baseline-20261129 | collect_baseline.py (truy vấn SQLite ngày 29/11) |
-| `baseline-summary.json` | Tổng hợp baseline (truy vấn 29/11) | fresh | có | 13 | baseline-20261129 | collect_baseline.py (truy vấn SQLite ngày 29/11) |
+| `baseline-summary.json` | Tổng hợp baseline (truy vấn 29/11) | fresh | có | 15 | baseline-20261129 | collect_baseline.py (truy vấn SQLite ngày 29/11) |
 | `batch-stage-timing.csv` | Wall-time từng stage (bảng) | fresh | có | 8 | batch-20261129 | collect_batch_stages.py |
 | `batch-stage-timing.json` | Wall-time từng stage pipeline lịch sử | fresh | có | 20 | batch-20261129 | collect_batch_stages.py (bấm giờ hàm stage, không sửa source) |
 | `catalog-health.csv` | Sức khỏe danh mục | fresh | có | 8 | infra-20261129 | data/metadata/daily_catalog_health.json |
 | `cluster-summary.json` | Cấu hình cụm | fresh | có | 3 | infra-20261129 | data/metadata/hust_cluster_config.json |
 | `hdfs-run-20261129.json` | Lần chạy Silver toàn cụm trên HDFS (đo 29/11) | fresh | có | 30 | hdfs-20261129 | collect_hdfs_run.py (Spark trên Docker HDFS+Spark) |
+| `live-funnel.json` | Phễu mẫu số phiên live và MAE cân bằng theo lượt | fresh | có | 10 | live-20261129 | collect_live_funnel.py (từ progress.json + live-eval.csv) |
 | `live/session_20261129/live-eval-crosstabs.json` | Cắt lát phiên live: nguồn dự báo, mốc trạm theo hai điều kiện lọc, cách dựng nhãn | fresh | có | 52 | live-20261129 | collect_live_crosstabs.py (từ live-eval.csv / live-arrivals.csv) |
 | `live/session_20261129/live-summary.json` | Tổng hợp phiên live 29/11 | fresh | có | 230 | live-20261129 | collect_live_session.py reconcile |
 | `live/session_20261129/progress.json` | Tiến độ cuối phiên live | fresh | không | 6 | live-20261129 | collect_live_session.py (progress) |
@@ -4124,6 +4173,7 @@ Sinh tự động ngày 2026-11-29T18:50:48+07:00 từ `build_claims.py`. Tổng
 | `raw-profile-summary.json` | Hồ sơ bản tin raw một ngày | fresh | có | 53 | raw-profile-20261119 | collect_raw_profile.py --day 2026-11-19 |
 | `runtime-local.json` | Runtime pipeline local (fixture) | fresh | có | 20 | runtime-local | collect_runtime.py local |
 | `runtime-online.json` | Runtime online một chu kỳ | fresh | có | 25 | runtime-online | collect_runtime.py online |
+| `speed-coverage-summary.json` | Tổng hợp độ phủ Speed theo tuyến | fresh | có | 14 | speed-20261129 | collect_speed_summary.py (từ speed-coverage.csv) |
 | `speed-coverage.csv` | Độ phủ nền Speed Layer theo tuyến | fresh | có | 564 | speed-20261129 | collect_realtime.py (speed_view.db) |
 | `speed-cycles.csv` | Chu kỳ Speed Layer | fresh | có | 399 | speed-20261129 | collect_realtime.py (speed_view.db) |
 | `speed-health.json` | Sức khỏe poller Speed Layer | fresh | có | 27 | speed-20261129 | collect_realtime.py (speed_view.db) |

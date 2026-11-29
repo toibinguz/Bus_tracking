@@ -61,6 +61,7 @@ if sessions:
     for ax,values,label in [(axes[0],err,"Sai số (giây)"),(axes[1],(100*err/ev.actual_sec)[ev.actual_sec>=30],"Sai số (%) · ETA thực ≥ 30 s")]:
         ax.hist(values.clip(-600,600),bins=40,color="#086f8a"); ax.axvline(0,color="black",lw=1)
         ax.set(xlabel=label,ylabel="Số dự báo",title=f"n = {len(values):,}")
+    axes[0].set_xlabel("Sai số (giây, cắt ±600)")
     fig.suptitle(f"Phiên live {summ['session']} · {summ['arrival_events']} lượt qua trạm · {summ['eval_rows']:,} dự báo")
     save(fig,"live-session-errors.png")
 
