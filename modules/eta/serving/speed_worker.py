@@ -20,7 +20,7 @@ def run_worker(
 ) -> int:
     """Khởi chạy vòng lặp Speed Layer độc lập ghi xuống `speed_view.db` cho đến khi nhận SIGINT/SIGTERM."""
     resolved_view_db = Path(view_db_path).expanduser().resolve() if view_db_path else default_speed_view_db_path(db_path)
-    store = SpeedViewStore(resolved_view_db, create_if_missing=True)
+    store = SpeedViewStore(resolved_view_db, read_only=False)
     service = BusMapServingService(db_path=db_path, load_model=False)
     poller = SpeedLayerPoller(service, poll_interval_sec=poll_interval_sec, view_store=store)
 
@@ -32,6 +32,8 @@ def run_worker(
     signal.signal(signal.SIGINT, _request_stop)
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, _request_stop)
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, _request_stop)
 
     print(
         f"[SpeedWorker] View DB: {resolved_view_db} | routes={len(service.get_poller_route_ids())}",

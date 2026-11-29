@@ -1,4 +1,4 @@
-"""SQLite WAL bridge (Shared Real-time View) giữa Speed Layer Worker và Serving Layer."""
+"""SQLite WAL bridge (Shared Real-time View) một chiều từ Speed Layer Worker sang Serving Layer."""
 
 from contextlib import contextmanager
 import json
@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 import threading
 import time
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Union
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 from uuid import uuid4
 
 from config.system_config import DEFAULT_DB_PATH
@@ -31,15 +31,6 @@ CREATE TABLE IF NOT EXISTS speed_batches (
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_speed_batches_created ON speed_batches(created_at);
-
-CREATE TABLE IF NOT EXISTS recent_timbus_focus (
-    route_id INTEGER NOT NULL,
-    dir_int INTEGER NOT NULL,
-    plate_norm TEXT NOT NULL,
-    tb_ts REAL NOT NULL,
-    PRIMARY KEY (route_id, dir_int, plate_norm)
-);
-CREATE INDEX IF NOT EXISTS idx_timbus_focus_ts ON recent_timbus_focus(tb_ts);
 
 CREATE TABLE IF NOT EXISTS live_incidents_snapshot (
     singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
@@ -74,21 +65,27 @@ def default_speed_view_db_path(serving_db_path: Optional[Union[str, Path]] = Non
 
 
 class SpeedViewStore:
-    """Cầu nối SQLite WAL 2 chiều giữa tiến trình Speed Layer và Serving Layer."""
+    """Cầu nối SQLite WAL một chiều: Speed Worker sở hữu quyền ghi, Serving chỉ mở `mode=ro`."""
 
-    def __init__(self, db_path: Union[str, Path], create_if_missing: bool = True):
+    def __init__(self, db_path: Union[str, Path], read_only: bool = False):
         self.db_path = Path(db_path).expanduser().resolve()
-        self._create_if_missing = bool(create_if_missing)
+        self._read_only = bool(read_only)
         self._local = threading.local()
         self._conn_lock = threading.Lock()
         self._conns: Dict[int, Tuple[sqlite3.Connection, int]] = {}
         self._schema_initialized = False
-        if self._create_if_missing:
+        if not self._read_only:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
             self._ensure_schema()
 
     @staticmethod
-    def _configure_connection(conn: sqlite3.Connection) -> None:
+    def _configure_reader(conn: sqlite3.Connection) -> None:
+        conn.execute("PRAGMA busy_timeout = 3000")
+        conn.execute("PRAGMA query_only = ON")
+        conn.execute("PRAGMA temp_store = MEMORY")
+
+    @staticmethod
+    def _configure_writer(conn: sqlite3.Connection) -> None:
         conn.execute("PRAGMA busy_timeout = 3000")
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
@@ -101,34 +98,46 @@ class SpeedViewStore:
         except FileNotFoundError:
             return 0
 
-    def _get_conn(self, create_now: bool = False) -> Optional[sqlite3.Connection]:
+    def _drop_thread_conn(self, tid: int) -> None:
+        entry = getattr(self._local, "conn_entry", None)
+        if entry is not None:
+            try:
+                entry[0].close()
+            except Exception:
+                pass
+            with self._conn_lock:
+                self._conns.pop(tid, None)
+            self._local.conn_entry = None
+        self._schema_initialized = False
+
+    def _get_conn(self) -> Optional[sqlite3.Connection]:
         tid = threading.get_ident()
         exists = self.db_path.exists()
-        if not exists and not (create_now or self._create_if_missing):
-            return None
-        if not exists and (create_now or self._create_if_missing):
+        if not exists:
+            self._drop_thread_conn(tid)
+            if self._read_only:
+                return None
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
 
         inode_key = self._current_inode_key()
         entry = getattr(self._local, "conn_entry", None)
         if entry is not None:
             conn, prev_inode = entry
-            if prev_inode == inode_key or not exists:
+            if prev_inode == inode_key:
                 return conn
-            try:
-                conn.close()
-            except Exception:
-                pass
-            with self._conn_lock:
-                self._conns.pop(tid, None)
-            self._local.conn_entry = None
-            self._schema_initialized = False
+            self._drop_thread_conn(tid)
 
-        conn = sqlite3.connect(str(self.db_path), timeout=3.0, isolation_level=None, check_same_thread=False)
-        self._configure_connection(conn)
-        if (create_now or self._create_if_missing) and not self._schema_initialized:
-            self._init_schema(conn)
-            self._schema_initialized = True
+        if self._read_only:
+            uri = f"{self.db_path.as_uri()}?mode=ro"
+            conn = sqlite3.connect(uri, uri=True, timeout=3.0, isolation_level=None, check_same_thread=False)
+            self._configure_reader(conn)
+        else:
+            conn = sqlite3.connect(str(self.db_path), timeout=3.0, isolation_level=None, check_same_thread=False)
+            self._configure_writer(conn)
+            if not self._schema_initialized:
+                self._init_schema(conn)
+                self._schema_initialized = True
+
         new_inode = self._current_inode_key()
         self._local.conn_entry = (conn, new_inode)
         with self._conn_lock:
@@ -144,14 +153,18 @@ class SpeedViewStore:
         )
 
     def _ensure_schema(self) -> None:
-        conn = self._get_conn(create_now=True)
+        if self._read_only:
+            raise sqlite3.OperationalError("attempt to write a readonly database")
+        conn = self._get_conn()
         if conn is not None and not self._schema_initialized:
             self._init_schema(conn)
             self._schema_initialized = True
 
     @contextmanager
     def _write_tx(self):
-        conn = self._get_conn(create_now=True)
+        if self._read_only:
+            raise sqlite3.OperationalError("attempt to write a readonly database")
+        conn = self._get_conn()
         assert conn is not None
         if not self._schema_initialized:
             self._init_schema(conn)
@@ -282,12 +295,13 @@ class SpeedViewStore:
             )
 
     def prune_expired(self, now_epoch: float, ttl_sec: float = DEFAULT_SPEED_VIEW_TTL_SEC) -> int:
+        if self._read_only:
+            raise sqlite3.OperationalError("attempt to write a readonly database")
         cutoff = float(now_epoch) - float(ttl_sec)
         removed = 0
         with self._write_tx() as conn:
-            c1 = conn.execute("DELETE FROM speed_batches WHERE created_at < ?", (cutoff,))
-            c2 = conn.execute("DELETE FROM recent_timbus_focus WHERE tb_ts < ?", (cutoff,))
-            removed = int(c1.rowcount or 0) + int(c2.rowcount or 0)
+            cur = conn.execute("DELETE FROM speed_batches WHERE created_at < ?", (cutoff,))
+            removed = int(cur.rowcount or 0)
         conn = self._get_conn()
         if conn is not None:
             try:
@@ -295,60 +309,6 @@ class SpeedViewStore:
             except sqlite3.OperationalError:
                 pass
         return removed
-
-    # --------------------------------------------------------- Bidirectional TimBus Focus Leases
-    def record_focus_timbus_hits(
-        self,
-        route_id: int,
-        dir_int: int,
-        plates_with_ts: Iterable[Tuple[str, float]],
-    ) -> int:
-        rows = [
-            (int(route_id), int(dir_int), str(plate_norm), float(tb_ts))
-            for plate_norm, tb_ts in plates_with_ts
-            if plate_norm
-        ]
-        if not rows:
-            return 0
-        try:
-            with self._write_tx() as conn:
-                conn.executemany(
-                    """
-                    INSERT INTO recent_timbus_focus (route_id, dir_int, plate_norm, tb_ts)
-                    VALUES (?, ?, ?, ?)
-                    ON CONFLICT(route_id, dir_int, plate_norm) DO UPDATE SET
-                        tb_ts = MAX(recent_timbus_focus.tb_ts, excluded.tb_ts)
-                    """,
-                    rows,
-                )
-            return len(rows)
-        except sqlite3.OperationalError as exc:
-            logger.warning("Không ghi được recent_timbus_focus (non-fatal): %s", exc)
-            return 0
-
-    def get_recent_focus_plates(
-        self,
-        route_id: int,
-        dir_int: int,
-        now_epoch: float,
-        max_age_sec: float = 45.0,
-    ) -> Set[str]:
-        conn = self._get_conn()
-        if conn is None:
-            return set()
-        cutoff = float(now_epoch) - float(max_age_sec)
-        try:
-            rows = conn.execute(
-                """
-                SELECT plate_norm
-                FROM recent_timbus_focus
-                WHERE route_id = ? AND dir_int = ? AND tb_ts > ?
-                """,
-                (int(route_id), int(dir_int), cutoff),
-            ).fetchall()
-            return {str(r[0]) for r in rows}
-        except sqlite3.OperationalError:
-            return set()
 
     # ------------------------------------------------------------------ Readers (Serving Layer)
     def fetch_batches_since(
@@ -358,12 +318,12 @@ class SpeedViewStore:
         min_epoch: float,
         known_db_id: Optional[str] = None,
     ) -> Tuple[List[Dict[str, Any]], int, Optional[str], Optional[str], bool]:
-        conn = self._get_conn()
-        if conn is None:
-            return [], 0, None, None, False
         effective_last_seq = int(last_seq)
         session_reset = False
         try:
+            conn = self._get_conn()
+            if conn is None:
+                return [], 0, None, None, False
             try:
                 meta_row = conn.execute(
                     "SELECT db_lifecycle_id FROM store_meta WHERE singleton_id = 1"
@@ -386,8 +346,6 @@ class SpeedViewStore:
             max_seq_row = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM speed_batches").fetchone()
             max_seq = int(max_seq_row[0]) if max_seq_row else 0
 
-            # Reset cursor if DB file was replaced (new db_lifecycle_id) or truncated (max_seq < cursor),
-            # even if the replacement DB already accumulated more rows than effective_last_seq.
             if (known_db_id is not None and current_db_id is not None and current_db_id != known_db_id) or (
                 max_seq < effective_last_seq
             ):
@@ -428,10 +386,10 @@ class SpeedViewStore:
         return batches, new_last_seq, current_session, current_db_id, session_reset
 
     def load_incidents(self) -> Optional[Tuple[dict, float]]:
-        conn = self._get_conn()
-        if conn is None:
-            return None
         try:
+            conn = self._get_conn()
+            if conn is None:
+                return None
             row = conn.execute(
                 "SELECT payload_json, updated_epoch FROM live_incidents_snapshot WHERE singleton_id = 1"
             ).fetchone()
@@ -446,7 +404,6 @@ class SpeedViewStore:
         now_epoch: float,
         stale_after_sec: float = DEFAULT_HEALTH_STALE_SEC,
     ) -> Dict[str, Any]:
-        conn = self._get_conn()
         base_waiting = {
             "mode": "external",
             "status": "waiting_external",
@@ -465,9 +422,10 @@ class SpeedViewStore:
             "gap_routes_top": {},
             "incidents": {"fetched_at": None, "count": 0, "last_sync_epoch": None, "error": None},
         }
-        if conn is None:
-            return base_waiting
         try:
+            conn = self._get_conn()
+            if conn is None:
+                return base_waiting
             row = conn.execute(
                 "SELECT writer_session_id, pid, heartbeat_epoch, snapshot_json FROM poller_health WHERE singleton_id = 1"
             ).fetchone()
@@ -518,7 +476,11 @@ class SpeedViewSyncer:
 
     def start(self) -> int:
         """Bootstrap dữ liệu hiện có từ `speed_view.db` rồi chạy thread đồng bộ 2s."""
-        replayed = self._service.sync_from_speed_view()
+        try:
+            replayed = self._service.sync_from_speed_view()
+        except Exception as exc:
+            logger.warning("Bootstrap speed_view.db gặp lỗi tạm thời (sẽ thử lại ở background sync): %s", exc)
+            replayed = 0
         self._last_sweep_mono = time.monotonic()
         with self._lock:
             if self._thread is not None and self._thread.is_alive():

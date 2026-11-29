@@ -46,7 +46,7 @@ def _resolve_speed_layer_mode() -> str:
 _SERVING_DB_PATH = os.environ.get("SERVING_DB_PATH") or None
 _SPEED_LAYER_MODE = _resolve_speed_layer_mode()
 speed_view_store = (
-    SpeedViewStore(default_speed_view_db_path(_SERVING_DB_PATH), create_if_missing=False)
+    SpeedViewStore(default_speed_view_db_path(_SERVING_DB_PATH), read_only=True)
     if _SPEED_LAYER_MODE == "external"
     else None
 )

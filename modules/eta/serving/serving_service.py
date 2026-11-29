@@ -321,7 +321,7 @@ class BusMapServingService:
         self._speed_view_incidents_epoch = 0.0
         self._speed_view_sync_lock = threading.Lock()
 
-    def _prepare_vehicle(self,route_id,dir_int,vehicle,now_epoch):
+    def _prepare_vehicle(self,route_id,dir_int,vehicle,now_epoch,reset_live_cache=True):
         vehicle=self._extractor.project_vehicle(route_id,dir_int,vehicle,now_epoch)
         plate=TimBusClient.normalize_plate(vehicle.plate) or f"id:{vehicle.id}"
         key=(route_id,dir_int,plate)
@@ -330,10 +330,11 @@ class BusMapServingService:
             previous=self._projection_generations.get(key,0)
             if vehicle.projection_generation!=previous:
                 self._speed_tracker.reset_vehicle(route_id,plate)
-                for cached_key in list(self._tb_last_valid):
-                    if cached_key==(route_id,dir_int,plate):self._tb_last_valid.pop(cached_key,None)
-                for passed_key in list(self._passed_station_plates):
-                    if passed_key[0]==route_id and passed_key[1]==dir_int and passed_key[3]==plate:self._passed_station_plates.pop(passed_key,None)
+                if reset_live_cache:
+                    for cached_key in list(self._tb_last_valid):
+                        if cached_key==(route_id,dir_int,plate):self._tb_last_valid.pop(cached_key,None)
+                    for passed_key in list(self._passed_station_plates):
+                        if passed_key[0]==route_id and passed_key[1]==dir_int and passed_key[3]==plate:self._passed_station_plates.pop(passed_key,None)
                 reset_payload=(vehicle.id,vehicle.projection_generation,vehicle.projection_status)
             self._projection_generations[key]=vehicle.projection_generation
         if reset_payload is not None:
@@ -666,7 +667,6 @@ class BusMapServingService:
                     self._last_timbus_status = {}
                 self._last_timbus_status[(route_id, dir_int)] = (tb_status, tb_err)
 
-            focus_hits: List[Tuple[str, float]] = []
             for p_norm in plates_to_query:
                 bm_entry = bm_proj.get(p_norm)
                 if bm_entry is None:
@@ -713,7 +713,6 @@ class BusMapServingService:
 
                         if not bm_ahead_newer:
                             tb_valid_by_plate[p_norm] = tb_dto
-                            focus_hits.append((p_norm, tb_ts))
                         continue
 
                 # Tầng 2 (missing_tb) + Monotonicity Guard khi gói BusMap 15s làm mới: không kéo lùi xe vừa có TimBus tươi
@@ -724,8 +723,6 @@ class BusMapServingService:
                     within_limit = (now_epoch - last_ts) <= TIMBUS_HOLD_FRESH_SEC
                     if within_limit and s_bm < last_s_tb:
                         tb_valid_by_plate[p_norm] = last_dto
-            if focus_hits and getattr(self, "_speed_view_store", None) is not None:
-                self._speed_view_store.record_focus_timbus_hits(route_id, dir_int, focus_hits)
         else:
             with self._tb_lock:
                 if not hasattr(self, "_last_timbus_status"):
@@ -1287,12 +1284,20 @@ class BusMapServingService:
         return recent
 
     def ingest_speed_layer_vehicles(
-        self, route_id: int, dir_int: int, vehicles: List[BusVehicleDTO], now_epoch: float
+        self,
+        route_id: int,
+        dir_int: int,
+        vehicles: List[BusVehicleDTO],
+        now_epoch: float,
+        update_live_cache: bool = True,
     ) -> List[BusVehicleDTO]:
-        """Nạp snapshot BusMap từ Speed Layer vào RouteProjectionTracker + MacroSpeedTracker."""
+        """Nạp snapshot BusMap từ Speed Layer vào RouteProjectionTracker + MacroSpeedTracker + CausalFeatures."""
         if not vehicles:
             return []
-        prepared = [self._prepare_vehicle(route_id, dir_int, v, now_epoch) for v in vehicles]
+        prepared = [
+            self._prepare_vehicle(route_id, dir_int, v, now_epoch, reset_live_cache=update_live_cache)
+            for v in vehicles
+        ]
         prepared = [v for v in prepared if v.matched_projection is not None]
         if prepared:
             self._extractor.update_observation(route_id, dir_int, prepared, now_epoch)
@@ -1315,8 +1320,9 @@ class BusMapServingService:
         bm_v: BusVehicleDTO,
         tb_rec: Any,
         now_epoch: float,
+        update_live_cache: bool = True,
     ) -> Optional[BusVehicleDTO]:
-        """Nạp bản ghi TimBus hit từ Speed Layer vào _tb_last_valid + extractor + CausalFeatures."""
+        """Nạp bản ghi TimBus hit vào feature/projection; chỉ cập nhật `_tb_last_valid` khi chính luồng hỏi TimBus."""
         dir_str = "go" if dir_int == 0 else "re"
         shape_model = self._get_shape_model(route_id, dir_str)
         if shape_model is None:
@@ -1340,12 +1346,14 @@ class BusMapServingService:
                 "telemetry_source": "timbus",
             }
         )
-        tb_dto = self._prepare_vehicle(route_id, dir_int, tb_dto, now_epoch)
+        tb_dto = self._prepare_vehicle(
+            route_id, dir_int, tb_dto, now_epoch, reset_live_cache=update_live_cache
+        )
         if tb_dto.matched_projection is None:
             return None
         s_tb, _, seg_idx_tb = tb_dto.matched_projection
         p_norm = TimBusClient.normalize_plate(tb_dto.plate)
-        if p_norm:
+        if update_live_cache and p_norm:
             with self._tb_lock:
                 existing = self._tb_last_valid.get((route_id, dir_int, p_norm))
                 if existing is None or tb_ts >= existing[0]:
@@ -1398,12 +1406,16 @@ class BusMapServingService:
                 payload = batch["payload"]
                 if kind == "busmap_route":
                     vehicles = [BusVehicleDTO.model_validate(item) for item in payload]
-                    self.ingest_speed_layer_vehicles(route_id, dir_int, vehicles, obs_epoch)
+                    self.ingest_speed_layer_vehicles(
+                        route_id, dir_int, vehicles, obs_epoch, update_live_cache=False
+                    )
                     replayed += 1
                 elif kind == "timbus_hit":
                     bm_v = BusVehicleDTO.model_validate(payload["bm_v"])
                     tb_rec = SimpleNamespace(**payload["tb_rec"])
-                    self.ingest_speed_layer_timbus_hit(route_id, dir_int, bm_v, tb_rec, obs_epoch)
+                    self.ingest_speed_layer_timbus_hit(
+                        route_id, dir_int, bm_v, tb_rec, obs_epoch, update_live_cache=False
+                    )
                     replayed += 1
             if new_seq > self._speed_view_last_seq or session_reset:
                 self._speed_view_last_seq = new_seq

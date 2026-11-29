@@ -6,7 +6,7 @@ Nhiệm vụ:
   1. Quét BusMap `route_query` 48 tuyến baseline mỗi 45s để làm ấm `MacroSpeedTracker` & `RouteProjectionTracker`
      (triệt tiêu cold-start 3-5 phút khi người dùng mở trang).
   2. Trám TimBus dàn trải (2 workers, `anchors[:1]`) cho xe trễ >= 60s hoặc biến mất giữa tuyến,
-     tự động bỏ qua các xe mà Serving Layer vừa focus (< 45s) trong `_tb_last_valid`.
+     tự động bỏ qua các xe mà chính Speed Layer vừa cập nhật TimBus gần đây (< 45s) trong `_tb_last_valid`.
   3. Phân loại 4 trạng thái (RECOVERED_LIVE / TERMINAL_OR_DEPOT_PARKED / ON_CORRIDOR_GAP / UPSTREAM_ERROR)
      kèm Circuit Breaker (90s) và đóng hoàn toàn ngoài giờ hoạt động (22:30 - 04:45).
 """
@@ -274,10 +274,6 @@ class SpeedLayerPoller:
                     recent_tb: Set[str] = self._service.get_recent_timbus_plates(
                         route_id, dir_int, now_ts, max_age_sec=self.poll_interval_sec
                     )
-                    if self._view_store is not None:
-                        recent_tb = recent_tb | self._view_store.get_recent_focus_plates(
-                            route_id, dir_int, now_ts, max_age_sec=self.poll_interval_sec
-                        )
                     prev_by_plate = self._prev_active.get((route_id, dir_int), {})
                     for p_norm, v in curr_by_plate.items():
                         if p_norm in recent_tb:
