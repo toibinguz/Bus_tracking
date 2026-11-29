@@ -199,10 +199,22 @@ Kiểm tra khớp nguồn (chống ảo giác bằng máy):
 
 Lệnh này đọc lại nguồn, băm lại sha256 và sinh lại claims rồi so với `nhan-dinh.json`; lệch thì thoát khác 0 để buộc sinh lại.
 
-## 6. Việc nên bổ sung (chưa làm)
+## 6. Việc nên bổ sung và hạn chế cần nêu
 
-1. **Mở rộng phép đo stage**: hiện là subset 2 ngày/2 tuyến (baseline rất mỏng); nên chạy nhiều ngày/tuyến hơn để tách thời gian baseline/features đáng tin hơn.
-2. **Mở rộng lần chạy HDFS**: hiện chỉ một ngày mẫu (2026-11-19); nên chạy nhiều ngày hơn để thấy quy mô toàn kho.
+**Hạn chế của phép đo hiện tại** (điều kiện đọc từng số nằm cạnh bảng/hình ở báo cáo chính):
+
+- **Offline là in-sample:** phần chấm ETA dùng `split = test` nhưng vòng dừng sớm được chọn trên chính tập test (`no_valid = true`, `early_stopped_on_test = true`), nên không phải ước lượng trên dữ liệu hoàn toàn mới.
+- **Nhãn live phần lớn là ngoại suy:** chỉ **3/308** lượt qua trạm đọc trực tiếp khoảng cách về 0; **305** lượt còn lại suy từ xu hướng giảm khoảng cách; **152** lượt xếp mức `extrapolated`.
+- **Live loại nhiều lượt:** **747/1.055** lượt tiếp cận (~**70,8 %**) bị loại vì chưa đủ tin cậy, nên tập live chỉ phản ánh thiểu số lượt sạch.
+- **Hai đường Serving khác nhau:** phiên live khởi tạo Serving trực tiếp (tự truy vấn), không đi qua đường bootstrap từ speed view mà web thật dùng; đường bootstrap đo riêng bằng phép đo chu kỳ.
+- **Stage timing chỉ subset:** wall-time từng stage chạy trên subset 2 ngày/2 tuyến, đủ thấy `silver` chiếm **92,46 %** nhưng chưa đủ kết luận toàn cỗ.
+- **Không so v1 ↔ v3:** v1 huấn luyện trên cửa sổ fit khác nên không chấm được trên cùng dòng với v3; đối chiếu công bố là v3 với baseline trên cùng dòng.
+- **Không có chuỗi vận tốc 180/300 s theo thời gian cho một xe:** phiên warm chỉ lưu phân bố tuổi tin và vận tốc theo tuyến; báo cáo trình bày phân bố đã đo, không nội suy.
+
+**Việc nên bổ sung (chưa làm):**
+
+1. **Mở rộng phép đo stage:** hiện là subset 2 ngày/2 tuyến (baseline rất mỏng); nên chạy nhiều ngày/tuyến hơn để tách thời gian baseline/features đáng tin hơn.
+2. **Mở rộng lần chạy HDFS:** hiện chỉ một ngày mẫu (2026-11-19); nên chạy nhiều ngày hơn để thấy quy mô toàn kho.
 3. **Mở rộng phiên live** sang nhiều tuyến/giờ hơn nếu cần thêm lượt qua trạm.
 4. **Hồ sơ nhiều ngày** cho `raw-profile` (hiện chỉ một ngày 2026-11-19).
 
