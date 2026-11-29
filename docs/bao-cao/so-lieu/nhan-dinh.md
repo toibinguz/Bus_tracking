@@ -1,10 +1,9 @@
 # Sổ nhận định — claims chống ảo giác
 
-Sinh tự động ngày 2026-11-29T16:13:08+07:00 từ `build_claims.py`. Tổng **17,195** claim / **118** artifact.
+Sinh tự động ngày 2026-11-29T18:38:42+07:00 từ `build_claims.py`. Tổng **6,189** claim / **46** artifact.
 
 - **Dùng được (fresh):** đo/đọc 29/11/2026 — trích được.
 - **Tham chiếu (reference):** sinh trước 29/11 — chỉ nêu như số lịch sử.
-- **Lưu trữ (archive):** chứng cứ — không trích làm số hiện hành.
 
 > Luật đọc đầy đủ: `LUAT-DOC.md`. Bản máy đọc: `nhan-dinh.json` (đầy đủ) và `nhan-dinh-citable.json` (fresh + reference).
 
@@ -322,6 +321,44 @@ Sinh tự động ngày 2026-11-29T16:13:08+07:00 từ `build_claims.py`. Tổng
 | last observation dist m | 157 | m |  | `convergence.last_observation_dist_m` |
 
 ### 1.2. Xử lý
+
+#### `hdfs-run-20261129.json`
+
+*Lần chạy Silver toàn cụm trên HDFS (đo 29/11)* — 197 lô bus+incidents ngày 2026-11-19 (267.653.040 byte), HF revision 9f6e4d52
+
+- Nhóm: `hdfs-20261129` · Nguồn: collect_hdfs_run.py (Spark trên Docker HDFS+Spark)
+- Đo lúc: 2026-11-29 · Độ tươi: **fresh** · Trích được: có
+- Lưu ý: Một ngày mẫu (2026-11-19); 2 executor host × 2 core / 512 MiB; số dòng là của ngày đó
+
+| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
+|---|---:|---|---:|---|
+| reused publication | đúng | bool |  | `reused_publication` |
+| input batches | 197 | lô |  | `input_batches` |
+| input bytes | 267,653,040 | bytes |  | `input_bytes` |
+| bus batches | 118 | lô |  | `bus_batches` |
+| incident batches | 79 | lô |  | `incident_batches` |
+| raw bus rows | 640,945 | dòng |  | `raw_bus_rows` |
+| unique bus events | 496,891 | sự kiện |  | `unique_bus_events` |
+| duplicate bus observations | 126,731 | quan sát |  | `duplicate_bus_observations` |
+| accepted bus rows | 391,088 | dòng |  | `accepted_bus_rows` |
+| rejected bus rows | 123,126 | dòng |  | `rejected_bus_rows` |
+| bus reject input | 17,323 |  |  | `bus_reject_input` |
+| raw incident rows | 18,719 | dòng |  | `raw_incident_rows` |
+| incident observations | 18,719 | quan sát |  | `incident_observations` |
+| duplicate incident observations | 0 | quan sát |  | `duplicate_incident_observations` |
+| rejected incidents | 0 |  |  | `rejected_incidents` |
+| incidents reject input | 0 |  |  | `incidents_reject_input` |
+| vehicle sessions | 2,154 | phiên |  | `vehicle_sessions` |
+| largest session events | 825 | sự kiện |  | `largest_session_events` |
+| peak worker rss kib | 239,740 | KiB |  | `peak_worker_rss_kib` |
+| executor host count | 2 | mục |  | `executor_host_count` |
+| executor cores | 2 |  |  | `executor_cores` |
+| executor memory mib | 512 | MiB |  | `executor_memory_mib` |
+| max cores | 4 |  |  | `max_cores` |
+| spark partitions | 8 | phân vùng |  | `spark_partitions` |
+| verified batches | 197 | lô |  | `verified_batches` |
+| verified raw bytes | 267,653,040 | bytes |  | `verified_raw_bytes` |
+| elapsed seconds | 164.023 | s |  | `elapsed_seconds` |
 
 #### `batch-stage-timing.json`
 
@@ -3145,54 +3182,7 @@ Sinh tự động ngày 2026-11-29T16:13:08+07:00 từ `build_claims.py`. Tổng
 
 ## 2. Số tham chiếu (reference — không thay số hiện hành)
 
-### 2.1. Live ETA
-
-#### `live-errors.csv`
-
-*Sai số phiên live 17/11 (cũ)* — 14 lượt qua trạm, 11 xe, 1.145 dòng dự báo
-
-- Nhóm: `live-20261117` · Nguồn: archive/.../live_raw_20261117
-- Đo lúc: 2026-11-29 · Độ tươi: **reference** · Trích được: có
-- Lưu ý: Mẫu realtime quá mỏng; mốc 10 trạm có 0 dòng; KHÔNG dùng thay phiên 29/11
-
-| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
-|---|---:|---|---:|---|
-| Số mẫu | 1,145 | mẫu |  | `hops=all` |
-| events | 14 |  | 1,145 | `hops=all` |
-| mae s | 33.653991 | s | 1,145 | `hops=all` |
-| p90 ae s | 75.489015 | s | 1,145 | `hops=all` |
-| bias s | 5.565741 | s | 1,145 | `hops=all` |
-| WAPE | 12.19816 | % | 1,145 | `hops=all` |
-| n pct | 1,060 | % | 1,145 | `hops=all` |
-| MAPE (actual ≥ 30s) | 14.433745 | % | 1,145 | `hops=all` |
-| Số mẫu | 245 | mẫu |  | `hops=1` |
-| events | 14 |  | 245 | `hops=1` |
-| mae s | 13.018651 | s | 245 | `hops=1` |
-| p90 ae s | 27.450383 | s | 245 | `hops=1` |
-| bias s | 2.374421 | s | 245 | `hops=1` |
-| WAPE | 24.628421 | % | 245 | `hops=1` |
-| n pct | 160 | % | 245 | `hops=1` |
-| MAPE (actual ≥ 30s) | 20.721204 | % | 245 | `hops=1` |
-| Số mẫu | 222 | mẫu |  | `hops=2` |
-| events | 12 |  | 222 | `hops=2` |
-| mae s | 16.368219 | s | 222 | `hops=2` |
-| p90 ae s | 30.845893 | s | 222 | `hops=2` |
-| bias s | 1.804853 | s | 222 | `hops=2` |
-| WAPE | 12.552219 | % | 222 | `hops=2` |
-| n pct | 222 | % | 222 | `hops=2` |
-| MAPE (actual ≥ 30s) | 13.857831 | % | 222 | `hops=2` |
-| Số mẫu | 117 | mẫu |  | `hops=5` |
-| events | 7 |  | 117 | `hops=5` |
-| mae s | 44.179582 | s | 117 | `hops=5` |
-| p90 ae s | 162.578872 | s | 117 | `hops=5` |
-| bias s | 23.885993 | s | 117 | `hops=5` |
-| WAPE | 10.676943 | % | 117 | `hops=5` |
-| n pct | 117 | % | 117 | `hops=5` |
-| MAPE (actual ≥ 30s) | 12.138412 | % | 117 | `hops=5` |
-| Số mẫu | 0 | mẫu |  | `hops=10` |
-| events | 0 |  | 0 | `hops=10` |
-
-### 2.2. Mô hình & sai số
+### 2.1. Mô hình & sai số
 
 #### `model-profile.json`
 
@@ -3307,355 +3297,7 @@ Sinh tự động ngày 2026-11-29T16:13:08+07:00 từ `build_claims.py`. Tổng
 | splits | 1,590 |  |  | `feature=inc_info_age_sec` |
 | mean gain | 77.711555 |  |  | `feature=inc_info_age_sec` |
 
-#### `v3-evaluation.json`
-
-*Đánh giá mô hình v3 (manifest)* — tập đánh giá trùng phần early stopping
-
-- Nhóm: `model-v3-manifest` · Nguồn: causal_eta_v3/manifest.json
-- Đo lúc: 2026-11-29 · Độ tươi: **reference** · Trích được: có
-- Lưu ý: Manifest sinh 27/11 → tham chiếu; tập đánh giá in-sample theo lựa chọn vòng
-
-| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
-|---|---:|---|---:|---|
-| Số dòng | 8,306,167 | count |  | `evaluation.overall.baseline.rows` |
-| MAE | 179.722687 | s | 8,306,167 | `evaluation.overall.baseline.mae` |
-| Trung vị sai số tuyệt đối | 99.510902 | s | 8,306,167 | `evaluation.overall.baseline.median_ae` |
-| P90 sai số | 425.573975 | s | 8,306,167 | `evaluation.overall.baseline.p90_ae` |
-| Bias | -58.287506 | s | 8,306,167 | `evaluation.overall.baseline.bias` |
-| crossings | 683,178 | count | 8,306,167 | `evaluation.overall.baseline.crossings` |
-| MAE cân bằng theo lượt qua trạm | 129.892349 | s | 8,306,167 | `evaluation.overall.baseline.crossing_balanced_mae` |
-| Số dòng | 8,306,167 | count |  | `evaluation.overall.model.rows` |
-| MAE | 138.912369 | s | 8,306,167 | `evaluation.overall.model.mae` |
-| Trung vị sai số tuyệt đối | 80.760986 | s | 8,306,167 | `evaluation.overall.model.median_ae` |
-| P90 sai số | 322.413428 | s | 8,306,167 | `evaluation.overall.model.p90_ae` |
-| Bias | -49.480434 | s | 8,306,167 | `evaluation.overall.model.bias` |
-| crossings | 683,178 | count | 8,306,167 | `evaluation.overall.model.crossings` |
-| MAE cân bằng theo lượt qua trạm | 100.319504 | s | 8,306,167 | `evaluation.overall.model.crossing_balanced_mae` |
-| train | 14,260,253 |  |  | `evaluation.rows_by_split.train` |
-| validation | 8,306,167 |  |  | `evaluation.rows_by_split.validation` |
-| test | 8,306,167 |  |  | `evaluation.rows_by_split.test` |
-| Số dòng | 275,951 | count |  | `evaluation.per_route.01.baseline.rows` |
-| MAE | 199.065201 | s | 275,951 | `evaluation.per_route.01.baseline.mae` |
-| Trung vị sai số tuyệt đối | 114.318848 | s | 275,951 | `evaluation.per_route.01.baseline.median_ae` |
-| P90 sai số | 478.204895 | s | 275,951 | `evaluation.per_route.01.baseline.p90_ae` |
-| Bias | -100.298126 | s | 275,951 | `evaluation.per_route.01.baseline.bias` |
-| crossings | 18,231 | count | 275,951 | `evaluation.per_route.01.baseline.crossings` |
-| MAE cân bằng theo lượt qua trạm | 148.827988 | s | 275,951 | `evaluation.per_route.01.baseline.crossing_balanced_mae` |
-| Số dòng | 275,951 | count |  | `evaluation.per_route.01.model.rows` |
-| MAE | 149.848862 | s | 275,951 | `evaluation.per_route.01.model.mae` |
-| Trung vị sai số tuyệt đối | 93.103638 | s | 275,951 | `evaluation.per_route.01.model.median_ae` |
-| P90 sai số | 343.56665 | s | 275,951 | `evaluation.per_route.01.model.p90_ae` |
-| Bias | -45.911522 | s | 275,951 | `evaluation.per_route.01.model.bias` |
-| crossings | 18,231 | count | 275,951 | `evaluation.per_route.01.model.crossings` |
-| MAE cân bằng theo lượt qua trạm | 113.997948 | s | 275,951 | `evaluation.per_route.01.model.crossing_balanced_mae` |
-| Số dòng | 299,582 | count |  | `evaluation.per_route.02.baseline.rows` |
-| MAE | 144.847321 | s | 299,582 | `evaluation.per_route.02.baseline.mae` |
-| Trung vị sai số tuyệt đối | 89.213715 | s | 299,582 | `evaluation.per_route.02.baseline.median_ae` |
-| P90 sai số | 330.44032 | s | 299,582 | `evaluation.per_route.02.baseline.p90_ae` |
-| Bias | -48.879284 | s | 299,582 | `evaluation.per_route.02.baseline.bias` |
-| crossings | 26,761 | count | 299,582 | `evaluation.per_route.02.baseline.crossings` |
-| MAE cân bằng theo lượt qua trạm | 112.470535 | s | 299,582 | `evaluation.per_route.02.baseline.crossing_balanced_mae` |
-| Số dòng | 299,582 | count |  | `evaluation.per_route.02.model.rows` |
-| MAE | 117.89579 | s | 299,582 | `evaluation.per_route.02.model.mae` |
-| Trung vị sai số tuyệt đối | 74.803375 | s | 299,582 | `evaluation.per_route.02.model.median_ae` |
-| P90 sai số | 271.984521 | s | 299,582 | `evaluation.per_route.02.model.p90_ae` |
-| Bias | -34.031757 | s | 299,582 | `evaluation.per_route.02.model.bias` |
-| crossings | 26,761 | count | 299,582 | `evaluation.per_route.02.model.crossings` |
-| MAE cân bằng theo lượt qua trạm | 92.173874 | s | 299,582 | `evaluation.per_route.02.model.crossing_balanced_mae` |
-| Số dòng | 138,163 | count |  | `evaluation.per_route.05.baseline.rows` |
-| MAE | 182.024475 | s | 138,163 | `evaluation.per_route.05.baseline.mae` |
-| Trung vị sai số tuyệt đối | 97.30835 | s | 138,163 | `evaluation.per_route.05.baseline.median_ae` |
-| P90 sai số | 434.729517 | s | 138,163 | `evaluation.per_route.05.baseline.p90_ae` |
-| Bias | -76.010857 | s | 138,163 | `evaluation.per_route.05.baseline.bias` |
-| crossings | 13,203 | count | 138,163 | `evaluation.per_route.05.baseline.crossings` |
-| MAE cân bằng theo lượt qua trạm | 120.605995 | s | 138,163 | `evaluation.per_route.05.baseline.crossing_balanced_mae` |
-| Số dòng | 138,163 | count |  | `evaluation.per_route.05.model.rows` |
-| MAE | 146.82373 | s | 138,163 | `evaluation.per_route.05.model.mae` |
-| Trung vị sai số tuyệt đối | 83.299805 | s | 138,163 | `evaluation.per_route.05.model.median_ae` |
-| P90 sai số | 358.463574 | s | 138,163 | `evaluation.per_route.05.model.p90_ae` |
-| Bias | -47.305553 | s | 138,163 | `evaluation.per_route.05.model.bias` |
-| crossings | 13,203 | count | 138,163 | `evaluation.per_route.05.model.crossings` |
-| MAE cân bằng theo lượt qua trạm | 97.856819 | s | 138,163 | `evaluation.per_route.05.model.crossing_balanced_mae` |
-| Số dòng | 63,724 | count |  | `evaluation.per_route.07.baseline.rows` |
-| MAE | 179.516861 | s | 63,724 | `evaluation.per_route.07.baseline.mae` |
-| Trung vị sai số tuyệt đối | 94.480087 | s | 63,724 | `evaluation.per_route.07.baseline.median_ae` |
-| P90 sai số | 450.344531 | s | 63,724 | `evaluation.per_route.07.baseline.p90_ae` |
-| Bias | 75.675774 | s | 63,724 | `evaluation.per_route.07.baseline.bias` |
-| crossings | 7,305 | count | 63,724 | `evaluation.per_route.07.baseline.crossings` |
-| MAE cân bằng theo lượt qua trạm | 127.416702 | s | 63,724 | `evaluation.per_route.07.baseline.crossing_balanced_mae` |
-| Số dòng | 63,724 | count |  | `evaluation.per_route.07.model.rows` |
-| MAE | 129.263504 | s | 63,724 | `evaluation.per_route.07.model.mae` |
-| Trung vị sai số tuyệt đối | 71.00412 | s | 63,724 | `evaluation.per_route.07.model.median_ae` |
-| P90 sai số | 296.895398 | s | 63,724 | `evaluation.per_route.07.model.p90_ae` |
-| Bias | -46.858067 | s | 63,724 | `evaluation.per_route.07.model.bias` |
-| crossings | 7,305 | count | 63,724 | `evaluation.per_route.07.model.crossings` |
-| MAE cân bằng theo lượt qua trạm | 86.087303 | s | 63,724 | `evaluation.per_route.07.model.crossing_balanced_mae` |
-| Số dòng | 208,264 | count |  | `evaluation.per_route.08A.baseline.rows` |
-| MAE | 130.999756 | s | 208,264 | `evaluation.per_route.08A.baseline.mae` |
-| Trung vị sai số tuyệt đối | 85.796997 | s | 208,264 | `evaluation.per_route.08A.baseline.median_ae` |
-| P90 sai số | 295.527637 | s | 208,264 | `evaluation.per_route.08A.baseline.p90_ae` |
-| Bias | -27.436907 | s | 208,264 | `evaluation.per_route.08A.baseline.bias` |
-| crossings | 21,271 | count | 208,264 | `evaluation.per_route.08A.baseline.crossings` |
-| MAE cân bằng theo lượt qua trạm | 104.948402 | s | 208,264 | `evaluation.per_route.08A.baseline.crossing_balanced_mae` |
-| Số dòng | 208,264 | count |  | `evaluation.per_route.08A.model.rows` |
-| MAE | 109.07795 | s | 208,264 | `evaluation.per_route.08A.model.mae` |
-| Trung vị sai số tuyệt đối | 67.567123 | s | 208,264 | `evaluation.per_route.08A.model.median_ae` |
-| P90 sai số | 257.279749 | s | 208,264 | `evaluation.per_route.08A.model.p90_ae` |
-| Bias | -37.573589 | s | 208,264 | `evaluation.per_route.08A.model.bias` |
-| crossings | 21,271 | count | 208,264 | `evaluation.per_route.08A.model.crossings` |
-| MAE cân bằng theo lượt qua trạm | 84.518723 | s | 208,264 | `evaluation.per_route.08A.model.crossing_balanced_mae` |
-| Số dòng | 134,036 | count |  | `evaluation.per_route.101A.baseline.rows` |
-| MAE | 192.43959 | s | 134,036 | `evaluation.per_route.101A.baseline.mae` |
-| Trung vị sai số tuyệt đối | 108.193115 | s | 134,036 | `evaluation.per_route.101A.baseline.median_ae` |
-| P90 sai số | 451.814209 | s | 134,036 | `evaluation.per_route.101A.baseline.p90_ae` |
-| Bias | -100.595947 | s | 134,036 | `evaluation.per_route.101A.baseline.bias` |
-| crossings | 7,971 | count | 134,036 | `evaluation.per_route.101A.baseline.crossings` |
-| MAE cân bằng theo lượt qua trạm | 139.533524 | s | 134,036 | `evaluation.per_route.101A.baseline.crossing_balanced_mae` |
-| Số dòng | 134,036 | count |  | `evaluation.per_route.101A.model.rows` |
-| MAE | 163.856094 | s | 134,036 | `evaluation.per_route.101A.model.mae` |
-| Trung vị sai số tuyệt đối | 93.61554 | s | 134,036 | `evaluation.per_route.101A.model.median_ae` |
-| P90 sai số | 379.504395 | s | 134,036 | `evaluation.per_route.101A.model.p90_ae` |
-| Bias | -79.156731 | s | 134,036 | `evaluation.per_route.101A.model.bias` |
-| crossings | 7,971 | count | 134,036 | `evaluation.per_route.101A.model.crossings` |
-| MAE cân bằng theo lượt qua trạm | 117.428391 | s | 134,036 | `evaluation.per_route.101A.model.crossing_balanced_mae` |
-| Số dòng | 163,654 | count |  | `evaluation.per_route.105.baseline.rows` |
-| MAE | 183.107513 | s | 163,654 | `evaluation.per_route.105.baseline.mae` |
-| Trung vị sai số tuyệt đối | 97.830673 | s | 163,654 | `evaluation.per_route.105.baseline.median_ae` |
-| P90 sai số | 437.35083 | s | 163,654 | `evaluation.per_route.105.baseline.p90_ae` |
-| Bias | -78.165741 | s | 163,654 | `evaluation.per_route.105.baseline.bias` |
-| crossings | 15,301 | count | 163,654 | `evaluation.per_route.105.baseline.crossings` |
-| MAE cân bằng theo lượt qua trạm | 130.365677 | s | 163,654 | `evaluation.per_route.105.baseline.crossing_balanced_mae` |
-| Số dòng | 163,654 | count |  | `evaluation.per_route.105.model.rows` |
-| MAE | 149.169937 | s | 163,654 | `evaluation.per_route.105.model.mae` |
-| Trung vị sai số tuyệt đối | 83.462402 | s | 163,654 | `evaluation.per_route.105.model.median_ae` |
-| P90 sai số | 352.690167 | s | 163,654 | `evaluation.per_route.105.model.p90_ae` |
-| Bias | -64.183105 | s | 163,654 | `evaluation.per_route.105.model.bias` |
-| crossings | 15,301 | count | 163,654 | `evaluation.per_route.105.model.crossings` |
-| MAE cân bằng theo lượt qua trạm | 107.759277 | s | 163,654 | `evaluation.per_route.105.model.crossing_balanced_mae` |
-| Số dòng | 142,089 | count |  | `evaluation.per_route.107.baseline.rows` |
-| MAE | 191.030792 | s | 142,089 | `evaluation.per_route.107.baseline.mae` |
-| Trung vị sai số tuyệt đối | 105.861816 | s | 142,089 | `evaluation.per_route.107.baseline.median_ae` |
-| P90 sai số | 431.251953 | s | 142,089 | `evaluation.per_route.107.baseline.p90_ae` |
-| Bias | -59.307278 | s | 142,089 | `evaluation.per_route.107.baseline.bias` |
-| crossings | 8,939 | count | 142,089 | `evaluation.per_route.107.baseline.crossings` |
-| MAE cân bằng theo lượt qua trạm | 138.373489 | s | 142,089 | `evaluation.per_route.107.baseline.crossing_balanced_mae` |
-| Số dòng | 142,089 | count |  | `evaluation.per_route.107.model.rows` |
-| MAE | 163.486938 | s | 142,089 | `evaluation.per_route.107.model.mae` |
-| Trung vị sai số tuyệt đối | 94.154282 | s | 142,089 | `evaluation.per_route.107.model.median_ae` |
-| P90 sai số | 367.124683 | s | 142,089 | `evaluation.per_route.107.model.p90_ae` |
-| Bias | -55.295818 | s | 142,089 | `evaluation.per_route.107.model.bias` |
-| crossings | 8,939 | count | 142,089 | `evaluation.per_route.107.model.crossings` |
-| MAE cân bằng theo lượt qua trạm | 116.144379 | s | 142,089 | `evaluation.per_route.107.model.crossing_balanced_mae` |
-| Số dòng | 32,379 | count |  | `evaluation.per_route.109.baseline.rows` |
-| MAE | 176.043884 | s | 32,379 | `evaluation.per_route.109.baseline.mae` |
-| Trung vị sai số tuyệt đối | 94.303482 | s | 32,379 | `evaluation.per_route.109.baseline.median_ae` |
-| P90 sai số | 459.547278 | s | 32,379 | `evaluation.per_route.109.baseline.p90_ae` |
-| Bias | 79.246063 | s | 32,379 | `evaluation.per_route.109.baseline.bias` |
-| crossings | 4,080 | count | 32,379 | `evaluation.per_route.109.baseline.crossings` |
-| MAE cân bằng theo lượt qua trạm | 133.436035 | s | 32,379 | `evaluation.per_route.109.baseline.crossing_balanced_mae` |
-| Số dòng | 32,379 | count |  | `evaluation.per_route.109.model.rows` |
-| MAE | 126.265129 | s | 32,379 | `evaluation.per_route.109.model.mae` |
-| Trung vị sai số tuyệt đối | 71.379082 | s | 32,379 | `evaluation.per_route.109.model.median_ae` |
-| P90 sai số | 304.346948 | s | 32,379 | `evaluation.per_route.109.model.p90_ae` |
-| Bias | -40.612408 | s | 32,379 | `evaluation.per_route.109.model.bias` |
-| crossings | 4,080 | count | 32,379 | `evaluation.per_route.109.model.crossings` |
-| MAE cân bằng theo lượt qua trạm | 93.035187 | s | 32,379 | `evaluation.per_route.109.model.crossing_balanced_mae` |
-| Số dòng | 144,641 | count |  | `evaluation.per_route.11.baseline.rows` |
-| MAE | 160.144638 | s | 144,641 | `evaluation.per_route.11.baseline.mae` |
-| Trung vị sai số tuyệt đối | 92.280029 | s | 144,641 | `evaluation.per_route.11.baseline.median_ae` |
-| P90 sai số | 363.031738 | s | 144,641 | `evaluation.per_route.11.baseline.p90_ae` |
-| Bias | -26.754372 | s | 144,641 | `evaluation.per_route.11.baseline.bias` |
-| crossings | 13,031 | count | 144,641 | `evaluation.per_route.11.baseline.crossings` |
-| MAE cân bằng theo lượt qua trạm | 124.800415 | s | 144,641 | `evaluation.per_route.11.baseline.crossing_balanced_mae` |
-| Số dòng | 144,641 | count |  | `evaluation.per_route.11.model.rows` |
-| MAE | 132.158936 | s | 144,641 | `evaluation.per_route.11.model.mae` |
-| Trung vị sai số tuyệt đối | 76.564941 | s | 144,641 | `evaluation.per_route.11.model.median_ae` |
-| P90 sai số | 299.175537 | s | 144,641 | `evaluation.per_route.11.model.p90_ae` |
-| Bias | -49.743107 | s | 144,641 | `evaluation.per_route.11.model.bias` |
-| crossings | 13,031 | count | 144,641 | `evaluation.per_route.11.model.crossings` |
-| MAE cân bằng theo lượt qua trạm | 101.505371 | s | 144,641 | `evaluation.per_route.11.model.crossing_balanced_mae` |
-| Số dòng | 55,693 | count |  | `evaluation.per_route.122.baseline.rows` |
-| MAE | 123.860596 | s | 55,693 | `evaluation.per_route.122.baseline.mae` |
-| Trung vị sai số tuyệt đối | 76.855255 | s | 55,693 | `evaluation.per_route.122.baseline.median_ae` |
-| P90 sai số | 266.492847 | s | 55,693 | `evaluation.per_route.122.baseline.p90_ae` |
-| Bias | -36.851353 | s | 55,693 | `evaluation.per_route.122.baseline.bias` |
-| crossings | 4,867 | count | 55,693 | `evaluation.per_route.122.baseline.crossings` |
-| MAE cân bằng theo lượt qua trạm | 94.647903 | s | 55,693 | `evaluation.per_route.122.baseline.crossing_balanced_mae` |
-| Số dòng | 55,693 | count |  | `evaluation.per_route.122.model.rows` |
-| MAE | 107.989975 | s | 55,693 | `evaluation.per_route.122.model.mae` |
-| Trung vị sai số tuyệt đối | 64.737061 | s | 55,693 | `evaluation.per_route.122.model.median_ae` |
-| P90 sai số | 239.166089 | s | 55,693 | `evaluation.per_route.122.model.p90_ae` |
-| Bias | -31.258335 | s | 55,693 | `evaluation.per_route.122.model.bias` |
-| crossings | 4,867 | count | 55,693 | `evaluation.per_route.122.model.crossings` |
-| MAE cân bằng theo lượt qua trạm | 79.72084 | s | 55,693 | `evaluation.per_route.122.model.crossing_balanced_mae` |
-| Số dòng | 21,802 | count |  | `evaluation.per_route.123.baseline.rows` |
-| MAE | 110.995903 | s | 21,802 | `evaluation.per_route.123.baseline.mae` |
-| Trung vị sai số tuyệt đối | 73.506119 | s | 21,802 | `evaluation.per_route.123.baseline.median_ae` |
-| P90 sai số | 274.16994 | s | 21,802 | `evaluation.per_route.123.baseline.p90_ae` |
-| Bias | 48.811611 | s | 21,802 | `evaluation.per_route.123.baseline.bias` |
-| crossings | 2,586 | count | 21,802 | `evaluation.per_route.123.baseline.crossings` |
-| MAE cân bằng theo lượt qua trạm | 83.192017 | s | 21,802 | `evaluation.per_route.123.baseline.crossing_balanced_mae` |
-| Số dòng | 21,802 | count |  | `evaluation.per_route.123.model.rows` |
-| MAE | 78.217606 | s | 21,802 | `evaluation.per_route.123.model.mae` |
-| Trung vị sai số tuyệt đối | 53.084869 | s | 21,802 | `evaluation.per_route.123.model.median_ae` |
-| P90 sai số | 176.451489 | s | 21,802 | `evaluation.per_route.123.model.p90_ae` |
-| Bias | -13.93884 | s | 21,802 | `evaluation.per_route.123.model.bias` |
-| crossings | 2,586 | count | 21,802 | `evaluation.per_route.123.model.crossings` |
-| MAE cân bằng theo lượt qua trạm | 60.190498 | s | 21,802 | `evaluation.per_route.123.model.crossing_balanced_mae` |
-| Số dòng | 73,019 | count |  | `evaluation.per_route.13.baseline.rows` |
-| MAE | 135.43573 | s | 73,019 | `evaluation.per_route.13.baseline.mae` |
-| Trung vị sai số tuyệt đối | 79.500549 | s | 73,019 | `evaluation.per_route.13.baseline.median_ae` |
-| P90 sai số | 295.04126 | s | 73,019 | `evaluation.per_route.13.baseline.p90_ae` |
-| Bias | -28.337692 | s | 73,019 | `evaluation.per_route.13.baseline.bias` |
-| crossings | 8,367 | count | 73,019 | `evaluation.per_route.13.baseline.crossings` |
-| MAE cân bằng theo lượt qua trạm | 98.892494 | s | 73,019 | `evaluation.per_route.13.baseline.crossing_balanced_mae` |
-| Số dòng | 73,019 | count |  | `evaluation.per_route.13.model.rows` |
-| MAE | 107.828629 | s | 73,019 | `evaluation.per_route.13.model.mae` |
-| Trung vị sai số tuyệt đối | 60.008781 | s | 73,019 | `evaluation.per_route.13.model.median_ae` |
-| P90 sai số | 235.904224 | s | 73,019 | `evaluation.per_route.13.model.p90_ae` |
-| Bias | -33.177319 | s | 73,019 | `evaluation.per_route.13.model.bias` |
-| crossings | 8,367 | count | 73,019 | `evaluation.per_route.13.model.crossings` |
-| MAE cân bằng theo lượt qua trạm | 77.833977 | s | 73,019 | `evaluation.per_route.13.model.crossing_balanced_mae` |
-| Số dòng | 131,269 | count |  | `evaluation.per_route.146.baseline.rows` |
-
-*… còn 578 claim nữa (đã lược để đọc); xem đủ trong `nhan-dinh.json`.*
-
-#### `model-versions.csv`
-
-*So v1 ↔ v3* — hai phiên bản mô hình
-
-- Nhóm: `model-versions-manifest` · Nguồn: manifest v1/v3 (26–27/11)
-- Đo lúc: 2026-11-29 · Độ tươi: **reference** · Trích được: có
-- Lưu ý: Manifest 26–27/11 → tham chiếu; v1/v3 khác cửa sổ fit nên baseline cũng đổi
-
-| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
-|---|---:|---|---:|---|
-| Số dòng | 8,305,587 | dòng |  | `version=v1\|method=baseline` |
-| mae s | 186.341 | s |  | `version=v1\|method=baseline` |
-| median ae s | 102.563 | s |  | `version=v1\|method=baseline` |
-| p90 ae s | 443.701 | s |  | `version=v1\|method=baseline` |
-| bias s | -61.502 | s |  | `version=v1\|method=baseline` |
-| crossings | 683,146 |  |  | `version=v1\|method=baseline` |
-| crossing balanced mae s | 134.173 | s |  | `version=v1\|method=baseline` |
-| Số dòng | 8,305,587 | dòng |  | `version=v1\|method=model` |
-| mae s | 141.559 | s |  | `version=v1\|method=model` |
-| median ae s | 82.212 | s |  | `version=v1\|method=model` |
-| p90 ae s | 328.44 | s |  | `version=v1\|method=model` |
-| bias s | -51.863 | s |  | `version=v1\|method=model` |
-| crossings | 683,146 |  |  | `version=v1\|method=model` |
-| crossing balanced mae s | 102.149 | s |  | `version=v1\|method=model` |
-| Số dòng | 8,306,167 | dòng |  | `version=v3\|method=baseline` |
-| mae s | 179.723 | s |  | `version=v3\|method=baseline` |
-| median ae s | 99.511 | s |  | `version=v3\|method=baseline` |
-| p90 ae s | 425.574 | s |  | `version=v3\|method=baseline` |
-| bias s | -58.288 | s |  | `version=v3\|method=baseline` |
-| crossings | 683,178 |  |  | `version=v3\|method=baseline` |
-| crossing balanced mae s | 129.892 | s |  | `version=v3\|method=baseline` |
-| Số dòng | 8,306,167 | dòng |  | `version=v3\|method=model` |
-| mae s | 138.912 | s |  | `version=v3\|method=model` |
-| median ae s | 80.761 | s |  | `version=v3\|method=model` |
-| p90 ae s | 322.413 | s |  | `version=v3\|method=model` |
-| bias s | -49.48 | s |  | `version=v3\|method=model` |
-| crossings | 683,178 |  |  | `version=v3\|method=model` |
-| crossing balanced mae s | 100.32 | s |  | `version=v3\|method=model` |
-
-#### `model-versions-provenance.csv`
-
-*Provenance v1 ↔ v3* — cửa sổ huấn luyện và split
-
-- Nhóm: `model-versions-manifest` · Nguồn: manifest v1/v3
-- Đo lúc: 2026-11-29 · Độ tươi: **reference** · Trích được: có
-- Lưu ý: Manifest 26–27/11 → tham chiếu
-
-| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
-|---|---:|---|---:|---|
-| Vòng dừng sớm | 1,199 |  |  | `version=v1` |
-| trained rounds | 1,200 |  |  | `version=v1` |
-| forecast every s | 120 | s |  | `version=v1` |
-| Số tuyến | 48 | tuyến |  | `version=v1` |
-| model bytes | 10,726,952 | bytes |  | `version=v1` |
-| Vòng dừng sớm | 2,995 |  |  | `version=v3` |
-| trained rounds | 3,000 |  |  | `version=v3` |
-| forecast every s | 120 | s |  | `version=v3` |
-| Số tuyến | 48 | tuyến |  | `version=v3` |
-| model bytes | 26,766,013 | bytes |  | `version=v3` |
-
-#### `model-versions-by-horizon.csv`
-
-*Sai số v1 ↔ v3 theo mốc trạm* — theo nhóm mốc trạm
-
-- Nhóm: `model-versions-manifest` · Nguồn: manifest v1/v3
-- Đo lúc: 2026-11-29 · Độ tươi: **reference** · Trích được: có
-- Lưu ý: Manifest 26–27/11 → tham chiếu; v1/v3 khác cửa sổ fit
-
-| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
-|---|---:|---|---:|---|
-| Số mẫu | 383,163 | mẫu |  | `version=v1\|horizon=1\|method=baseline` |
-| mae s | 62.626 | s | 383,163 | `version=v1\|horizon=1\|method=baseline` |
-| median ae s | 38.171 | s | 383,163 | `version=v1\|horizon=1\|method=baseline` |
-| p90 ae s | 122.679 | s | 383,163 | `version=v1\|horizon=1\|method=baseline` |
-| Số mẫu | 383,163 | mẫu |  | `version=v1\|horizon=1\|method=model` |
-| mae s | 45.744 | s | 383,163 | `version=v1\|horizon=1\|method=model` |
-| median ae s | 23.003 | s | 383,163 | `version=v1\|horizon=1\|method=model` |
-| p90 ae s | 97.745 | s | 383,163 | `version=v1\|horizon=1\|method=model` |
-| Số mẫu | 2,009,703 | mẫu |  | `version=v1\|horizon=2-5\|method=baseline` |
-| mae s | 95.614 | s | 2,009,703 | `version=v1\|horizon=2-5\|method=baseline` |
-| median ae s | 62.973 | s | 2,009,703 | `version=v1\|horizon=2-5\|method=baseline` |
-| p90 ae s | 191.3 | s | 2,009,703 | `version=v1\|horizon=2-5\|method=baseline` |
-| Số mẫu | 2,009,703 | mẫu |  | `version=v1\|horizon=2-5\|method=model` |
-| mae s | 73.884 | s | 2,009,703 | `version=v1\|horizon=2-5\|method=model` |
-| median ae s | 43.901 | s | 2,009,703 | `version=v1\|horizon=2-5\|method=model` |
-| p90 ae s | 159.235 | s | 2,009,703 | `version=v1\|horizon=2-5\|method=model` |
-| Số mẫu | 3,496,501 | mẫu |  | `version=v1\|horizon=6-15\|method=baseline` |
-| mae s | 172.118 | s | 3,496,501 | `version=v1\|horizon=6-15\|method=baseline` |
-| median ae s | 108.045 | s | 3,496,501 | `version=v1\|horizon=6-15\|method=baseline` |
-| p90 ae s | 387.35 | s | 3,496,501 | `version=v1\|horizon=6-15\|method=baseline` |
-| Số mẫu | 3,496,501 | mẫu |  | `version=v1\|horizon=6-15\|method=model` |
-| mae s | 135.472 | s | 3,496,501 | `version=v1\|horizon=6-15\|method=model` |
-| median ae s | 88.808 | s | 3,496,501 | `version=v1\|horizon=6-15\|method=model` |
-| p90 ae s | 294.113 | s | 3,496,501 | `version=v1\|horizon=6-15\|method=model` |
-| Số mẫu | 2,416,220 | mẫu |  | `version=v1\|horizon=16+\|method=baseline` |
-| mae s | 302.002 | s | 2,416,220 | `version=v1\|horizon=16+\|method=baseline` |
-| median ae s | 198.253 | s | 2,416,220 | `version=v1\|horizon=16+\|method=baseline` |
-| p90 ae s | 684.813 | s | 2,416,220 | `version=v1\|horizon=16+\|method=baseline` |
-| Số mẫu | 2,416,220 | mẫu |  | `version=v1\|horizon=16+\|method=model` |
-| mae s | 221.852 | s | 2,416,220 | `version=v1\|horizon=16+\|method=model` |
-| median ae s | 153.65 | s | 2,416,220 | `version=v1\|horizon=16+\|method=model` |
-| p90 ae s | 480.407 | s | 2,416,220 | `version=v1\|horizon=16+\|method=model` |
-| Số mẫu | 383,190 | mẫu |  | `version=v3\|horizon=1\|method=baseline` |
-| mae s | 61.775 | s | 383,190 | `version=v3\|horizon=1\|method=baseline` |
-| median ae s | 38.171 | s | 383,190 | `version=v3\|horizon=1\|method=baseline` |
-| p90 ae s | 122.329 | s | 383,190 | `version=v3\|horizon=1\|method=baseline` |
-| Số mẫu | 383,190 | mẫu |  | `version=v3\|horizon=1\|method=model` |
-| mae s | 44.444 | s | 383,190 | `version=v3\|horizon=1\|method=model` |
-| median ae s | 22.573 | s | 383,190 | `version=v3\|horizon=1\|method=model` |
-| p90 ae s | 94.25 | s | 383,190 | `version=v3\|horizon=1\|method=model` |
-| Số mẫu | 2,009,820 | mẫu |  | `version=v3\|horizon=2-5\|method=baseline` |
-| mae s | 93.105 | s | 2,009,820 | `version=v3\|horizon=2-5\|method=baseline` |
-| median ae s | 61.962 | s | 2,009,820 | `version=v3\|horizon=2-5\|method=baseline` |
-| p90 ae s | 186.342 | s | 2,009,820 | `version=v3\|horizon=2-5\|method=baseline` |
-| Số mẫu | 2,009,820 | mẫu |  | `version=v3\|horizon=2-5\|method=model` |
-| mae s | 72.361 | s | 2,009,820 | `version=v3\|horizon=2-5\|method=model` |
-| median ae s | 43.121 | s | 2,009,820 | `version=v3\|horizon=2-5\|method=model` |
-| p90 ae s | 155.511 | s | 2,009,820 | `version=v3\|horizon=2-5\|method=model` |
-| Số mẫu | 3,496,757 | mẫu |  | `version=v3\|horizon=6-15\|method=baseline` |
-| mae s | 165.897 | s | 3,496,757 | `version=v3\|horizon=6-15\|method=baseline` |
-| median ae s | 104.496 | s | 3,496,757 | `version=v3\|horizon=6-15\|method=baseline` |
-| p90 ae s | 371.563 | s | 3,496,757 | `version=v3\|horizon=6-15\|method=baseline` |
-| Số mẫu | 3,496,757 | mẫu |  | `version=v3\|horizon=6-15\|method=model` |
-| mae s | 132.963 | s | 3,496,757 | `version=v3\|horizon=6-15\|method=model` |
-| median ae s | 87.171 | s | 3,496,757 | `version=v3\|horizon=6-15\|method=model` |
-| p90 ae s | 288.74 | s | 3,496,757 | `version=v3\|horizon=6-15\|method=model` |
-| Số mẫu | 2,416,400 | mẫu |  | `version=v3\|horizon=16+\|method=baseline` |
-| mae s | 290.477 | s | 2,416,400 | `version=v3\|horizon=16+\|method=baseline` |
-| median ae s | 190 | s | 2,416,400 | `version=v3\|horizon=16+\|method=baseline` |
-| p90 ae s | 658.351 | s | 2,416,400 | `version=v3\|horizon=16+\|method=baseline` |
-| Số mẫu | 2,416,400 | mẫu |  | `version=v3\|horizon=16+\|method=model` |
-| mae s | 217.856 | s | 2,416,400 | `version=v3\|horizon=16+\|method=model` |
-| median ae s | 151.412 | s | 2,416,400 | `version=v3\|horizon=16+\|method=model` |
-| p90 ae s | 472.163 | s | 2,416,400 | `version=v3\|horizon=16+\|method=model` |
-
-### 2.3. Lưu trữ
+### 2.2. Lưu trữ
 
 #### `baseline-route-tier.csv`
 
@@ -4448,192 +4090,10 @@ Sinh tự động ngày 2026-11-29T16:13:08+07:00 từ `build_claims.py`. Tổng
 | tt p50 sec | 1733.2 | s |  | `route_code=E03` |
 | speed kmh | 10.288207 | km/h |  | `route_code=E03` |
 
-#### `hdfs-snapshot-summary.json`
-
-*Lần chạy HDFS→Silver toàn cụm (bản chụp 17/11)* — HDFS snapshot 2026-10-07 → 2026-11-12, 54 tuyến, 6.076 lô
-
-- Nhóm: `hdfs-20261117` · Nguồn: collect_hdfs_snapshot.py (trích summary.json trong archive)
-- Đo lúc: 2026-11-29 · Độ tươi: **reference** · Trích được: có
-- Lưu ý: Lần chạy thật ngày 17/11/2026, trích lại 29/11: nêu như chứng cứ lịch sử có ngày và phạm vi, không phải số ETA hiện hành
-
-| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
-|---|---:|---|---:|---|
-| Số tuyến | 54 | tuyến |  | `routes` |
-| Số lô | 6,076 | lô |  | `batches` |
-| verified raw bytes | 5,433,831,020 | bytes |  | `verified_raw_bytes` |
-| elapsed seconds | 1636.261 | s |  | `elapsed_seconds` |
-| executor hosts | 2 |  |  | `executor_hosts` |
-| spark partitions | 32 | phân vùng |  | `spark_partitions` |
-| vehicle sessions | 51,804 | phiên |  | `vehicle_sessions` |
-| largest session events | 875 | sự kiện |  | `largest_session_events` |
-| raw bus rows | 12,988,883 | dòng |  | `raw_bus_rows` |
-| accepted bus rows | 7,568,398 | dòng |  | `accepted_bus_rows` |
-| unique bus events | 9,718,018 | sự kiện |  | `unique_bus_events` |
-| duplicate bus observations | 3,004,451 | quan sát |  | `duplicate_bus_observations` |
-| rejected rows | 2,416,034 | dòng |  | `rejected_rows` |
-| raw incident rows | 381,180 | dòng |  | `raw_incident_rows` |
-
-### 2.4. Hạ tầng
-
-#### `timbus-peer-review.csv`
-
-*Peer review TimBus (trước/sau sửa)* — hai lần chạy thử
-
-- Nhóm: `timbus-peer-review` · Nguồn: archive/docs/evidence/timbus_peer_review/*
-- Đo lúc: 2026-11-29 · Độ tươi: **reference** · Trích được: có
-- Lưu ý: Hai lần chạy thử, không phải vận hành liên tục
-
-| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
-|---|---:|---|---:|---|
-| value | 0 |  |  | `variant=before_fix` |
-| value | 1 |  |  | `variant=before_fix` |
-| value | 2 |  |  | `variant=before_fix` |
-| value | 1 |  |  | `variant=before_fix` |
-| value | 1 |  |  | `variant=before_fix` |
-| value | 19.2 |  |  | `variant=before_fix` |
-| value | 15.6 |  |  | `variant=before_fix` |
-| value | 13.44 |  |  | `variant=before_fix` |
-| value | 12 |  |  | `variant=before_fix` |
-| value | 0 |  |  | `variant=after_fix` |
-| value | 0 |  |  | `variant=after_fix` |
-| value | 2 |  |  | `variant=after_fix` |
-| value | 2 |  |  | `variant=after_fix` |
-| value | 1 |  |  | `variant=after_fix` |
-| value | 19.2 |  |  | `variant=after_fix` |
-| value | 15.6 |  |  | `variant=after_fix` |
-| value | 13.44 |  |  | `variant=after_fix` |
-| value | 12 |  |  | `variant=after_fix` |
-
-## 3. Kho chứng cứ lịch sử (archive — không trích)
-
-60 tệp JSON chứng cứ lịch sử, tổng **10,087** claim, không in giá trị ở đây.
-
-| Tệp | Số claim |
-|---|---:|
-| `archive/docs/evidence/codebase_audit_20261126/00_data_correctness.json` | 418 |
-| `archive/docs/evidence/codebase_audit_20261126/01_static_hygiene.json` | 502 |
-| `archive/docs/evidence/codebase_audit_20261126/03_filter_funnel.json` | 71 |
-| `archive/docs/evidence/eta_model_inventory_20261117.json` | 12 |
-| `archive/docs/evidence/eta_release_serving_20261117.json` | 10 |
-| `archive/docs/evidence/hdfs_full_history/import_summary.json` | 8 |
-| `archive/docs/evidence/hdfs_full_history/verification.json` | 9 |
-| `archive/docs/evidence/hdfs_full_silver/artifact_manifest.json` | 45 |
-| `archive/docs/evidence/hdfs_full_silver/bootstrap_restore.json` | 20 |
-| `archive/docs/evidence/hdfs_full_silver/consumer_verification.json` | 7 |
-| `archive/docs/evidence/hdfs_full_silver/domain_workflow.json` | 26 |
-| `archive/docs/evidence/hdfs_full_silver/full_noop.json` | 3 |
-| `archive/docs/evidence/hdfs_full_silver/full_verification.json` | 17 |
-| `archive/docs/evidence/hdfs_full_silver/http_after_restart.json` | 8 |
-| `archive/docs/evidence/hdfs_full_silver/http_initial_cold.json` | 8 |
-| `archive/docs/evidence/hdfs_full_silver/offline_verification.json` | 17 |
-| `archive/docs/evidence/hdfs_full_silver/publication_recovery.json` | 3 |
-| `archive/docs/evidence/hdfs_full_silver/retry_parity.json` | 18 |
-| `archive/docs/evidence/hdfs_full_silver/smoke_parity.json` | 10 |
-| `archive/docs/evidence/hdfs_full_silver/source_hashes.json` | 2 |
-| `archive/docs/evidence/hdfs_full_silver/storage_observation.json` | 12 |
-| `archive/docs/evidence/hdfs_full_silver/summary.json` | 23 |
-| `archive/docs/evidence/hdfs_full_silver/validation.json` | 4 |
-| `archive/docs/evidence/hdfs_p2/2026-11-11T131403+0700/07_checkpoint.json` | 7 |
-| `archive/docs/evidence/hdfs_p3a/observed_validation.json` | 21 |
-| `archive/docs/evidence/hdfs_p3b/scale_report.json` | 26 |
-| `archive/docs/evidence/hdfs_u1/hf_inspection.json` | 113 |
-| `archive/docs/evidence/hdfs_u2/result.json` | 11 |
-| `archive/docs/evidence/hdfs_u3/http_snapshot_query.json` | 3 |
-| `archive/docs/evidence/hdfs_u3/published_snapshot.json` | 19 |
-| `archive/docs/evidence/hdfs_u3/unpublished_attempt.json` | 17 |
-| `archive/docs/evidence/hdfs_u456/artifact_manifest.json` | 45 |
-| `archive/docs/evidence/hdfs_u456/consumer_verification.json` | 7 |
-| `archive/docs/evidence/hdfs_u456/offline_verification.json` | 17 |
-| `archive/docs/evidence/hdfs_u456/workflow_replay.json` | 26 |
-| `archive/docs/evidence/spec41_20261117/behavior_summary.json` | 72 |
-| `archive/docs/evidence/spec41_20261117/installed_http_replay.json` | 67 |
-| `archive/docs/evidence/spec41_20261117/installed_projection_parity.json` | 7 |
-| `archive/docs/evidence/spec41_20261117/lead_speed_sensitivity.json` | 1,156 |
-| `archive/docs/evidence/spec41_20261117/ml_feature_importance.json` | 977 |
-| `archive/docs/evidence/spec41_20261117/progress_20261117.json` | 678 |
-| `archive/docs/evidence/spec41_20261117/projection_comparison_hashes.json` | 5 |
-| `archive/docs/evidence/spec41_20261117/projection_methods_report.json` | 183 |
-| `archive/docs/evidence/spec41_20261117/speed_reset_replay.json` | 3,915 |
-| `archive/docs/evidence/spec41_20261117/streaming_evidence_hashes.json` | 6 |
-| `archive/docs/evidence/spec41_20261117/streaming_field_effects.json` | 264 |
-| `archive/docs/evidence/spec41_20261117/streaming_report.json` | 163 |
-| `archive/docs/evidence/spec41_20261117/viet_duc_summary.json` | 423 |
-| `archive/docs/evidence/timbus_peer_review/results.json` | 10 |
-| `archive/docs/evidence/timbus_peer_review/results_after_fix.json` | 10 |
-| `archive/docs/figures/ml_evaluation/live_raw_20261117/all_hops_actual_ge30.json` | 16 |
-| `archive/docs/figures/ml_evaluation/live_raw_20261117/all_hops_all_positive.json` | 16 |
-| `archive/docs/figures/ml_evaluation/live_raw_20261117/index.json` | 132 |
-| `archive/docs/figures/ml_evaluation/live_raw_20261117/k01_actual_ge30.json` | 16 |
-| `archive/docs/figures/ml_evaluation/live_raw_20261117/k01_all_positive.json` | 16 |
-| `archive/docs/figures/ml_evaluation/live_raw_20261117/k02_actual_ge30.json` | 16 |
-| `archive/docs/figures/ml_evaluation/live_raw_20261117/k02_all_positive.json` | 16 |
-| `archive/docs/figures/ml_evaluation/live_raw_20261117/k05_actual_ge30.json` | 16 |
-| `archive/docs/figures/ml_evaluation/live_raw_20261117/k05_all_positive.json` | 16 |
-| `hdfs-evidence.csv` | 326 |
-
-## 4. Danh mục artifact
+## 3. Danh mục artifact
 
 | Artifact | Là gì | Độ tươi | Citable | Claim | Nhóm | Nguồn |
 |---|---|---|---|---:|---|---|
-| `archive/docs/evidence/codebase_audit_20261126/00_data_correctness.json` | archive/docs/evidence/codebase_audit_20261126/00_data_correctness.json | archive | không | 418 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/codebase_audit_20261126/01_static_hygiene.json` | archive/docs/evidence/codebase_audit_20261126/01_static_hygiene.json | archive | không | 502 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/codebase_audit_20261126/03_filter_funnel.json` | archive/docs/evidence/codebase_audit_20261126/03_filter_funnel.json | archive | không | 71 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/eta_model_inventory_20261117.json` | archive/docs/evidence/eta_model_inventory_20261117.json | archive | không | 12 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/eta_release_serving_20261117.json` | archive/docs/evidence/eta_release_serving_20261117.json | archive | không | 10 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_full_history/import_summary.json` | archive/docs/evidence/hdfs_full_history/import_summary.json | archive | không | 8 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_full_history/verification.json` | archive/docs/evidence/hdfs_full_history/verification.json | archive | không | 9 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_full_silver/artifact_manifest.json` | archive/docs/evidence/hdfs_full_silver/artifact_manifest.json | archive | không | 45 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_full_silver/bootstrap_restore.json` | archive/docs/evidence/hdfs_full_silver/bootstrap_restore.json | archive | không | 20 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_full_silver/consumer_verification.json` | archive/docs/evidence/hdfs_full_silver/consumer_verification.json | archive | không | 7 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_full_silver/domain_workflow.json` | archive/docs/evidence/hdfs_full_silver/domain_workflow.json | archive | không | 26 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_full_silver/full_noop.json` | archive/docs/evidence/hdfs_full_silver/full_noop.json | archive | không | 3 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_full_silver/full_verification.json` | archive/docs/evidence/hdfs_full_silver/full_verification.json | archive | không | 17 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_full_silver/http_after_restart.json` | archive/docs/evidence/hdfs_full_silver/http_after_restart.json | archive | không | 8 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_full_silver/http_initial_cold.json` | archive/docs/evidence/hdfs_full_silver/http_initial_cold.json | archive | không | 8 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_full_silver/offline_verification.json` | archive/docs/evidence/hdfs_full_silver/offline_verification.json | archive | không | 17 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_full_silver/publication_recovery.json` | archive/docs/evidence/hdfs_full_silver/publication_recovery.json | archive | không | 3 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_full_silver/retry_parity.json` | archive/docs/evidence/hdfs_full_silver/retry_parity.json | archive | không | 18 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_full_silver/smoke_parity.json` | archive/docs/evidence/hdfs_full_silver/smoke_parity.json | archive | không | 10 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_full_silver/source_hashes.json` | archive/docs/evidence/hdfs_full_silver/source_hashes.json | archive | không | 2 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_full_silver/storage_observation.json` | archive/docs/evidence/hdfs_full_silver/storage_observation.json | archive | không | 12 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_full_silver/summary.json` | archive/docs/evidence/hdfs_full_silver/summary.json | archive | không | 23 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_full_silver/validation.json` | archive/docs/evidence/hdfs_full_silver/validation.json | archive | không | 4 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_p2/2026-11-11T131403+0700/07_checkpoint.json` | archive/docs/evidence/hdfs_p2/2026-11-11T131403+0700/07_checkpoint.json | archive | không | 7 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_p3a/observed_validation.json` | archive/docs/evidence/hdfs_p3a/observed_validation.json | archive | không | 21 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_p3b/scale_report.json` | archive/docs/evidence/hdfs_p3b/scale_report.json | archive | không | 26 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_u1/hf_inspection.json` | archive/docs/evidence/hdfs_u1/hf_inspection.json | archive | không | 113 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_u2/result.json` | archive/docs/evidence/hdfs_u2/result.json | archive | không | 11 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_u3/http_snapshot_query.json` | archive/docs/evidence/hdfs_u3/http_snapshot_query.json | archive | không | 3 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_u3/published_snapshot.json` | archive/docs/evidence/hdfs_u3/published_snapshot.json | archive | không | 19 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_u3/unpublished_attempt.json` | archive/docs/evidence/hdfs_u3/unpublished_attempt.json | archive | không | 17 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_u456/artifact_manifest.json` | archive/docs/evidence/hdfs_u456/artifact_manifest.json | archive | không | 45 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_u456/consumer_verification.json` | archive/docs/evidence/hdfs_u456/consumer_verification.json | archive | không | 7 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_u456/offline_verification.json` | archive/docs/evidence/hdfs_u456/offline_verification.json | archive | không | 17 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/hdfs_u456/workflow_replay.json` | archive/docs/evidence/hdfs_u456/workflow_replay.json | archive | không | 26 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/spec41_20261117/behavior_summary.json` | archive/docs/evidence/spec41_20261117/behavior_summary.json | archive | không | 72 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/spec41_20261117/installed_http_replay.json` | archive/docs/evidence/spec41_20261117/installed_http_replay.json | archive | không | 67 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/spec41_20261117/installed_projection_parity.json` | archive/docs/evidence/spec41_20261117/installed_projection_parity.json | archive | không | 7 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/spec41_20261117/lead_speed_sensitivity.json` | archive/docs/evidence/spec41_20261117/lead_speed_sensitivity.json | archive | không | 1,156 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/spec41_20261117/ml_feature_importance.json` | archive/docs/evidence/spec41_20261117/ml_feature_importance.json | archive | không | 977 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/spec41_20261117/progress_20261117.json` | archive/docs/evidence/spec41_20261117/progress_20261117.json | archive | không | 678 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/spec41_20261117/projection_comparison_hashes.json` | archive/docs/evidence/spec41_20261117/projection_comparison_hashes.json | archive | không | 5 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/spec41_20261117/projection_methods_report.json` | archive/docs/evidence/spec41_20261117/projection_methods_report.json | archive | không | 183 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/spec41_20261117/speed_reset_replay.json` | archive/docs/evidence/spec41_20261117/speed_reset_replay.json | archive | không | 3,915 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/spec41_20261117/streaming_evidence_hashes.json` | archive/docs/evidence/spec41_20261117/streaming_evidence_hashes.json | archive | không | 6 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/spec41_20261117/streaming_field_effects.json` | archive/docs/evidence/spec41_20261117/streaming_field_effects.json | archive | không | 264 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/spec41_20261117/streaming_report.json` | archive/docs/evidence/spec41_20261117/streaming_report.json | archive | không | 163 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/spec41_20261117/viet_duc_summary.json` | archive/docs/evidence/spec41_20261117/viet_duc_summary.json | archive | không | 423 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/timbus_peer_review/results.json` | archive/docs/evidence/timbus_peer_review/results.json | archive | không | 10 | archive | docs/evidence (bản sao) |
-| `archive/docs/evidence/timbus_peer_review/results_after_fix.json` | archive/docs/evidence/timbus_peer_review/results_after_fix.json | archive | không | 10 | archive | docs/evidence (bản sao) |
-| `archive/docs/figures/ml_evaluation/live_raw_20261117/all_hops_actual_ge30.json` | archive/docs/figures/ml_evaluation/live_raw_20261117/all_hops_actual_ge30.json | archive | không | 16 | archive | docs/evidence (bản sao) |
-| `archive/docs/figures/ml_evaluation/live_raw_20261117/all_hops_all_positive.json` | archive/docs/figures/ml_evaluation/live_raw_20261117/all_hops_all_positive.json | archive | không | 16 | archive | docs/evidence (bản sao) |
-| `archive/docs/figures/ml_evaluation/live_raw_20261117/index.json` | archive/docs/figures/ml_evaluation/live_raw_20261117/index.json | archive | không | 132 | archive | docs/evidence (bản sao) |
-| `archive/docs/figures/ml_evaluation/live_raw_20261117/k01_actual_ge30.json` | archive/docs/figures/ml_evaluation/live_raw_20261117/k01_actual_ge30.json | archive | không | 16 | archive | docs/evidence (bản sao) |
-| `archive/docs/figures/ml_evaluation/live_raw_20261117/k01_all_positive.json` | archive/docs/figures/ml_evaluation/live_raw_20261117/k01_all_positive.json | archive | không | 16 | archive | docs/evidence (bản sao) |
-| `archive/docs/figures/ml_evaluation/live_raw_20261117/k02_actual_ge30.json` | archive/docs/figures/ml_evaluation/live_raw_20261117/k02_actual_ge30.json | archive | không | 16 | archive | docs/evidence (bản sao) |
-| `archive/docs/figures/ml_evaluation/live_raw_20261117/k02_all_positive.json` | archive/docs/figures/ml_evaluation/live_raw_20261117/k02_all_positive.json | archive | không | 16 | archive | docs/evidence (bản sao) |
-| `archive/docs/figures/ml_evaluation/live_raw_20261117/k05_actual_ge30.json` | archive/docs/figures/ml_evaluation/live_raw_20261117/k05_actual_ge30.json | archive | không | 16 | archive | docs/evidence (bản sao) |
-| `archive/docs/figures/ml_evaluation/live_raw_20261117/k05_all_positive.json` | archive/docs/figures/ml_evaluation/live_raw_20261117/k05_all_positive.json | archive | không | 16 | archive | docs/evidence (bản sao) |
 | `baseline-profile.csv` | Hồ sơ baseline theo giờ/ngày | reference | có | 204 | baseline-20261127 | serving_bus_system.db (build 27/11) |
 | `baseline-quality.csv` | Census chất lượng baseline theo tier | reference | có | 16 | baseline-20261127 | serving_bus_system.db (build 27/11) |
 | `baseline-route-stats.csv` | Thống kê baseline theo tuyến | reference | có | 240 | baseline-20261127 | serving_bus_system.db (build 27/11) |
@@ -4644,18 +4104,13 @@ Sinh tự động ngày 2026-11-29T16:13:08+07:00 từ `build_claims.py`. Tổng
 | `batch-stage-timing.json` | Wall-time từng stage pipeline lịch sử | fresh | có | 20 | batch-20261129 | collect_batch_stages.py (bấm giờ hàm stage, không sửa source) |
 | `catalog-health.csv` | Sức khỏe danh mục | fresh | có | 8 | infra-20261129 | data/metadata/daily_catalog_health.json |
 | `cluster-summary.json` | Cấu hình cụm | fresh | có | 3 | infra-20261129 | data/metadata/hust_cluster_config.json |
-| `hdfs-evidence.csv` | Chứng cứ HDFS lịch sử (bảng hoá) | archive | không | 326 | archive | archive/docs/evidence/hdfs_* |
-| `hdfs-snapshot-summary.json` | Lần chạy HDFS→Silver toàn cụm (bản chụp 17/11) | reference | có | 14 | hdfs-20261117 | collect_hdfs_snapshot.py (trích summary.json trong archive) |
-| `live-errors.csv` | Sai số phiên live 17/11 (cũ) | reference | có | 34 | live-20261117 | archive/.../live_raw_20261117 |
+| `hdfs-run-20261129.json` | Lần chạy Silver toàn cụm trên HDFS (đo 29/11) | fresh | có | 27 | hdfs-20261129 | collect_hdfs_run.py (Spark trên Docker HDFS+Spark) |
 | `live/session_20261129/live-eval-crosstabs.json` | Cắt lát phiên live: nguồn dự báo, mốc trạm theo hai điều kiện lọc, cách dựng nhãn | fresh | có | 52 | live-20261129 | collect_live_crosstabs.py (từ live-eval.csv / live-arrivals.csv) |
 | `live/session_20261129/live-summary.json` | Tổng hợp phiên live 29/11 | fresh | có | 230 | live-20261129 | collect_live_session.py reconcile |
 | `live/session_20261129/progress.json` | Tiến độ cuối phiên live | fresh | không | 6 | live-20261129 | collect_live_session.py (progress) |
 | `live/session_20261129/session.json` | Cấu hình phiên live 29/11 | fresh | có | 5 | live-20261129 | collect_live_session.py run |
 | `model-importance.csv` | Độ quan trọng feature | reference | có | 80 | model-v3-manifest | causal_eta_v3/model.json |
 | `model-profile.json` | Hồ sơ mô hình v3 | reference | có | 11 | model-v3-manifest | causal_eta_v3/model.json + manifest |
-| `model-versions-by-horizon.csv` | Sai số v1 ↔ v3 theo mốc trạm | reference | có | 64 | model-versions-manifest | manifest v1/v3 |
-| `model-versions-provenance.csv` | Provenance v1 ↔ v3 | reference | có | 10 | model-versions-manifest | manifest v1/v3 |
-| `model-versions.csv` | So v1 ↔ v3 | reference | có | 28 | model-versions-manifest | manifest v1/v3 (26–27/11) |
 | `online-latency-summary.json` | Phân bố độ trễ gọi ETA | fresh | có | 16 | online-latency-20261129 | collect_latency.py |
 | `online-latency.csv` | Độ trễ 96 lần gọi get_station_eta | fresh | có | 192 | online-latency-20261129 | collect_latency.py |
 | `parquet-partition-timing.csv` | Thời gian lọc theo phân vùng | fresh | có | 10 | lakehouse-20261129 | collect_parquet_stats.py |
@@ -4683,7 +4138,5 @@ Sinh tự động ngày 2026-11-29T16:13:08+07:00 từ `build_claims.py`. Tổng
 | `test-exact-hops.csv` | Sai số test theo mốc 1/2/5/10 trạm | fresh | có | 80 | test-20261113-1119 | collect_test.py (chấm lại Parquet test) |
 | `test-full-cohort-summary.json` | Sai số test toàn bộ mốc trạm (tái đo 29/11) | fresh | có | 80 | test-full-20261129 | collect_test_full_cohort.py (chấm lại toàn bộ Parquet test, mọi mốc) |
 | `timbus-anchors-summary.csv` | Tổng hợp neo TimBus | fresh | có | 2 | timbus-20261129 | timbus_hanoi.sqlite |
-| `timbus-peer-review.csv` | Peer review TimBus (trước/sau sửa) | reference | có | 18 | timbus-peer-review | archive/docs/evidence/timbus_peer_review/* |
 | `timbus-routes.csv` | Danh mục đội xe TimBus | fresh | có | 725 | timbus-20261129 | timbus_hanoi.sqlite |
 | `tomtom-quota.csv` | Hạn ngạch TomTom đã dùng | fresh | có | 12 | infra-20261129 | data/metadata/tomtom_quota_tracker.json |
-| `v3-evaluation.json` | Đánh giá mô hình v3 (manifest) | reference | có | 778 | model-v3-manifest | causal_eta_v3/manifest.json |

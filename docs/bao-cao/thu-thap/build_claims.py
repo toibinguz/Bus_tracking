@@ -2,7 +2,7 @@
 """Sinh "sổ claims" chống ảo giác cho báo cáo.
 
 Mỗi con số trong `docs/bao-cao/so-lieu/` được đăng ký thành một *claim* mang sẵn
-ngữ cảnh bắt buộc: đơn vị, n, phạm vi, ngày đo, độ tươi (fresh/reference/archive),
+ngữ cảnh bắt buộc: đơn vị, n, phạm vi, ngày đo, độ tươi (fresh/reference),
 nhóm so sánh được, nguồn và hạn chế.
 
 Đầu ra
@@ -47,7 +47,7 @@ ROW_CAP = 200
 def art(path, title, topic, freshness, citable, source, scope, caveat,
         group, unit_map=None, skip=None, id_cols=None):
     # `citable` = claim được phép xuất hiện trong báo cáo. `reference` tuy sinh
-    # trước 29/11 vẫn trích được (kèm nhãn tham chiếu); `archive` thì không.
+    # trước 29/11 vẫn trích được (kèm nhãn tham chiếu).
     # Ngoại lệ: vài artifact `fresh` bị bản tóm tắt chuẩn thay thế vẫn để False.
     if freshness == "reference":
         citable = True
@@ -110,9 +110,6 @@ CONTEXT = [
     art("baseline-slowest.csv", "30 ô baseline chậm nhất", "storage", "reference", False,
         "serving_bus_system.db (build 27/11)", "bảng agg_segment_travel_times",
         "Top 30 theo tt_p50; build 27/11 → tham chiếu", "baseline-20261127"),
-    art("hdfs-evidence.csv", "Chứng cứ HDFS lịch sử (bảng hoá)", "storage", "archive", False,
-        "archive/docs/evidence/hdfs_*", "580 lá số liệu trích từ 15 JSON chứng cứ",
-        "Bản chụp lịch sử, có thể lệch hệ thống hiện tại", "archive"),
     art("cluster-summary.json", "Cấu hình cụm", "infra", "fresh", True,
         "data/metadata/hust_cluster_config.json", "một ảnh chụp cấu hình",
         "Một ảnh chụp, không phải chuỗi thời gian", "infra-20261129"),
@@ -128,10 +125,12 @@ CONTEXT = [
     art("timbus-routes.csv", "Danh mục đội xe TimBus", "infra", "fresh", True,
         "timbus_hanoi.sqlite", "danh mục 129 đội xe",
         "Ảnh chụp danh mục; cost/frequency là metadata nhà cung cấp", "timbus-20261129"),
-    art("timbus-peer-review.csv", "Peer review TimBus (trước/sau sửa)", "infra", "reference", False,
-        "archive/docs/evidence/timbus_peer_review/*", "hai lần chạy thử",
-        "Hai lần chạy thử, không phải vận hành liên tục", "timbus-peer-review"),
     # --- Xử lý -------------------------------------------------------------
+    art("hdfs-run-20261129.json", "Lần chạy Silver toàn cụm trên HDFS (đo 29/11)", "processing",
+        "fresh", True, "collect_hdfs_run.py (Spark trên Docker HDFS+Spark)",
+        "197 lô bus+incidents ngày 2026-11-19 (267.653.040 byte), HF revision 9f6e4d52",
+        "Một ngày mẫu (2026-11-19); 2 executor host × 2 core / 512 MiB; số dòng là của ngày đó",
+        "hdfs-20261129"),
     art("batch-stage-timing.json", "Wall-time từng stage pipeline lịch sử", "processing",
         "fresh", True, "collect_batch_stages.py (bấm giờ hàm stage, không sửa source)",
         "subset 2 ngày thật / 2 tuyến, workers=2",
@@ -178,24 +177,6 @@ CONTEXT = [
         "causal_eta_v3/model.json", "40 feature",
         "Gain là thống kê huấn luyện, không phải nhân quả", "model-v3-manifest",
         id_cols=["feature"]),
-    art("v3-evaluation.json", "Đánh giá mô hình v3 (manifest)", "model", "reference", False,
-        "causal_eta_v3/manifest.json", "tập đánh giá trùng phần early stopping",
-        "Manifest sinh 27/11 → tham chiếu; tập đánh giá in-sample theo lựa chọn vòng",
-        "model-v3-manifest",
-        unit_map={"mae": "s", "median_ae": "s", "p90_ae": "s", "bias": "s",
-                  "crossing_balanced_mae": "s", "rows": "count", "crossings": "count"}),
-    art("model-versions.csv", "So v1 ↔ v3", "model", "reference", False,
-        "manifest v1/v3 (26–27/11)", "hai phiên bản mô hình",
-        "Manifest 26–27/11 → tham chiếu; v1/v3 khác cửa sổ fit nên baseline cũng đổi",
-        "model-versions-manifest", id_cols=["version", "method"]),
-    art("model-versions-provenance.csv", "Provenance v1 ↔ v3", "model", "reference", False,
-        "manifest v1/v3", "cửa sổ huấn luyện và split",
-        "Manifest 26–27/11 → tham chiếu", "model-versions-manifest",
-        id_cols=["version"]),
-    art("model-versions-by-horizon.csv", "Sai số v1 ↔ v3 theo mốc trạm", "model", "reference",
-        False, "manifest v1/v3", "theo nhóm mốc trạm",
-        "Manifest 26–27/11 → tham chiếu; v1/v3 khác cửa sổ fit", "model-versions-manifest",
-        id_cols=["version", "horizon", "method"]),
     art("test-exact-hops.csv", "Sai số test theo mốc 1/2/5/10 trạm", "model", "fresh", True,
         "collect_test.py (chấm lại Parquet test)", "tập test 13–19/11 (in-sample theo lựa chọn vòng)",
         "Tập test in-sample, không phải dữ liệu tương lai", "test-20261113-1119",
@@ -229,10 +210,6 @@ CONTEXT = [
         "collect_test.py (replay tuyến 02)", "3 lượt, tuyến 02",
         "Chỉ 3 lượt, chỉ tuyến 02", "test-distance-route02",
         id_cols=["journey", "target"]),
-    art("live-errors.csv", "Sai số phiên live 17/11 (cũ)", "live", "reference", False,
-        "archive/.../live_raw_20261117", "14 lượt qua trạm, 11 xe, 1.145 dòng dự báo",
-        "Mẫu realtime quá mỏng; mốc 10 trạm có 0 dòng; KHÔNG dùng thay phiên 29/11",
-        "live-20261117", id_cols=["hops"]),
     # --- Live 29/11 --------------------------------------------------------
     art("live/session_20261129/live-summary.json", "Tổng hợp phiên live 29/11", "live", "fresh",
         True, "collect_live_session.py reconcile", "4 tuyến × 2 chiều, ~95 phút, 29/11",
@@ -252,31 +229,18 @@ CONTEXT = [
         "phiên live 29/11; khối nguồn dự báo lọc ETA thực >= 30 s, khối theo mốc trạm có cả hai điều kiện",
         "Hai nhóm nguồn dự báo khác độ khó (cold-start); bảng theo mốc trạm phải ghi rõ điều kiện lọc",
         "live-20261129", skip=[r"^session$"]),
-    art("hdfs-snapshot-summary.json", "Lần chạy HDFS→Silver toàn cụm (bản chụp 17/11)", "storage",
-        "reference", True, "collect_hdfs_snapshot.py (trích summary.json trong archive)",
-        "HDFS snapshot 2026-10-07 → 2026-11-12, 54 tuyến, 6.076 lô",
-        "Lần chạy thật ngày 17/11/2026, trích lại 29/11: nêu như chứng cứ lịch sử có ngày và phạm vi, "
-        "không phải số ETA hiện hành", "hdfs-20261117"),
 ]
 
 # Artifact dạng bảng thô: chỉ giữ bản tóm tắt, không đăng ký từng dòng.
 EXCLUDED = {
     "parquet-files.csv": "1.977 tệp — tóm tắt ở parquet-products.csv / parquet-size-dist.csv",
-    "training-history.csv": "3.000 vòng — tóm tắt ở model-profile.json (best_iteration, early_stopped_on_test)",
     "test-error-histogram.csv": "992 dòng histogram — tóm tắt ở test-exact-hops.csv",
     "timbus-anchors.csv": "352 dòng cấu hình neo — tóm tắt ở timbus-anchors-summary.csv",
     "live/session_20261129/live-eval.csv": "15.450 dòng dự báo — tóm tắt ở live-summary.json",
     "live/session_20261129/live-arrivals.csv": "308 lượt qua trạm — tóm tắt ở live-summary.json",
-    "archive-sources.csv": "179 dòng provenance (commit/bytes/sha256) — không phải số báo cáo",
     "test-input-hashes.csv": "chỉ chứa sha256 (chuỗi) — chứng minh đầu vào khớp lúc huấn luyện, không có số để báo cáo",
     "data-tree.txt": "cây thư mục data/ — không chứa số để báo cáo",
     "live/session_20261129/raw.jsonl": "phản hồi ETA thô của phiên live — tóm tắt ở live-summary.json",
-}
-# 3 CSV chứng cứ lịch sử dạng bảng dài, đã có bản tóm tắt JSON tương ứng.
-ARCHIVE_CSV_EXCLUDE = {
-    "archive/docs/evidence/spec41_20261117/feature_observability_distributions.csv",
-    "archive/docs/evidence/spec41_20261117/viet_duc_timeline.csv",
-    "archive/docs/figures/ml_evaluation/live_raw_20261117/signed_percent_errors.csv",
 }
 # --------------------------------------------------------------------------- #
 # Đơn vị, nhãn, tiện ích
@@ -511,17 +475,6 @@ def build():
         if not (SO / ep).is_file():
             problems.append(f"thiếu nguồn (loại trừ): {ep}")
 
-    for p in sorted((SO / "archive").rglob("*.json")):
-        rel = p.relative_to(SO).as_posix()
-        title = rel[len("archive/docs/"):] if rel.startswith("archive/docs/") else rel
-        ctx = art(rel, "Chứng cứ lịch sử: " + title, "archive", "archive", False,
-                  "docs/evidence (bản sao)", "chứng cứ lịch sử, không dùng làm số hiện hành",
-                  "Bản chụp tại commit dọn docs; có thể lệch hệ thống hiện tại", "archive")
-        hashes[rel] = sha256(p)
-        before = len(claims)
-        walk_json(load_json(p), "", ctx, claims)
-        per[rel] = len(claims) - before
-
     dup = {}
     for c in claims:
         base = c["id"]
@@ -534,7 +487,7 @@ def build():
     by_topic = {}
     for c in claims:
         by_faith[c["freshness"]] = by_faith.get(c["freshness"], 0) + 1
-        t = next((a["topic"] for a in CONTEXT if a["path"] == c["artifact"]), "archive")
+        t = next((a["topic"] for a in CONTEXT if a["path"] == c["artifact"]), "other")
         by_topic[t] = by_topic.get(t, 0) + 1
 
     meta = {
@@ -546,10 +499,8 @@ def build():
         "status_legend": {
             "fresh": "Đo/đọc ngày 2026-11-29 — dùng được trong báo cáo.",
             "reference": "Sinh trước 2026-11-29 — chỉ nêu như số tham chiếu/lịch sử.",
-            "archive": "Chứng cứ lịch sử — không dùng làm số hiện hành.",
         },
         "excluded": EXCLUDED,
-        "archive_csv_excluded": sorted(ARCHIVE_CSV_EXCLUDE),
         "counts": {
             "claims": len(claims),
             "citable": sum(1 for c in claims if c["citable"]),
@@ -579,10 +530,8 @@ def esc(s):
 
 def render_md(claims, meta):
     grouped = {}
-    faith_of = {}
     for c in claims:
         grouped.setdefault(c["artifact"], []).append(c)
-        faith_of[c["artifact"]] = c["freshness"]
 
     L = ["# Sổ nhận định — claims chống ảo giác", ""]
     L.append(f"Sinh tự động ngày {meta['generated_at']} từ `build_claims.py`. "
@@ -590,7 +539,6 @@ def render_md(claims, meta):
     L.append("")
     L.append("- **Dùng được (fresh):** đo/đọc 29/11/2026 — trích được.")
     L.append("- **Tham chiếu (reference):** sinh trước 29/11 — chỉ nêu như số lịch sử.")
-    L.append("- **Lưu trữ (archive):** chứng cứ — không trích làm số hiện hành.")
     L.append("")
     L.append("> Luật đọc đầy đủ: `LUAT-DOC.md`. Bản máy đọc: `nhan-dinh.json` "
              "(đầy đủ) và `nhan-dinh-citable.json` (fresh + reference).")
@@ -630,18 +578,7 @@ def render_md(claims, meta):
             if not rows:
                 continue
             L.extend(render_block(ctx, rows))
-    L.append("## 3. Kho chứng cứ lịch sử (archive — không trích)")
-    L.append("")
-    arch = sorted(a for a in grouped if faith_of[a] == "archive")
-    L.append(f"{len(arch)} tệp JSON chứng cứ lịch sử, tổng "
-             f"**{sum(len(grouped[a]) for a in arch):,}** claim, không in giá trị ở đây.")
-    L.append("")
-    L.append("| Tệp | Số claim |")
-    L.append("|---|---:|")
-    for a in arch:
-        L.append(f"| `{esc(a)}` | {len(grouped[a]):,} |")
-    L.append("")
-    L.append("## 4. Danh mục artifact")
+    L.append("## 3. Danh mục artifact")
     L.append("")
     L.append("| Artifact | Là gì | Độ tươi | Citable | Claim | Nhóm | Nguồn |")
     L.append("|---|---|---|---|---:|---|---|")
@@ -695,24 +632,21 @@ def render_rules(meta):
              "`so-lieu/`. Không suy diễn, không bịa, không làm tròn thêm ngoài giá trị đã lưu.")
     L.append("")
     L.append(f"Quy mô: **{meta['counts']['claims']:,}** claim / **{meta['counts']['artifacts']}** "
-             f"artifact — fresh **{f.get('fresh', 0):,}**, reference **{f.get('reference', 0):,}**, "
-             f"archive **{f.get('archive', 0):,}**.")
+             f"artifact — fresh **{f.get('fresh', 0):,}**, reference **{f.get('reference', 0):,}**.")
     L.append("")
-    L.append("## 1. Ba mức độ tươi và hệ quả khi viết")
+    L.append("## 1. Hai mức độ tươi và hệ quả khi viết")
     L.append("")
     L.append("| Độ tươi | Nghĩa | Cách dùng khi viết |")
     L.append("|---|---|---|")
     L.append("| `fresh` | Đo/đọc ngày 2026-11-29 | Được nêu như **số hiện hành**. |")
     L.append("| `reference` | Sinh trước 2026-11-29 | Chỉ nêu kèm nhãn *“số tham chiếu, "
              "sinh trước 29/11”*; **không** thay số hiện hành. |")
-    L.append("| `archive` | Chứng cứ lịch sử | **Không trích** làm số hiện hành; chỉ "
-             "nhắc như bằng chứng quá khứ. |")
     L.append("")
     L.append("Mã `citable`: đúng khi claim được phép xuất hiện trong báo cáo — tức "
              "`fresh` (nêu như số hiện hành) hoặc `reference` (chỉ nêu kèm nhãn tham "
-             "chiếu). `archive` luôn `citable=false`. Ngoại lệ: vài artifact `fresh` bị "
-             "một bản tóm tắt chuẩn thay thế cũng để `citable=false` (ví dụ "
-             "`live/session_20261129/progress.json`), và không được trích.")
+             "chiếu). Ngoại lệ: vài artifact `fresh` bị một bản tóm tắt chuẩn thay thế "
+             "cũng để `citable=false` (ví dụ `live/session_20261129/progress.json`) và "
+             "không được trích.")
     L.append("")
     L.append("## 2. Quy tắc trích một claim")
     L.append("")
@@ -736,16 +670,9 @@ def render_rules(meta):
     for k, v in meta["excluded"].items():
         L.append(f"- `{k}` — {v}")
     L.append("")
-    L.append("Ngoài ra, các CSV chứng cứ lịch sử dài sau bị loại khỏi sổ "
-             "(đã có JSON tóm tắt tương ứng trong `archive/`):")
-    L.append("")
-    for k in meta["archive_csv_excluded"]:
-        L.append(f"- `{k}`")
-    L.append("")
-    L.append("Ngoài ra, mọi tệp chứng cứ lịch sử **không phải JSON** trong `archive/` "
-             "(`.md`, `.txt`, `.sql`, `.py`, `.png`) và các hình trong `hinh/` đều **không** "
-             "phải nguồn số — không trích từ đó. Số trong phiên live chỉ lấy từ "
-             "`live-summary.json`, không đọc `raw.jsonl`/`live-eval.csv`.")
+    L.append("Các hình trong `hinh/` **không** phải nguồn số — không trích từ đó. "
+             "Số trong phiên live chỉ lấy từ `live-summary.json`, không đọc "
+             "`raw.jsonl`/`live-eval.csv`.")
     L.append("")
     L.append("## 5. Chống ảo giác bằng máy")
     L.append("")
@@ -781,12 +708,12 @@ def context_view(meta):
                                        "freshness", "citable", "measured_at",
                                        "scope", "source", "caveat")}
         else:
-            entry = {"path": path, "title": path, "topic": "archive",
-                     "group": "archive", "freshness": "archive", "citable": False,
+            entry = {"path": path, "title": path, "topic": "other",
+                     "group": "other", "freshness": "reference", "citable": False,
                      "measured_at": MEASURED,
-                     "scope": "Chứng cứ lịch sử (bản sao trong docs/evidence).",
-                     "source": "docs/evidence (bản sao)",
-                     "caveat": "Bản chụp lịch sử, không dùng làm số hiện hành."}
+                     "scope": "Artifact không có ngữ cảnh khai báo trong CONTEXT.",
+                     "source": "?",
+                     "caveat": "Thiếu khai báo ngữ cảnh; kiểm tra lại build_claims.py."}
         entry["n_claims"] = meta["per_artifact"][path]
         view["artifacts"].append(entry)
     return view
@@ -806,10 +733,9 @@ def main(argv=None):
     cmeta = dict(meta)
     cmeta["counts"] = dict(meta["counts"])
     cmeta["counts"]["claims"] = len(citable)
-    cmeta["counts"]["by_freshness"] = {
-        k: v for k, v in meta["counts"]["by_freshness"].items() if k != "archive"}
+    cmeta["counts"]["by_freshness"] = dict(meta["counts"]["by_freshness"])
     cmeta["scope"] = "Chỉ số trích được (fresh + reference)."
-    cmeta["excluded_note"] = "Xem nhan-dinh.json cho bản đầy đủ gồm cả archive."
+    cmeta["excluded_note"] = "Xem nhan-dinh.json cho bản đầy đủ."
 
     if args.check:
         if not OUT_JSON.is_file():

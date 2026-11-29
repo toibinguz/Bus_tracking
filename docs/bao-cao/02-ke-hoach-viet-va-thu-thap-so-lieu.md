@@ -13,10 +13,10 @@ Người tổng hợp ghi commit, ngày lấy số liệu, múi giờ Hà Nội,
 | Tuyến trong danh mục / tuyến có baseline | 176 / 48 | SQLite: số dòng bảng tuyến / số route_code phân biệt trong bảng baseline |
 | Điểm hình tuyến / dòng trạm theo danh mục tuyến | 118.563 / 13.301 | SQLite: số dòng hai bảng tương ứng; một trạm có thể xuất hiện ở nhiều tuyến |
 | Ô baseline theo đoạn và điều kiện thời gian | 169.830 | SQLite: số dòng agg_segment_travel_times |
-| Số mẫu trong bảng đánh giá ETA | 8.306.167 | Manifest mô hình v3, evaluation.overall; đây là dòng dự báo, không phải số xe |
-| MAE của baseline / mô hình | 179,72 / 138,91 giây | Cùng bảng đánh giá, chênh khoảng 40,81 giây/mẫu |
-| Trung vị sai số tuyệt đối của baseline / mô hình | 99,51 / 80,76 giây | Cùng tập mẫu |
-| P90 sai số tuyệt đối của baseline / mô hình | 425,57 / 322,41 giây | Cùng tập mẫu |
+| Số mẫu trong bảng đánh giá ETA (mọi mốc 1–66) | 8.380.786 | Chấm lại toàn bộ Parquet test ngày 29/11 (`test-full-cohort-summary.json`); đây là dòng dự báo, không phải số xe |
+| MAE của baseline / mô hình | 178,972 / 138,539 giây | Cùng tập đánh giá; chênh khoảng 40,43 giây/mẫu |
+| Trung vị sai số tuyệt đối của baseline / mô hình | 99,187 / 80,593 giây | Cùng tập mẫu |
+| P90 sai số tuyệt đối của baseline / mô hình | 423,48 / 321,552 giây | Cùng tập mẫu |
 | Wall-time từng stage pipeline lịch sử (subset 2 ngày/2 tuyến) | silver 109,52s · baseline 0,36s · features 4,82s · serving 1,28s · **tổng 118,45s** | `so-lieu/batch-stage-timing.json`: gọi nguyên `run_local_batch_pipeline` rồi bấm giờ hàm stage adapter (không sửa source); `silver` chiếm 92,5% vì phải quét/parse toàn bộ JSONL thô |
 | Phiên live ETA 29/11 (~95 phút, 4 tuyến×2 chiều×5 mốc) | **308 lượt qua trạm · 75 xe · 15.450 dòng dự báo**; trên tập `actual>=30s`: MAE 117,25s, MdAE 68,81s, P90 229,03s, bias −90,03s, WAPE 10,87% | `so-lieu/live/session_20261129/`: ghi mỗi ETA phục vụ rồi ghép nhãn thời điểm qua trạm suy từ GPS (không phải dừng đỗ) |
 

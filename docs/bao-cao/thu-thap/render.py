@@ -30,24 +30,6 @@ for unit,label,limit in [("seconds","Sai số (giây)",600),("pct_ge30","Sai s�
     fig.suptitle("Sai số dự báo trừ thời gian thực · test Parquet hiện có\nHai đuôi ngoài khung được giữ trong CSV",fontsize=13)
     save(fig,"test-"+unit+".png")
 
-f=pd.read_csv(D/"archive/docs/figures/ml_evaluation/live_raw_20261117/signed_percent_errors.csv")
-err=f.predicted_sec-f.actual_sec
-fig,axes=plt.subplots(1,2,figsize=(9,3.6))
-for ax,values,label in [(axes[0],err,"Sai số (giây)"),(axes[1],(100*err/f.actual_sec)[f.actual_sec>=30],"Sai số (%) · ETA thực ≥ 30 s")]:
-    ax.hist(values,bins=35,color="#086f8a"); ax.axvline(0,color="black",lw=1)
-    ax.set(xlabel=label,ylabel="Số dự báo",title=f"n = {len(values):,}")
-fig.suptitle("Phiên live 17/11/2026 · thời điểm qua trạm ước lượng từ GPS")
-save(fig,"live-errors.png")
-
-s=json.loads((D/"archive/docs/evidence/spec41_20261117/viet_duc_summary.json").read_text(encoding="utf8"))
-f=pd.read_csv(D/"archive/docs/evidence/spec41_20261117/viet_duc_timeline.csv")
-f=f[(f.vehicle_id==s["primary_vehicle"])&f.gps_remaining_sec.notna()].sort_values("query_epoch")
-fig,ax=plt.subplots(figsize=(7.4,4))
-ax.plot(f.distance_m,f.gps_remaining_sec,label="Thời gian còn lại theo GPS",color="#333333")
-ax.plot(f.distance_m,f.eta_sec,label="ETA đã trả",color="#007c83")
-ax.invert_xaxis()
-ax.set(xlabel="Khoảng cách còn lại đến trạm (m)",ylabel="Thời gian (giây)",title="Tuyến 02 · Bệnh viện Việt Đức · phiên live 17/11/2026")
-ax.legend();save(fig,"live-distance.png")
 f=pd.read_csv(D/"test-distance-curves.csv")
 fig,axes=plt.subplots(1,3,figsize=(11,3.7),sharey=True)
 for (case,part),ax in zip(f.groupby("case_id"),axes):
@@ -172,20 +154,6 @@ if hourfile.exists():
     ax.set(xlabel="Giờ trong ngày (theo device_update_time, UTC+7)",ylabel="Số bản tin",
            title="Bản tin raw theo giờ")
     ax.legend();save(fig,"raw-hours.png")
-
-mvfile=D/"model-versions-by-horizon.csv"
-if mvfile.exists():
-    m=pd.read_csv(mvfile)
-    hs=list(dict.fromkeys(m.horizon))
-    x=np.arange(len(hs)); w=0.2
-    fig,ax=plt.subplots(figsize=(8.4,4))
-    for i,(ver,method,color) in enumerate([("v1","baseline","#c9c9c9"),("v1","model","#8fbccb"),
-                                           ("v3","baseline","#7f7f7f"),("v3","model","#086f8a")]):
-        vals=[float(m[(m.version==ver)&(m.horizon==h)&(m.method==method)].mae_s.iloc[0]) for h in hs]
-        ax.bar(x+(i-1.5)*w,vals,w,label=f"{ver} · {'Baseline' if method=='baseline' else 'Mô hình'}",color=color)
-    ax.set(xticks=x,xticklabels=hs,xlabel="Nhóm mốc trạm còn lại",ylabel="MAE (giây)",
-           title="Sai số theo phiên bản mô hình · v1 vs v3")
-    ax.legend(ncol=2);save(fig,"model-versions.png")
 
 stagefile=D/"batch-stage-timing.csv"
 if stagefile.exists():

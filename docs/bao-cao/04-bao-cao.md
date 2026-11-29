@@ -43,8 +43,8 @@ Bài toán có ba yêu cầu:
 
 **Phạm vi số liệu.** Dữ liệu thô trải **40 ngày**, từ 2026-10-08 đến 2026-11-19
 (`raw-day.csv`). Phiên đo trực tiếp (live) được chạy ngày **29/11/2026** trên bốn tuyến
-32, 17, 27, 19. Các kết quả mô hình lấy từ manifest v3 (sinh 27/11) được xếp vào nhóm
-**tham chiếu**; bản **tái đo ngày 29/11** trên Parquet test được xếp vào nhóm **hiện hành**.
+32, 17, 27, 19. Kết quả mô hình công bố là bản **tái đo ngày 29/11** trên Gold Parquet hiện
+có (nhóm **hiện hành**); mọi số sinh trước 29/11 chỉ nêu như **tham chiếu**.
 
 ---
 
@@ -104,12 +104,12 @@ bản tin lúc 8 giờ**, thấp nhất **383 bản tin lúc 1 giờ** (`raw-hou
 
 ![Hình 6](so-lieu/hinh/raw-hours.png)
 
-Cùng một lô vật lý được truy cập theo hai cách: bản local đọc thẳng hệ thống tệp, còn bản
-Docker đọc lại qua HDFS theo phân vùng ngày. Nhóm có lưu một **lần chạy toàn cụm trên HDFS**
-(bản chụp lần chạy **17/11/2026**, phạm vi snapshot **2026-10-07 → 2026-11-12**, trạng thái
-**tham chiếu**): **6.076 lô**, **54 tuyến**, **2 executor host**, hoàn tất trong **1.636,261 s**
-(`hdfs-snapshot-summary.json`). Đây là chứng cứ lưu trữ và xử lý phân tán thật, không phải số
-ETA hiện hành; số đầy đủ ở mục 5.1.
+Cùng ngày mẫu đó, nhóm dựng lại toàn bộ đường đi trên một cụm Docker thật gồm HDFS (1 namenode
++ 2 datanode) và Spark (1 master + 2 worker). Lần chạy **29/11/2026** nạp **197 lô** bus + sự cố
+của ngày **2026-11-19** (**267.653.040 byte**, 118 lô bus / 79 lô sự cố) vào Bronze trên HDFS rồi
+để Spark dựng lại lớp Silver; cụm dùng **2 executor host** (mỗi host 2 core / 512 MiB) trên **8
+phân vùng**, hoàn tất trong **164,023 s** và cho Silver phân vùng theo **49 tuyến**
+(`hdfs-run-20261129.json`). Đây là chứng cứ lưu trữ và xử lý phân tán thật; số đầy đủ ở mục 5.1.
 
 Ngay ở tầng thô đã thấy hai vấn đề phải xử lý. Thứ nhất, **chất lượng bản tin** phân hoạch
 đủ 640.945 bản tin thành: `ACTIVE_VALID` **480.123**, `STALE_PING` **85.261**,
@@ -178,18 +178,15 @@ bảng **21,91 km/h**, thời gian trung vị mỗi ô **119,84 s**. Bảng mẫ
 là Parquet **48 tệp**, **23.366.292 dòng**, **1.568.969.030 byte**, trung vị **30,0849 MiB**
 mỗi tệp, không tệp nào dưới 1 MiB (`parquet-products.csv`, `parquet-size-dist.csv`).
 
-Cách mô tả tập huấn luyện/kiểm thử phải nói đúng cấu hình thật của v3. Manifest v3 (tham
-chiếu, 27/11) ghi **14.260.253** dòng huấn luyện và **8.306.167** dòng đánh giá
-(`v3-evaluation.json`), nhưng `model-profile.json` cho thấy `no_valid = true` và
+Cách mô tả tập huấn luyện/kiểm thử phải nói đúng cấu hình thật của v3. Hồ sơ mô hình
+(`model-profile.json`, **tham chiếu**, đọc từ manifest 27/11) ghi `no_valid = true` và
 `early_stopped_on_test = true`: **không có tập kiểm định riêng**, và số vòng dừng sớm
-(**2.995**) được chọn trên chính tập test. Nói cách khác, con số **8.306.167** là **tập test**,
-không phải hai tập val/test độc lập như cách viết "kiểm định và test" dễ gợi ra; vì thế các
-chỉ số ở mục 5.3(b) là **in-sample** theo nghĩa chọn vòng, không phải ước lượng trên dữ liệu
-hoàn toàn mới. Thêm nữa, cả **48/48** tệp Gold hiện tại có `sha256` **khác** tệp ghi trong
-manifest huấn luyện (`test-input-hashes.csv`), tức dữ liệu đã đổi nhẹ sau lúc fit — nên bản
-báo cáo chấm **lại** mô hình v3 trên các dòng mang nhãn `test` của bộ Gold hiện có (mục
-5.3(a)/(a2)) thay vì lặp lại số cũ của manifest. Cụm xử lý
-phục vụ **904 xe** trên **49 tuyến** (`cluster-summary.json`, hiện hành).
+(**2.995**) được chọn trên chính tập test — nên các chỉ số ở mục 5.3 là **in-sample** theo
+nghĩa chọn vòng, không phải ước lượng trên dữ liệu hoàn toàn mới. Thêm nữa, cả **48/48** tệp
+Gold hiện tại có `sha256` **khác** tệp ghi trong manifest huấn luyện (`test-input-hashes.csv`,
+hiện hành), tức dữ liệu đã đổi nhẹ sau lúc fit — nên bản báo cáo chấm **lại** mô hình v3 trên
+các dòng mang nhãn `test` của bộ Gold hiện có (mục 5.3(a)/(a2)) thay vì lặp lại số cũ của
+manifest. Cụm xử lý phục vụ **904 xe** trên **49 tuyến** (`cluster-summary.json`, hiện hành).
 
 Thời gian từng stage trên subset có kiểm soát (2 ngày / 2 tuyến, `workers=2`,
 `batch-stage-timing.json`, hiện hành): `baseline` **0,359 s**, `features` **4,819 s**,
@@ -225,7 +222,7 @@ TimBus, phủ **47 tuyến** (`live-summary.json`, `speed-health.json`, hiện h
 cho phép một tiến trình đọc trong khi tiến trình khác ghi, nên web mở sau vẫn đọc được cửa
 sổ quan sát mà không chặn poller.
 
-Con số **226 chu kỳ** ở mục 5.3(c) là **vòng hỏi ETA của chương trình đo live** (mỗi vòng cách
+Con số **226 chu kỳ** ở mục 5.3(b) là **vòng hỏi ETA của chương trình đo live** (mỗi vòng cách
 **25 s**), không phải chu kỳ của worker; hai đại lượng này khác đơn vị và khác tiến trình.
 
 Khi người dùng mở web, Serving mới khởi động và **đọc lại** chuỗi quan sát đã tích lũy,
@@ -236,7 +233,7 @@ theo tuyến và **13** lượt TimBus) cùng **126** sự cố, riêng bước 
 **0,02758 s**, và thời gian gọi từng ETA khoảng **0,14–0,17 s** (`runtime-online.json`, hiện
 hành).
 
-Một phạm vi cần nói rõ: phiên live ở mục 5.3(c) khởi tạo Serving **trực tiếp**
+Một phạm vi cần nói rõ: phiên live ở mục 5.3(b) khởi tạo Serving **trực tiếp**
 (`BusMapServingService(load_model=True)`, không truyền `speed_view_store`), nên nó đo đường
 **Serving tự truy vấn**; đường **bootstrap từ speed view** mà ứng dụng web thật dùng
 (`modules/eta/web_demo/app.py` truyền store vào Serving) được đo riêng bằng phép đo chu kỳ ở
@@ -283,17 +280,16 @@ JSONL thô, không ở mô hình hay ghi bảng.
 
 ![Hình 7](so-lieu/hinh/batch-stages.png)
 
-**Một lần chạy toàn cụm trên HDFS.** Ngoài phép đo cục bộ ở trên, nhóm còn bản chụp một lần
-chạy ghi lịch sử lên HDFS và dựng Silver bằng Spark (chạy **17/11/2026**, phạm vi snapshot
-**2026-10-07 → 2026-11-12**, `hdfs-snapshot-summary.json`, trạng thái **tham chiếu**):
-**6.076 lô** đã xác minh với **5.433.831.020 byte** thô; đầu vào **12.988.883** dòng GPS thô
-của **54 tuyến**, cho ra **7.568.398** dòng được nhận, loại **3.004.451** quan sát trùng và
-**2.416.034** dòng không đạt, cộng thêm **381.180** quan sát sự cố; phần đã hợp nhất là
-**9.718.018** sự kiện xe phân biệt trong **51.804** phiên xe, phiên lớn nhất **875** sự kiện.
-Cụm chạy **2 executor host** với **32** phân vùng Spark, hết **1.636,261 s**. Đây là hình ảnh
-thu nhỏ đúng yêu cầu môn học — lưu lịch sử trên HDFS rồi biến nó thành dữ liệu sạch bằng tính
-toán phân tán. Số của lần chạy này **sinh 17/11**, chỉ nêu kèm ngày và phạm vi như chứng cứ
-lịch sử.
+**Một lần chạy toàn cụm trên HDFS.** Ngoài phép đo cục bộ ở trên, nhóm dựng lại đường đi lịch sử
+trên một cụm Docker thật gồm HDFS (1 namenode + 2 datanode) và Spark (1 master + 2 worker), chạy
+**29/11/2026** trên đúng ngày mẫu **2026-11-19** với **197 lô** bus + sự cố (`hdfs-run-20261129.json`):
+**197 lô** đã xác minh với **267.653.040 byte** thô, cho **640.945** dòng
+GPS thô; sau khử trùng còn **496.891** sự kiện phân biệt (loại **126.731** quan sát trùng và
+**123.126** dòng không đạt), nhận **391.088** dòng Silver trên **49 tuyến**, cộng thêm **18.719**
+quan sát sự cố (không dòng nào bị loại). Phần đã hợp nhất là **2.154** phiên xe, phiên lớn nhất
+**825** sự kiện. Cụm chạy **2 executor host** với **8** phân vùng Spark, hết **164,023 s**. Đây là
+hình ảnh thu nhỏ đúng yêu cầu môn học — lưu lịch sử trên HDFS rồi biến nó thành dữ liệu sạch bằng
+tính toán phân tán — và vì dùng đúng ngày mẫu, số ở đây đọc trực tiếp được cùng **Hình 5–6** ở mục 3.1.
 
 **Đọc theo phân vùng trên lớp Silver** (`parquet-partition-timing.csv`, đo 29/11, hiện hành):
 quét toàn bộ tốn **0,3141 s** cho **10.107.944 dòng**; lọc theo tuyến còn **0,0091 s** cho
@@ -327,14 +323,13 @@ thay thế và không nội suy.
 
 ### 5.3. Kết quả ETA
 
-Ba tập kết quả phải đọc riêng vì khác điều kiện và khác độ tươi.
+Hai tập kết quả phải đọc riêng vì khác điều kiện và khác độ tươi.
 
 **(a) Tái đo tươi 29/11 trên Parquet test** (`test-error-slices-summary.json`,
 `test-exact-hops.csv`, nhóm `test-20261113-1119`, hiện hành). Tập gồm **1.763.305 mẫu**
 trên **48 tuyến**, giai đoạn 13–19/11; đây là tập test **in-sample** theo cách chọn vòng
-dừng, không phải dữ liệu tương lai. Lát cắt này **chỉ gồm bốn mốc trạm 1/2/5/10** — đúng
-bốn mốc dùng khi so v1 ↔ v3 — nên không đại diện cho các mốc xa hơn; phạm vi mọi mốc trạm
-được đo riêng ở **(a2)**.
+dừng, không phải dữ liệu tương lai. Lát cắt này **chỉ gồm bốn mốc trạm 1/2/5/10**, nên không
+đại diện cho các mốc xa hơn; phạm vi mọi mốc trạm được đo riêng ở **(a2)**.
 
 **Bảng 2.** Sai số trên nhóm mốc trạm 1/2/5/10, baseline vs mô hình v3 (n = 1.763.305 mẫu).
 
@@ -401,32 +396,17 @@ bằng theo lượt qua trạm (**690.358** lượt), MAE đi từ **129,456 s**
 | 6–15 trạm | 3.528.524 | 165,141 s | 132,546 s | 31,248 % | 36,792 % |
 | 16 trạm trở lên | 2.439.137 | 289,189 s | 217,312 s | 17,84 % | 21,784 % |
 
-Đây là **phép đo tươi 29/11**, không mượn lại manifest 27/11; nó xác nhận số ở (b) gần như trùng
-khớp, đồng thời cho thấy vì sao không được lấy MAE của bốn mốc trạm 1/2/5/10 để nói "sai số tổng
-thể": nhóm mốc **16 trạm trở lên** một mình có MAE **217,312 s**, cao hơn hẳn nhóm ngắn.
+Đây là **phép đo tươi 29/11** trên các dòng `split = test` hiện có, đồng thời cho thấy vì sao
+không được lấy MAE của bốn mốc trạm 1/2/5/10 để nói "sai số tổng thể": nhóm mốc **16 trạm trở
+lên** một mình có MAE **217,312 s**, cao hơn hẳn nhóm ngắn.
 
-**(b) Manifest v3 (số tham chiếu, sinh 27/11)** — `v3-evaluation.json`, `model-versions.csv`
-(nhóm `model-v3-manifest`): trên **8.306.167** dòng đánh giá, baseline MAE **179,723 s**,
-mô hình MAE **138,912 s**; trung vị **99,511 s** → **80,761 s**; P90 **425,574 s** →
-**322,413 s** (**Hình 13**). Các số này **sinh trước 29/11**, chỉ nêu như tham chiếu; không
-thay cho bảng tái đo ở (a) và (a2).
-
-Khi so hai phiên bản mô hình phải đọc kèm số dòng, vì chúng **không** chấm trên cùng một tập:
-v1 có **8.305.587** dòng còn v3 có **8.306.167** dòng (`model-versions.csv`), và v1/v3 dùng
-cửa sổ fit khác nhau nên cả baseline cũng đổi. Vì thế chỉ nên nói v3 **thấp hơn** v1 ở các chỉ
-số đã ghi, **không** khẳng định v3 tốt hơn v1 “trên cùng manifest” — hai bản ghi đánh giá khác
-nhau. Con số đối chiếu mô hình với baseline đáng tin là bản chấm offline ở (a)/(a2), nơi hai
-phương pháp được chấm trên **cùng dòng**.
-
-![Hình 13](so-lieu/hinh/model-versions.png)
-
-**(c) Phiên live 29/11** (`live-summary.json`, `live-eval-crosstabs.json`, nhóm
+**(b) Phiên live 29/11** (`live-summary.json`, `live-eval-crosstabs.json`, nhóm
 `live-20261129`, hiện hành): **226 vòng hỏi ETA**, mỗi vòng cách **25 s**, ghi **9.042** dòng
 raw và **9.040** phản hồi ETA, thu được **308 lượt qua trạm** của **75 xe** trên 4 tuyến.
 Trên tập **actual ≥ 30 s** (n = **15.113** mẫu), MAE **117,25 s**, MdAE **68,81 s**, P90
-**229,03 s**, bias **−90,03 s**, WAPE **10,87 %**, tỷ lệ ≤ 60 s **45,02 %** (**Hình 14**).
+**229,03 s**, bias **−90,03 s**, WAPE **10,87 %**, tỷ lệ ≤ 60 s **45,02 %** (**Hình 13**).
 
-![Hình 14](so-lieu/hinh/live-session-errors.png)
+![Hình 13](so-lieu/hinh/live-session-errors.png)
 
 Cách dựng nhãn phải đọc kèm con số trên. Đường đối chiếu ở đây là **thời gian còn lại ước
 tính từ GPS**, không phải mốc xe qua trạm đo trực tiếp: trong **308** lượt qua trạm chỉ
@@ -435,16 +415,16 @@ suy** từ xu hướng giảm khoảng cách, trong đó **152** lượt đượ
 `extrapolated`; khoảng cách lấy từ chính phản hồi của Serving và mốc thời gian lấy theo lúc
 chương trình gửi truy vấn (`live-eval-crosstabs.json`, hiện hành).
 
-**Hình 15** (theo số trạm còn lại) và **Hình 16** (theo nguồn dự báo và mức tin cậy) cho
-thấy chỗ yếu, nhưng hai hình lọc khác nhau nên phải đọc kèm điều kiện. Hình 15 dùng **mọi
+**Hình 14** (theo số trạm còn lại) và **Hình 15** (theo nguồn dự báo và mức tin cậy) cho
+thấy chỗ yếu, nhưng hai hình lọc khác nhau nên phải đọc kèm điều kiện. Hình 14 dùng **mọi
 ETA thực > 0**: MAE **32,11 / 48,04 / 69,64 / 64,06 / 102,5 s** ứng với **1 / 2 / 3 / 5 / 10**
 trạm. Nếu áp cùng điều kiện ≥ 30 s như con số tổng **117,25 s**, mốc **1 trạm** đổi thành
 **40,4 s** (n = **1.037** thay vì **1.372**), các mốc còn lại gần như không đổi — nên không
 được trộn hai bảng vào một câu so sánh.
 
-![Hình 15](so-lieu/hinh/live-session-by-hop.png)
+![Hình 14](so-lieu/hinh/live-session-by-hop.png)
 
-![Hình 16](so-lieu/hinh/live-session-by-source.png)
+![Hình 15](so-lieu/hinh/live-session-by-source.png)
 
 Theo nguồn dự báo, `ml_calibrated` có MAE **82,75 s** (n = **13.063**) còn `baseline_fallback`
 là **337,1 s** (n = **2.050**). Chênh lệch này **không** phải bằng chứng "mô hình kém khi phải
@@ -464,7 +444,7 @@ Phần này nối kết quả xử lý với thứ hành khách thực sự nhì
 (`live-summary.json`, nhóm `live-20261129`, hiện hành), chương trình đo ghi **308 lượt qua
 trạm** của **75 xe** qua **226 vòng hỏi ETA**, mỗi vòng cách **25 s**.
 
-**Hình 17.** Một trạm của một tuyến, một xe, phiên live 29/11 (`live-session-convergence.png`):
+**Hình 16.** Một trạm của một tuyến, một xe, phiên live 29/11 (`live-session-convergence.png`):
 trục hoành là khoảng cách còn lại tới trạm (giảm dần từ trái sang phải), trục tung là thời
 gian (giây). Đường xám là **thời gian thực còn lại ước tính từ GPS**, đường xanh là **ETA hệ
 thống đã trả**. Hai đường càng dính vào nhau thì dự báo càng đúng; khoảng hở giữa chúng chính
@@ -475,31 +455,18 @@ ETA bám sát thời gian thực — đúng trực giác rằng dự báo ngắn
 quan sát GPS cuối cùng của xe còn cách trạm **157 m**, thời điểm qua trạm được suy tiếp từ xu
 hướng giảm khoảng cách (`live-eval-crosstabs.json`, hiện hành).
 
-![Hình 17](so-lieu/hinh/live-session-convergence.png)
+![Hình 16](so-lieu/hinh/live-session-convergence.png)
 
-**Hình 18.** Số lượt qua trạm ghi được theo tuyến trong phiên live 29/11
+**Hình 17.** Số lượt qua trạm ghi được theo tuyến trong phiên live 29/11
 (`live-session-arrivals.png`): cột cao thấp khác nhau phản ánh độ phủ quan sát không đều giữa
 bốn tuyến đã theo dõi, không phải chất lượng dự báo khác nhau.
 
-![Hình 18](so-lieu/hinh/live-session-arrivals.png)
+![Hình 17](so-lieu/hinh/live-session-arrivals.png)
 
-Đọc ba số ở mục 5.3(c) dưới góc nhìn hành khách: với ETA thực từ 30 s trở lên, sai số trung
+Đọc ba số ở mục 5.3(b) dưới góc nhìn hành khách: với ETA thực từ 30 s trở lên, sai số trung
 vị **68,81 s** và **45,02 %** trường hợp sai dưới một phút — nghĩa là với một người chờ xe,
 khoảng một nửa số lần hệ thống báo giờ tới trạm lệch không quá một phút, nhưng vẫn còn gần
 một nửa số lần lệch nhiều hơn, chủ yếu nghiêng về phía **báo sớm** (bias **−90,03 s**).
-
-Bổ sung một minh họa lịch sử từ phiên **17/11/2026** (tuyến 02, Bệnh viện Việt Đức, xe
-**231982**) — **Hình 19** (`hinh/live-distance.png`, nguồn
-`archive/docs/evidence/spec41_20261117/viet_duc_summary.json`, trạng thái **lưu trữ**). Phiên
-này có **180 yêu cầu** trạm, **214 dự báo** và **97 dòng** cho xe chính; lượt xe qua trạm
-được đánh dấu `valid = True` với độ bất định **5,28 s**. Tại truy vấn đầu, baseline trả
-**514,81 s** còn mô hình trả **546,7 s**. Hình vẽ đối chiếu hai đường ETA và thời gian thực
-theo khoảng cách còn lại, cùng dạng với **Hình 17**. Đây là **bằng chứng quá khứ**: dùng để
-minh họa dáng điệu ETA theo khoảng cách, **không** dùng để thay số hiện hành 29/11 và không
-gộp chung một câu so sánh với phiên 29/11. Hình vẽ trên **tuyến 02** vì đó là tuyến có quan sát
-dày trong phiên lịch sử; tuyến xuyên suốt của báo cáo vẫn là tuyến 32.
-
-![Hình 19](so-lieu/hinh/live-distance.png)
 
 ---
 
@@ -517,10 +484,9 @@ trưng **48 tệp / 23.366.292 dòng**. Cắt phân vùng tuyến×ngày lộ r�
 chạm**: một truy vấn tuyến×ngày chỉ đọc **9.477 / 10.107.944** dòng, thời gian đọc giảm từ
 **0,3141 s** (quét toàn bộ) xuống **0,0009 s** — khoảng **349 lần** trong phép đo
 (`parquet-products.csv`, `parquet-partition-timing.csv`, hiện hành; đo cùng máy, cache nóng,
-lấy lần nhanh nhất trong ba lần nên chỉ nói lên lợi ích cắt phân vùng). Nhóm còn lưu một **lần
-chạy toàn cụm trên HDFS** (bản chụp **17/11/2026**, phạm vi **2026-10-07 → 2026-11-12**, tham
-chiếu): **6.076 lô**, **12.988.883** dòng GPS thô → **7.568.398** dòng nhận, **1.636,261 s**
-(`hdfs-snapshot-summary.json`). Cái giá phải trả là **1.746 / 1.977** tệp nhỏ dưới 1 MiB — một
+lấy lần nhanh nhất trong ba lần nên chỉ nói lên lợi ích cắt phân vùng). Trên cụm HDFS, lần chạy **29/11/2026** xử lý **197 lô** của ngày mẫu
+**2026-11-19**, **640.945** dòng GPS thô → **391.088** dòng nhận, **164,023 s**
+(`hdfs-run-20261129.json`). Cái giá phải trả là **1.746 / 1.977** tệp nhỏ dưới 1 MiB — một
 khoản nợ kỹ thuật cần gộp định kỳ.
 
 **Kết quả 2 — Nối được xử lý batch với dữ liệu mới đến.** Worker Speed chạy nền độc lập với
@@ -543,9 +509,9 @@ hiện hành).
 
 **Nhìn thẳng vào hạn chế.** (i) Phép đo wall-time từng stage chỉ chạy trên **subset 2 ngày /
 2 tuyến** — đủ để thấy `silver` chiếm **92,46 %** thời gian, chưa đủ kết luận cho toàn cỗ.
-(ii) Các số manifest v3 sinh **trước 29/11** nên xếp loại **tham chiếu**, phải thay bằng bản
-tái đo khi công bố chính thức; hơn nữa v1 và v3 chấm trên hai bộ dòng khác nhau
-(**8.305.587** vs **8.306.167**) nên không so trực tiếp được. (iii) Ở phiên live,
+(ii) Phiên bản mô hình v1 **không** được đối chiếu trong báo cáo: v1 huấn luyện trên cửa sổ
+fit khác nên không chấm được trên cùng bộ dòng với v3; đối chiếu công bố là v3 với baseline
+trên **cùng dòng** ở mục 5.3. (iii) Ở phiên live,
 **747 / 1.055** lượt tiếp cận (~**70,8 %**) bị loại vì chưa đủ tin cậy, nên tập live chỉ phản
 ánh thiểu số lượt sạch. (iv) Nhãn “xe qua trạm” trong phiên live phần lớn là **ngoại suy**:
 chỉ **3 / 308** lượt đọc trực tiếp khoảng cách về 0, **305** lượt còn lại suy từ xu hướng
@@ -562,8 +528,8 @@ ghi theo vai trò):
 |---|---|
 | Lưu trữ | Bảng quy mô Parquet theo tầng, biểu đồ độ phủ theo ngày, kiểm tra phân vùng (`parquet-products.csv`, `parquet-size-dist.csv`, `parquet-partition-timing.csv`, **Hình 5–7**) |
 | Batch | Lần theo một lô Bronze → Silver → Gold, số dòng vào/ra, tách wall-time từng stage (`batch-stage-timing.json`, **Hình 2–3, 7**) |
-| Realtime | Cơ chế cửa sổ 180 s / 300 s, đo độ phủ và độ trễ phục vụ (`speed-*.csv`, `online-latency-summary.json`, **Hình 4, 14–18**) |
-| Đánh giá ETA | Bảng baseline/mô hình theo MAE, trung vị, P90, theo tuyến và mốc trạm (`test-*.csv`, `live-summary.json`, **Hình 8–13**) |
+| Realtime | Cơ chế cửa sổ 180 s / 300 s, đo độ phủ và độ trễ phục vụ (`speed-*.csv`, `online-latency-summary.json`, **Hình 4, 13–17**) |
+| Đánh giá ETA | Bảng baseline/mô hình theo MAE, trung vị, P90, theo tuyến và mốc trạm (`test-*.csv`, `live-summary.json`, **Hình 8–12**) |
 | Biên tập | Dựng hình tổng quan, đánh số và chú thích, hợp nhất số liệu và sổ nhận định (`nhan-dinh.json`, báo cáo này) |
 
 **Nguồn tham khảo đã thực sự dùng.** Các khung công nghệ xuất hiện trực tiếp trong phép đo:

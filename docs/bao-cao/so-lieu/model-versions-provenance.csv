@@ -1,3 +1,0 @@
-version,schema,best_iteration,trained_rounds,input_mode,from_day,to_day,baseline_fit_end_date,test_start,no_valid,forecast_every_s,routes,model_bytes
-v1,causal-eta.v1,1199,1200,busmap_lakehouse_silver,2026-10-18,2026-11-19,2026-10-17,2026-11-13T00:00:00+07:00,True,120.0,48,10726952
-v3,causal-eta.v1,2995,3000,busmap_lakehouse_silver,2026-10-22,2026-11-19,2026-10-21,2026-11-13T00:00:00+07:00,True,120.0,48,26766013
