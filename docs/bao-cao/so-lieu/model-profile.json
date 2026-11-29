@@ -1,0 +1,17 @@
+{
+  "model_sha256": "ab52e11479b1e9923e621679768ad9e4b6875305003b7b5a82db86f2ecc0a6ee",
+  "file_bytes": 26766013,
+  "serialized_xgboost_version": [
+    3,
+    3,
+    0
+  ],
+  "objective": "reg:absoluteerror",
+  "observed_max_depth": 6,
+  "trees": 3000,
+  "total_nodes": 372184,
+  "features": 40,
+  "best_iteration": 2995,
+  "no_valid": true,
+  "early_stopped_on_test": true
+}

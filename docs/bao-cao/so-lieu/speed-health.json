@@ -1,0 +1,52 @@
+{
+  "db": "Z:\\Desktop\\Bus_tracking\\data\\speed_view.db",
+  "batches": 15530,
+  "busmap_batches": 7490,
+  "timbus_hits": 8040,
+  "sessions": [
+    "6d4d6105298249c0a8fa3deb50e46044"
+  ],
+  "distinct_routes": 47,
+  "first_epoch": 1795927908.3758335,
+  "last_epoch": 1795931516.0744581,
+  "first_at": "2026-11-29T11:51:48.375834",
+  "last_at": "2026-11-29T12:51:56.074458",
+  "health": {
+    "heartbeat_at": "2026-11-29T12:51:11.074533",
+    "pid": 16544,
+    "writer_session_id": "6d4d6105298249c0a8fa3deb50e46044",
+    "snapshot": {
+      "status": "running",
+      "operating_hours": true,
+      "cycle_count": 102,
+      "last_cycle_epoch": 1795931471.0745325,
+      "last_cycle_age_sec": 37.0,
+      "last_cycle_duration_sec": 36.99,
+      "circuit_state": "CLOSED",
+      "circuit_remaining_sec": 0.0,
+      "error_streak": 0,
+      "last_error": "URLError: <urlopen error timed out>",
+      "counts": {
+        "busmap_ok": 9791,
+        "busmap_error": 1,
+        "recovered_live": 10760,
+        "parked_skip": 475,
+        "on_corridor_gap": 2571,
+        "upstream_error": 188
+      },
+      "gap_routes_top": {
+        "42": 506,
+        "146": 501,
+        "51": 460,
+        "122": 228,
+        "92": 119
+      },
+      "incidents": {
+        "fetched_at": "2026-11-29T12:48:34.693513+07:00",
+        "count": 95,
+        "last_sync_epoch": 1795931381.066373,
+        "error": null
+      }
+    }
+  }
+}

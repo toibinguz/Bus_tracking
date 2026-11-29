@@ -1,0 +1,341 @@
+{
+  "kind": "session_start",
+  "started_epoch": 1795928420.2308853,
+  "started_at": "2026-11-29T12:00:20.230887+07:00",
+  "routes": [
+    "32",
+    "17",
+    "27",
+    "19"
+  ],
+  "directions": [
+    0,
+    1
+  ],
+  "interval_sec": 25.0,
+  "minutes": 95.0,
+  "targets": [
+    {
+      "route_code": "32",
+      "direction": 0,
+      "station_order": 3,
+      "station_name": "Công ty CP chế tạo điện cơ Hà Nội",
+      "cum_distance_m": 1199.0,
+      "station_count": 31
+    },
+    {
+      "route_code": "32",
+      "direction": 0,
+      "station_order": 9,
+      "station_name": "Số 9 Hồ Tùng Mậu",
+      "cum_distance_m": 4715.9,
+      "station_count": 31
+    },
+    {
+      "route_code": "32",
+      "direction": 0,
+      "station_order": 15,
+      "station_name": "593 - 595 Kim Mã",
+      "cum_distance_m": 8218.4,
+      "station_count": 31
+    },
+    {
+      "route_code": "32",
+      "direction": 0,
+      "station_order": 21,
+      "station_name": "Tổng công ty Đường sắt Việt Nam",
+      "cum_distance_m": 12165.1,
+      "station_count": 31
+    },
+    {
+      "route_code": "32",
+      "direction": 0,
+      "station_order": 27,
+      "station_name": "196 Giải Phóng",
+      "cum_distance_m": 15769.2,
+      "station_count": 31
+    },
+    {
+      "route_code": "32",
+      "direction": 1,
+      "station_order": 3,
+      "station_name": "487 Giải Phóng",
+      "cum_distance_m": 1604.7,
+      "station_count": 33
+    },
+    {
+      "route_code": "32",
+      "direction": 1,
+      "station_order": 10,
+      "station_name": "Cửa Nam - Điện Biên Phủ",
+      "cum_distance_m": 6332.3,
+      "station_count": 33
+    },
+    {
+      "route_code": "32",
+      "direction": 1,
+      "station_order": 16,
+      "station_name": "10 Đào Tấn - Viện Vật lý",
+      "cum_distance_m": 9795.5,
+      "station_count": 33
+    },
+    {
+      "route_code": "32",
+      "direction": 1,
+      "station_order": 22,
+      "station_name": "HV Báo chí Tuyên Truyền",
+      "cum_distance_m": 13557.6,
+      "station_count": 33
+    },
+    {
+      "route_code": "32",
+      "direction": 1,
+      "station_order": 29,
+      "station_name": "135 Tổ 3 (Đối diện trường mầm non Sao Mai - Kiều Mai)",
+      "cum_distance_m": 17677.7,
+      "station_count": 33
+    },
+    {
+      "route_code": "17",
+      "direction": 0,
+      "station_order": 4,
+      "station_name": "Công ty CP suất ăn hàng không Nội Bài",
+      "cum_distance_m": 2927.1,
+      "station_count": 42
+    },
+    {
+      "route_code": "17",
+      "direction": 0,
+      "station_order": 12,
+      "station_name": "Trường THPT Lam Hồng",
+      "cum_distance_m": 8008.5,
+      "station_count": 42
+    },
+    {
+      "route_code": "17",
+      "direction": 0,
+      "station_order": 20,
+      "station_name": "Trước ngã 3 công viên Cầu Đôi 70m",
+      "cum_distance_m": 14731.8,
+      "station_count": 42
+    },
+    {
+      "route_code": "17",
+      "direction": 0,
+      "station_order": 29,
+      "station_name": "Đối diện ngõ vào Cty CP vật tư Mỏ địa chất",
+      "cum_distance_m": 23957.1,
+      "station_count": 42
+    },
+    {
+      "route_code": "17",
+      "direction": 0,
+      "station_order": 37,
+      "station_name": "549 Nguyễn Văn Cừ (cột trước)",
+      "cum_distance_m": 29745.9,
+      "station_count": 42
+    },
+    {
+      "route_code": "17",
+      "direction": 1,
+      "station_order": 4,
+      "station_name": "358 Nguyễn Văn Cừ",
+      "cum_distance_m": 3731.1,
+      "station_count": 43
+    },
+    {
+      "route_code": "17",
+      "direction": 1,
+      "station_order": 13,
+      "station_name": "Cạnh đường vào Phù Đổng",
+      "cum_distance_m": 9129.6,
+      "station_count": 43
+    },
+    {
+      "route_code": "17",
+      "direction": 1,
+      "station_order": 21,
+      "station_name": "Thôn Vạn Lộc",
+      "cum_distance_m": 17179.5,
+      "station_count": 43
+    },
+    {
+      "route_code": "17",
+      "direction": 1,
+      "station_order": 29,
+      "station_name": "Công ty Chế tạo máy điện Việt Hung",
+      "cum_distance_m": 24203.6,
+      "station_count": 43
+    },
+    {
+      "route_code": "17",
+      "direction": 1,
+      "station_order": 38,
+      "station_name": "Đối diện Cty CP giao nhận kho vận hàng không TBS",
+      "cum_distance_m": 31370.7,
+      "station_count": 43
+    },
+    {
+      "route_code": "27",
+      "direction": 0,
+      "station_order": 4,
+      "station_name": "Bộ Công An",
+      "cum_distance_m": 2969.8,
+      "station_count": 41
+    },
+    {
+      "route_code": "27",
+      "direction": 0,
+      "station_order": 12,
+      "station_name": "Điểm trung chuyển Cầu Giấy - ĐHGTVT (cột trước)",
+      "cum_distance_m": 6909.1,
+      "station_count": 41
+    },
+    {
+      "route_code": "27",
+      "direction": 0,
+      "station_order": 20,
+      "station_name": "Ga Láng - Đối diện 220 Đường Láng",
+      "cum_distance_m": 10870.2,
+      "station_count": 41
+    },
+    {
+      "route_code": "27",
+      "direction": 0,
+      "station_order": 28,
+      "station_name": "Số 10 Trần Phú - Siêu Thị Nguyễn Kim",
+      "cum_distance_m": 14964.6,
+      "station_count": 41
+    },
+    {
+      "route_code": "27",
+      "direction": 0,
+      "station_order": 36,
+      "station_name": "BRT Văn La - 530 - 532 Quang Trung",
+      "cum_distance_m": 18998.6,
+      "station_count": 41
+    },
+    {
+      "route_code": "27",
+      "direction": 1,
+      "station_order": 4,
+      "station_name": "707-709 Quang Trung, Hà Đông",
+      "cum_distance_m": 2229.2,
+      "station_count": 46
+    },
+    {
+      "route_code": "27",
+      "direction": 1,
+      "station_order": 14,
+      "station_name": "Học viện An Ninh nhân dân",
+      "cum_distance_m": 6157.0,
+      "station_count": 46
+    },
+    {
+      "route_code": "27",
+      "direction": 1,
+      "station_order": 22,
+      "station_name": "129T Nguyễn Trãi",
+      "cum_distance_m": 9238.2,
+      "station_count": 46
+    },
+    {
+      "route_code": "27",
+      "direction": 1,
+      "station_order": 31,
+      "station_name": "Điểm trung chuyển Cầu Giấy - Thủ Lệ (cột sau)",
+      "cum_distance_m": 15241.4,
+      "station_count": 46
+    },
+    {
+      "route_code": "27",
+      "direction": 1,
+      "station_order": 40,
+      "station_name": "655 Phạm Văn Đồng",
+      "cum_distance_m": 19099.9,
+      "station_count": 46
+    },
+    {
+      "route_code": "19",
+      "direction": 0,
+      "station_order": 5,
+      "station_name": "Đối diện KĐT GELEXIMCO A",
+      "cum_distance_m": 3976.7,
+      "station_count": 48
+    },
+    {
+      "route_code": "19",
+      "direction": 0,
+      "station_order": 14,
+      "station_name": "Số 63 Vạn Phúc (Hà Đông)",
+      "cum_distance_m": 11046.7,
+      "station_count": 48
+    },
+    {
+      "route_code": "19",
+      "direction": 0,
+      "station_order": 24,
+      "station_name": "Học viện Khoa học Xã hội - 471 Nguyễn Trãi",
+      "cum_distance_m": 14866.2,
+      "station_count": 48
+    },
+    {
+      "route_code": "19",
+      "direction": 0,
+      "station_order": 33,
+      "station_name": "197 Đại La - Qua Phố Vọng",
+      "cum_distance_m": 19752.5,
+      "station_count": 48
+    },
+    {
+      "route_code": "19",
+      "direction": 0,
+      "station_order": 42,
+      "station_name": "285 Nguyễn Khoái",
+      "cum_distance_m": 24335.1,
+      "station_count": 48
+    },
+    {
+      "route_code": "19",
+      "direction": 1,
+      "station_order": 4,
+      "station_name": "Hè trước số nhà 202 - 204 Nguyễn Khoái",
+      "cum_distance_m": 2083.0,
+      "station_count": 43
+    },
+    {
+      "route_code": "19",
+      "direction": 1,
+      "station_order": 13,
+      "station_name": "Tập thể A10 128C Đại La",
+      "cum_distance_m": 6166.1,
+      "station_count": 43
+    },
+    {
+      "route_code": "19",
+      "direction": 1,
+      "station_order": 21,
+      "station_name": "Bách hóa Thanh Xuân, Nguyễn Trãi",
+      "cum_distance_m": 11123.5,
+      "station_count": 43
+    },
+    {
+      "route_code": "19",
+      "direction": 1,
+      "station_order": 29,
+      "station_name": "Cầu Cong",
+      "cum_distance_m": 16402.3,
+      "station_count": 43
+    },
+    {
+      "route_code": "19",
+      "direction": 1,
+      "station_order": 38,
+      "station_name": "KĐT GELEXIMCO A",
+      "cum_distance_m": 23684.2,
+      "station_count": 43
+    }
+  ],
+  "baseline_routes": 48,
+  "target_count": 40
+}

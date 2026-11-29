@@ -1,0 +1,5 @@
+layer,product,files,bytes,rows,row_groups,raw_column_chunk_bytes
+gold,agg_segment_travel_times,1,2402119,169830,1,3045279
+gold,causal_features,48,1568969030,23366292,52,1804060128
+silver,fact_route_tomtom_incidents,46,25071398,1414215,46,40468617
+silver,route_projected_telemetry,1882,1133418025,10107944,1882,1442799154

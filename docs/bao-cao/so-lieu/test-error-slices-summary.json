@@ -1,0 +1,31 @@
+{
+  "rows": 1763305,
+  "routes": 48,
+  "day_span": [
+    "2026-11-13",
+    "2026-11-19"
+  ],
+  "overall": {
+    "n": 1763305,
+    "baseline_mae_s": 100.326,
+    "baseline_median_ae_s": 61.224,
+    "baseline_p90_ae_s": 217.298,
+    "baseline_bias_s": -7.319,
+    "baseline_wape_pct": 19.254,
+    "baseline_within60_pct": 49.186,
+    "model_mae_s": 77.889,
+    "model_median_ae_s": 42.218,
+    "model_p90_ae_s": 177.999,
+    "model_bias_s": -28.378,
+    "model_wape_pct": 14.948,
+    "model_within60_pct": 61.738,
+    "crossings": 655717,
+    "baseline_crossing_balanced_mae_s": 81.063,
+    "model_crossing_balanced_mae_s": 60.695
+  },
+  "route_direction_slices": 96,
+  "hop_slices": 4,
+  "hour_slices": 18,
+  "distance_slices": 6,
+  "bracket_slices": 3
+}

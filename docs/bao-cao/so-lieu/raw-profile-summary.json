@@ -1,0 +1,66 @@
+{
+  "day": "2026-11-19",
+  "bus": {
+    "total": 640945,
+    "plates": 730,
+    "routes": 49,
+    "vehicles": 777,
+    "hours": {
+      "0": 4351,
+      "1": 383,
+      "2": 2671,
+      "3": 17284,
+      "4": 4646,
+      "5": 30078,
+      "6": 35317,
+      "7": 36100,
+      "8": 41879,
+      "9": 36221,
+      "10": 34303,
+      "11": 34803,
+      "12": 35966,
+      "13": 34717,
+      "14": 34666,
+      "15": 34868,
+      "16": 34850,
+      "17": 35263,
+      "18": 31732,
+      "19": 33927,
+      "20": 37908,
+      "21": 31260,
+      "22": 5607,
+      "23": 12145
+    },
+    "quality": {
+      "ACTIVE_VALID": 480123,
+      "STALE_PING": 85261,
+      "IDLE_DEPOT": 75172,
+      "GPS_DRIFT_JUMP": 311,
+      "OUT_OF_BOUNDS": 78
+    },
+    "missing": {
+      "vehicle_id": 0,
+      "plate": 0,
+      "route_id": 0,
+      "lat": 0,
+      "lon": 0,
+      "speed": 0,
+      "direction": 0,
+      "heading_deg": 0,
+      "current_station_id": 0,
+      "next_station_id": 0,
+      "device_update_time": 0,
+      "crawled_at": 0,
+      "quality_status": 0
+    },
+    "latency_p50_s": 60.02,
+    "latency_p95_s": 59605.337,
+    "latency_p99_s": 160093.246,
+    "latency_max_s": 229113.431,
+    "duplicate_plate_time": 146280
+  },
+  "incidents": {
+    "total": 18719,
+    "routes": 0
+  }
+}

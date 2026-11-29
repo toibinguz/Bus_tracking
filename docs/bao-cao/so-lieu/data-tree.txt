@@ -1,0 +1,30 @@
+data/
+  evaluation/ (1 entries)
+    report_v3_exact_hops
+  ground_truth/ (1 entries)
+    busmap_canonical
+  lakehouse/ (2 entries)
+    gold
+    silver
+  metadata/ (6 entries)
+    daily_catalog_health.json
+    hust_cluster_config.json
+    hust_cluster_config.json.bak_td21
+    route_handover_matrix_48.csv
+    timbus_hanoi.sqlite
+    tomtom_quota_tracker.json
+  models/ (2 entries)
+    causal_eta_v1
+    causal_eta_v3
+  raw/ (40 entries)
+    2026-10-08
+    2026-10-09
+    2026-10-10
+    ...
+    2026-11-17
+    2026-11-18
+    2026-11-19
+  serving_bus_system.db (44,244,992 bytes)
+  speed_view.db (5,292,032 bytes)
+  speed_view.db-shm (32,768 bytes)
+  speed_view.db-wal (4,148,872 bytes)

@@ -1,0 +1,5 @@
+layer,product,files,bytes,rows,size_mib_p50,size_mib_p95,size_mib_max,small_files_lt1mib,compression_ratio_p50,bytes_per_row_mean
+gold,agg_segment_travel_times,1,2402119,169830,2.2908,2.2908,2.2908,0,1.2677,14.14
+gold,causal_features,48,1568969030,23366292,30.0849,61.1737,73.5893,0,1.1385,71.97
+silver,fact_route_tomtom_incidents,46,25071398,1414215,0.5474,0.8839,1.1489,45,1.6278,19.59
+silver,route_projected_telemetry,1882,1133418025,10107944,0.5446,1.0932,1.5006,1701,1.2755,586.18

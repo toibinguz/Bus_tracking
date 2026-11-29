@@ -1,0 +1,2 @@
+timestamp,total_configured,active_rolling,depot_idle,stale_frozen,offline,reassigned_count,newly_added_count,pruned_zombies_count
+2026-11-29 05:00:27,904,446,372,77,0,0,25,16

@@ -1,0 +1,33 @@
+{
+  "start": "2026-11-29T11:20:45.688120+07:00",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "python": "3.14.2 (tags/v3.14.2:df79316, Dec  5 2025, 17:18:21) [MSC v.1944 64 bit (AMD64)]",
+  "result": [
+    {
+      "requested_workers": 1,
+      "elapsed_s": 4.075375800000074,
+      "scope": "two-route CLI parity fixture; includes catalog and SQLite build",
+      "raw_files": 4,
+      "raw_bytes": 50275,
+      "silver": 242,
+      "input_bus": 244,
+      "unique_bus": 242,
+      "baseline": 6987,
+      "features": 252,
+      "db_bytes": 14229504
+    },
+    {
+      "requested_workers": 2,
+      "elapsed_s": 4.018426399999953,
+      "scope": "two-route CLI parity fixture; includes catalog and SQLite build",
+      "raw_files": 4,
+      "raw_bytes": 50275,
+      "silver": 242,
+      "input_bus": 244,
+      "unique_bus": 242,
+      "baseline": 6987,
+      "features": 252,
+      "db_bytes": 14229504
+    }
+  ]
+}

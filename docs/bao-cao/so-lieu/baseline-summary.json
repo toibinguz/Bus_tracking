@@ -1,0 +1,22 @@
+{
+  "cells": 169830,
+  "routes": 48,
+  "day_types": [
+    0,
+    1,
+    2
+  ],
+  "hour_slots": [
+    5,
+    21
+  ],
+  "quality_tiers": {
+    "0": 106561,
+    "1": 39077,
+    "2": 21234,
+    "3": 2958
+  },
+  "overall_p50_speed_kmh": 21.91,
+  "overall_mean_p50_sec": 119.84,
+  "manifest_dates": "fit<=2026-11-12, train<=2026-11-12, test 2026-11-13"
+}
