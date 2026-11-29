@@ -1,6 +1,7 @@
 {
   "model_sha256": "ab52e11479b1e9923e621679768ad9e4b6875305003b7b5a82db86f2ecc0a6ee",
   "file_bytes": 26766013,
+  "read_at": "2026-11-29T18:48:49+07:00",
   "serialized_xgboost_version": [
     3,
     3,

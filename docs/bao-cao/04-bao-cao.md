@@ -1,13 +1,13 @@
 # Lưu trữ và xử lý dữ liệu hành trình xe buýt Hà Nội để ước lượng thời gian đến trạm
 
 *Bản thảo báo cáo học phần **Lưu trữ và xử lý dữ liệu lớn**. Số liệu lấy từ sổ nhận định
-`so-lieu/nhan-dinh.json` (sinh 29/11/2026); mọi con số dưới đây kèm cỡ mẫu `n`, đơn vị và
-trạng thái **hiện hành** (đo/đọc 29/11) hay **tham chiếu** (sinh trước 29/11).*
+`so-lieu/nhan-dinh.json` (sinh 29/11/2026); mọi con số dưới đây kèm cỡ mẫu `n`, đơn vị và nguồn.*
 
-> **Nguyên tắc số liệu.** Dữ liệu và mô hình đã **thay đổi nhẹ trong khoảng 27–29/11/2026**, nên
-> **mọi phép đo cũ KHÔNG được dùng lại** làm số hiện hành. Con số nào sinh trước 29/11 (kể cả
-> manifest mô hình 27/11) chỉ là **tham chiếu** để đối chiếu xu hướng, không thay thế kết quả
-> của báo cáo. Kết quả công bố phải là số **đo tươi 29/11**.
+> **Nguyên tắc số liệu.** Kết quả công bố phải là số **đo/đọc/truy vấn ngày 29/11/2026**: phép
+> đo ETA, thống kê Parquet, lần chạy Spark trên HDFS và các bảng baseline đều chạy lại ngày
+> 29/11 (bảng baseline là **truy vấn** `serving_bus_system.db`, DB dựng 27/11). **Mọi phép đo cũ
+> không được dùng lại**, kể cả để đối chiếu xu hướng. Cấu hình mô hình (`model-profile.json`) là
+> **mô tả phương pháp**, không phải kết quả đo.
 
 **Câu hỏi xuyên suốt.** Từ các bản tin GPS rời rạc và dữ liệu giao thông, nhóm tổ chức dữ
 liệu lịch sử và dữ liệu mới đến như thế nào để trả lời “xe này còn bao lâu tới trạm”? Một
@@ -44,7 +44,7 @@ Bài toán có ba yêu cầu:
 **Phạm vi số liệu.** Dữ liệu thô trải **40 ngày**, từ 2026-10-08 đến 2026-11-19
 (`raw-day.csv`). Phiên đo trực tiếp (live) được chạy ngày **29/11/2026** trên bốn tuyến
 32, 17, 27, 19. Kết quả mô hình công bố là bản **tái đo ngày 29/11** trên Gold Parquet hiện
-có (nhóm **hiện hành**); mọi số sinh trước 29/11 chỉ nêu như **tham chiếu**.
+có; không dùng phép đo sinh trước 29/11 làm số hiện hành.
 
 ---
 
@@ -107,9 +107,9 @@ bản tin lúc 8 giờ**, thấp nhất **383 bản tin lúc 1 giờ** (`raw-hou
 Cùng ngày mẫu đó, nhóm dựng lại toàn bộ đường đi trên một cụm Docker thật gồm HDFS (1 namenode
 + 2 datanode) và Spark (1 master + 2 worker). Lần chạy **29/11/2026** nạp **197 lô** bus + sự cố
 của ngày **2026-11-19** (**267.653.040 byte**, 118 lô bus / 79 lô sự cố) vào Bronze trên HDFS rồi
-để Spark dựng lại lớp Silver; cụm dùng **2 executor host** (mỗi host 2 core / 512 MiB) trên **8
-phân vùng**, hoàn tất trong **164,023 s** và cho Silver phân vùng theo **49 tuyến**
-(`hdfs-run-20261129.json`). Đây là chứng cứ lưu trữ và xử lý phân tán thật; số đầy đủ ở mục 5.1.
+để Spark dựng lại lớp Silver; cụm dùng **2 executor host** trên **8 phân vùng** (cấu hình yêu cầu
+2 core / 512 MiB mỗi executor), hoàn tất trong **164,023 s** và cho Silver phân vùng theo **49
+tuyến** (`hdfs-run-20261129.json`). Đây là chứng cứ lưu trữ và xử lý phân tán thật; số đầy đủ ở mục 5.1.
 
 Ngay ở tầng thô đã thấy hai vấn đề phải xử lý. Thứ nhất, **chất lượng bản tin** phân hoạch
 đủ 640.945 bản tin thành: `ACTIVE_VALID` **480.123**, `STALE_PING` **85.261**,
@@ -171,17 +171,17 @@ trả lời; cùng một lượt qua trạm sinh ra nhiều dòng dự báo, m�
 Gold lưu **một dòng cho mỗi đoạn × điều kiện thời gian**, còn bảng mẫu lưu **một dòng cho
 mỗi lần dự báo** — vì thế số dòng hai bảng không so trực tiếp được.
 
-Bảng baseline (số **tham chiếu**, build 27/11, `baseline-summary.json`) có **169.830 ô**,
-phủ **48 tuyến**, với ba loại ngày và khung giờ 5–21. Chất lượng ô phân bậc: tier 0
+Bảng baseline (truy vấn **29/11** từ `serving_bus_system.db` dựng 27/11,
+`baseline-summary.json`) có **169.830 ô**, phủ **48 tuyến**, với ba loại ngày và khung giờ 5–21. Chất lượng ô phân bậc: tier 0
 **106.561 ô**, tier 1 **39.077**, tier 2 **21.234**, tier 3 **2.958**; vận tốc trung vị toàn
 bảng **21,91 km/h**, thời gian trung vị mỗi ô **119,84 s**. Bảng mẫu đặc trưng (hiện hành)
 là Parquet **48 tệp**, **23.366.292 dòng**, **1.568.969.030 byte**, trung vị **30,0849 MiB**
 mỗi tệp, không tệp nào dưới 1 MiB (`parquet-products.csv`, `parquet-size-dist.csv`).
 
-Cách mô tả tập huấn luyện/kiểm thử phải nói đúng cấu hình thật của v3. Hồ sơ mô hình
-(`model-profile.json`, **tham chiếu**, đọc từ manifest 27/11) ghi `no_valid = true` và
-`early_stopped_on_test = true`: **không có tập kiểm định riêng**, và số vòng dừng sớm
-(**2.995**) được chọn trên chính tập test — nên các chỉ số ở mục 5.3 là **in-sample** theo
+Cách mô tả tập huấn luyện/kiểm thử phải nói đúng cấu hình thật của v3. Phần mô tả phương pháp
+(`model-profile.json`, đọc từ `model.json`/manifest) ghi `no_valid = true` và
+`early_stopped_on_test = true`: **không có tập kiểm định riêng**, và vòng dừng sớm được chọn
+trên chính tập test — nên các chỉ số ở mục 5.3 là **in-sample** theo
 nghĩa chọn vòng, không phải ước lượng trên dữ liệu hoàn toàn mới. Thêm nữa, cả **48/48** tệp
 Gold hiện tại có `sha256` **khác** tệp ghi trong manifest huấn luyện (`test-input-hashes.csv`,
 hiện hành), tức dữ liệu đã đổi nhẹ sau lúc fit — nên bản báo cáo chấm **lại** mô hình v3 trên
@@ -282,10 +282,11 @@ JSONL thô, không ở mô hình hay ghi bảng.
 
 **Một lần chạy toàn cụm trên HDFS.** Ngoài phép đo cục bộ ở trên, nhóm dựng lại đường đi lịch sử
 trên một cụm Docker thật gồm HDFS (1 namenode + 2 datanode) và Spark (1 master + 2 worker), chạy
-**29/11/2026** trên đúng ngày mẫu **2026-11-19** với **197 lô** bus + sự cố (`hdfs-run-20261129.json`):
-**197 lô** đã xác minh với **267.653.040 byte** thô, cho **640.945** dòng
-GPS thô; sau khử trùng còn **496.891** sự kiện phân biệt (loại **126.731** quan sát trùng và
-**123.126** dòng không đạt), nhận **391.088** dòng Silver trên **49 tuyến**, cộng thêm **18.719**
+**29/11/2026** (snapshot dựng **17:12:55** giờ VN) trên đúng ngày mẫu **2026-11-19** với **197 lô**
+bus + sự cố (`hdfs-run-20261129.json`): **197 lô** đã xác minh với **267.653.040 byte** thô, cho
+**640.945** dòng GPS thô. Loại ở đầu vào **17.323** dòng, khử trùng loại tiếp **126.731** quan sát
+trùng, còn **496.891** sự kiện phân biệt; quá trình chiếu loại thêm **105.803** dòng, nhận
+**391.088** dòng Silver trên **49 tuyến** (tổng đã loại **123.126** dòng), cộng thêm **18.719**
 quan sát sự cố (không dòng nào bị loại). Phần đã hợp nhất là **2.154** phiên xe, phiên lớn nhất
 **825** sự kiện. Cụm chạy **2 executor host** với **8** phân vùng Spark, hết **164,023 s**. Đây là
 hình ảnh thu nhỏ đúng yêu cầu môn học — lưu lịch sử trên HDFS rồi biến nó thành dữ liệu sạch bằng

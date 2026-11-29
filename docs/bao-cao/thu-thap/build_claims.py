@@ -45,15 +45,13 @@ ROW_CAP = 200
 # Ngữ cảnh từng artifact
 # --------------------------------------------------------------------------- #
 def art(path, title, topic, freshness, citable, source, scope, caveat,
-        group, unit_map=None, skip=None, id_cols=None):
-    # `citable` = claim được phép xuất hiện trong báo cáo. `reference` tuy sinh
-    # trước 29/11 vẫn trích được (kèm nhãn tham chiếu).
-    # Ngoại lệ: vài artifact `fresh` bị bản tóm tắt chuẩn thay thế vẫn để False.
-    if freshness == "reference":
-        citable = True
+        group, unit_map=None, skip=None, id_cols=None, measured_at=None):
+    # `citable` decides whether a claim may be quoted as a report number. A
+    # `reference` artifact is method/config context and is NOT citable unless the
+    # caller explicitly says so; never promote it automatically.
     return {
         "path": path, "title": title, "topic": topic, "freshness": freshness,
-        "citable": citable, "measured_at": MEASURED, "source": source,
+        "citable": citable, "measured_at": measured_at or MEASURED, "source": source,
         "scope": scope, "caveat": caveat, "group": group,
         "unit_map": unit_map or {}, "skip": skip or [], "id_cols": id_cols or [],
     }
@@ -91,25 +89,27 @@ CONTEXT = [
         "collect_parquet_stats.py", "dataset silver, cùng máy cache nóng",
         "Không phải tốc độ Spark tổng quát", "lakehouse-20261129"),
     art("baseline-route-tier.csv", "Ô baseline theo tuyến/chiều/quality tier",
-        "storage", "reference", False, "serving_bus_system.db (build 27/11)",
-        "bảng agg_segment_travel_times", "'cells' là số ô, không phải số lượt xe; build 27/11 → tham chiếu",
-        "baseline-20261127"),
-    art("baseline-summary.json", "Tổng hợp baseline", "storage", "reference", False,
-        "serving_bus_system.db (build 27/11)", "bảng agg_segment_travel_times",
-        "Build 27/11 → tham chiếu; vận tốc suy luận từ length*3.6/tt_p50, không phải GPS",
-        "baseline-20261127"),
-    art("baseline-profile.csv", "Hồ sơ baseline theo giờ/ngày", "storage", "reference", False,
-        "serving_bus_system.db (build 27/11)", "bảng agg_segment_travel_times",
-        "Build 27/11 → tham chiếu; vận tốc suy luận", "baseline-20261127"),
-    art("baseline-quality.csv", "Census chất lượng baseline theo tier", "storage", "reference",
-        False, "serving_bus_system.db (build 27/11)", "bảng agg_segment_travel_times",
-        "Build 27/11 → tham chiếu", "baseline-20261127"),
-    art("baseline-route-stats.csv", "Thống kê baseline theo tuyến", "storage", "reference", False,
-        "serving_bus_system.db (build 27/11)", "bảng agg_segment_travel_times",
-        "Build 27/11 → tham chiếu; vận tốc suy luận", "baseline-20261127"),
-    art("baseline-slowest.csv", "30 ô baseline chậm nhất", "storage", "reference", False,
-        "serving_bus_system.db (build 27/11)", "bảng agg_segment_travel_times",
-        "Top 30 theo tt_p50; build 27/11 → tham chiếu", "baseline-20261127"),
+        "storage", "fresh", True,
+        "collect_inventory.py (truy vấn SQLite ngày 29/11)",
+        "bảng agg_segment_travel_times, truy vấn 29/11",
+        "'cells' là số ô, không phải số lượt xe; bảng dựng 27/11 nhưng số là kết quả truy vấn 29/11",
+        "baseline-20261129"),
+    art("baseline-summary.json", "Tổng hợp baseline (truy vấn 29/11)", "storage", "fresh", True,
+        "collect_baseline.py (truy vấn SQLite ngày 29/11)", "bảng agg_segment_travel_times",
+        "Bảng dựng 27/11 nhưng số là kết quả truy vấn 29/11; vận tốc suy luận từ length*3.6/tt_p50, không phải GPS",
+        "baseline-20261129"),
+    art("baseline-profile.csv", "Hồ sơ baseline theo giờ/ngày (truy vấn 29/11)", "storage", "fresh", True,
+        "collect_baseline.py (truy vấn SQLite ngày 29/11)", "bảng agg_segment_travel_times",
+        "Bảng dựng 27/11, số truy vấn 29/11; vận tốc suy luận", "baseline-20261129"),
+    art("baseline-quality.csv", "Census chất lượng baseline theo tier (truy vấn 29/11)", "storage", "fresh",
+        True, "collect_baseline.py (truy vấn SQLite ngày 29/11)", "bảng agg_segment_travel_times",
+        "Bảng dựng 27/11, số truy vấn 29/11", "baseline-20261129"),
+    art("baseline-route-stats.csv", "Thống kê baseline theo tuyến (truy vấn 29/11)", "storage", "fresh", True,
+        "collect_baseline.py (truy vấn SQLite ngày 29/11)", "bảng agg_segment_travel_times",
+        "Bảng dựng 27/11, số truy vấn 29/11; vận tốc suy luận", "baseline-20261129"),
+    art("baseline-slowest.csv", "30 ô baseline chậm nhất (truy vấn 29/11)", "storage", "fresh", True,
+        "collect_baseline.py (truy vấn SQLite ngày 29/11)", "bảng agg_segment_travel_times",
+        "Top 30 theo tt_p50; bảng dựng 27/11, số truy vấn 29/11", "baseline-20261129"),
     art("cluster-summary.json", "Cấu hình cụm", "infra", "fresh", True,
         "data/metadata/hust_cluster_config.json", "một ảnh chụp cấu hình",
         "Một ảnh chụp, không phải chuỗi thời gian", "infra-20261129"),
@@ -170,13 +170,14 @@ CONTEXT = [
         "collect_realtime.py (speed_view.db)", "phiên warm 29/11",
         "Ảnh chụp sức khỏe tại thời điểm đọc; heartbeat là thời điểm cuối", "speed-20261129"),
     # --- Mô hình và sai số -------------------------------------------------
-    art("model-profile.json", "Hồ sơ mô hình v3", "model", "reference", False,
-        "causal_eta_v3/model.json + manifest", "mô hình đã huấn luyện",
-        "Manifest sinh 26–27/11 → tham chiếu", "model-v3-manifest"),
-    art("model-importance.csv", "Độ quan trọng feature", "model", "reference", False,
-        "causal_eta_v3/model.json", "40 feature",
-        "Gain là thống kê huấn luyện, không phải nhân quả", "model-v3-manifest",
-        id_cols=["feature"]),
+    art("model-profile.json", "Cấu hình mô hình v3 (mô tả phương pháp)", "model", "reference", True,
+        "causal_eta_v3/model.json + manifest (đọc 29/11)", "mô hình đã huấn luyện (đầu vào hợp lệ)",
+        "Mô tả cấu hình/phương pháp, KHÔNG phải kết quả đánh giá; model huấn luyện trước 29/11",
+        "model-v3-config", measured_at="2026-11-27"),
+    art("model-importance.csv", "Độ quan trọng feature (mô tả phương pháp)", "model", "reference", True,
+        "causal_eta_v3/model.json (đọc 29/11)", "40 feature của mô hình đã huấn luyện",
+        "Gain là thống kê huấn luyện của mô hình, không phải nhân quả; không trích như kết quả đo",
+        "model-v3-config", id_cols=["feature"], measured_at="2026-11-27"),
     art("test-exact-hops.csv", "Sai số test theo mốc 1/2/5/10 trạm", "model", "fresh", True,
         "collect_test.py (chấm lại Parquet test)", "tập test 13–19/11 (in-sample theo lựa chọn vòng)",
         "Tập test in-sample, không phải dữ liệu tương lai", "test-20261113-1119",
@@ -498,7 +499,7 @@ def build():
                   "và CSV chứng cứ lịch sử dài)."),
         "status_legend": {
             "fresh": "Đo/đọc ngày 2026-11-29 — dùng được trong báo cáo.",
-            "reference": "Sinh trước 2026-11-29 — chỉ nêu như số tham chiếu/lịch sử.",
+            "reference": "Cấu hình mô hình/phương pháp (model huấn luyện trước 29/11) — không phải kết quả đo.",
         },
         "excluded": EXCLUDED,
         "counts": {
@@ -538,7 +539,8 @@ def render_md(claims, meta):
              f"Tổng **{meta['counts']['claims']:,}** claim / **{meta['counts']['artifacts']}** artifact.")
     L.append("")
     L.append("- **Dùng được (fresh):** đo/đọc 29/11/2026 — trích được.")
-    L.append("- **Tham chiếu (reference):** sinh trước 29/11 — chỉ nêu như số lịch sử.")
+    L.append("- **Cấu hình (reference):** mô tả mô hình/phương pháp (đọc 29/11 từ `model.json`) — "
+             "cấu hình, không phải kết quả đo.")
     L.append("")
     L.append("> Luật đọc đầy đủ: `LUAT-DOC.md`. Bản máy đọc: `nhan-dinh.json` "
              "(đầy đủ) và `nhan-dinh-citable.json` (fresh + reference).")
@@ -563,7 +565,7 @@ def render_md(claims, meta):
             if not rows:
                 continue
             L.extend(render_block(ctx, rows))
-    L.append("## 2. Số tham chiếu (reference — không thay số hiện hành)")
+    L.append("## 2. Cấu hình mô hình (reference — mô tả phương pháp, không phải kết quả đo)")
     L.append("")
     j = 0
     for topic, tname in topics:
@@ -639,14 +641,14 @@ def render_rules(meta):
     L.append("| Độ tươi | Nghĩa | Cách dùng khi viết |")
     L.append("|---|---|---|")
     L.append("| `fresh` | Đo/đọc ngày 2026-11-29 | Được nêu như **số hiện hành**. |")
-    L.append("| `reference` | Sinh trước 2026-11-29 | Chỉ nêu kèm nhãn *“số tham chiếu, "
-             "sinh trước 29/11”*; **không** thay số hiện hành. |")
+    L.append("| `reference` | Cấu hình mô hình/phương pháp (huấn luyện trước 29/11) | Chỉ nêu để "
+             "**mô tả phương pháp** (số feature, objective, cấu hình cây); **không** trích như kết quả đo. |")
     L.append("")
-    L.append("Mã `citable`: đúng khi claim được phép xuất hiện trong báo cáo — tức "
-             "`fresh` (nêu như số hiện hành) hoặc `reference` (chỉ nêu kèm nhãn tham "
-             "chiếu). Ngoại lệ: vài artifact `fresh` bị một bản tóm tắt chuẩn thay thế "
-             "cũng để `citable=false` (ví dụ `live/session_20261129/progress.json`) và "
-             "không được trích.")
+    L.append("Mã `citable` được khai báo **tường minh cho từng artifact**, không tự cấp theo "
+             "`freshness`. `citable=true` cho `fresh` (số hiện hành đo/đọc 29/11) và cho "
+             "`reference` chỉ khi artifact là **cấu hình/phương pháp** (ví dụ `model-profile.json`). "
+             "Vài artifact `fresh` bị một bản tóm tắt chuẩn thay thế cũng để `citable=false` "
+             "(ví dụ `live/session_20261129/progress.json`) và không được trích.")
     L.append("")
     L.append("## 2. Quy tắc trích một claim")
     L.append("")

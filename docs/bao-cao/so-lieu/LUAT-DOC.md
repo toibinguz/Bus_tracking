@@ -1,21 +1,21 @@
 # LUẬT ĐỌC SỐ — bắt buộc cho AI viết báo cáo
 
-Sinh tự động 2026-11-29T18:38:42+07:00 từ `build_claims.py`. **Không sửa tay.**
+Sinh tự động 2026-11-29T18:50:48+07:00 từ `build_claims.py`. **Không sửa tay.**
 
 ## 0. Một nguồn sự thật duy nhất
 
 Mọi con số đưa vào báo cáo phải lấy từ `nhan-dinh.json` (bản máy) hoặc `nhan-dinh.md` (bản đọc). Không trích số từ bất kỳ tệp nào khác trong `so-lieu/`. Không suy diễn, không bịa, không làm tròn thêm ngoài giá trị đã lưu.
 
-Quy mô: **6,189** claim / **46** artifact — fresh **4,969**, reference **1,220**.
+Quy mô: **6,192** claim / **46** artifact — fresh **6,101**, reference **91**.
 
 ## 1. Hai mức độ tươi và hệ quả khi viết
 
 | Độ tươi | Nghĩa | Cách dùng khi viết |
 |---|---|---|
 | `fresh` | Đo/đọc ngày 2026-11-29 | Được nêu như **số hiện hành**. |
-| `reference` | Sinh trước 2026-11-29 | Chỉ nêu kèm nhãn *“số tham chiếu, sinh trước 29/11”*; **không** thay số hiện hành. |
+| `reference` | Cấu hình mô hình/phương pháp (huấn luyện trước 29/11) | Chỉ nêu để **mô tả phương pháp** (số feature, objective, cấu hình cây); **không** trích như kết quả đo. |
 
-Mã `citable`: đúng khi claim được phép xuất hiện trong báo cáo — tức `fresh` (nêu như số hiện hành) hoặc `reference` (chỉ nêu kèm nhãn tham chiếu). Ngoại lệ: vài artifact `fresh` bị một bản tóm tắt chuẩn thay thế cũng để `citable=false` (ví dụ `live/session_20261129/progress.json`) và không được trích.
+Mã `citable` được khai báo **tường minh cho từng artifact**, không tự cấp theo `freshness`. `citable=true` cho `fresh` (số hiện hành đo/đọc 29/11) và cho `reference` chỉ khi artifact là **cấu hình/phương pháp** (ví dụ `model-profile.json`). Vài artifact `fresh` bị một bản tóm tắt chuẩn thay thế cũng để `citable=false` (ví dụ `live/session_20261129/progress.json`) và không được trích.
 
 ## 2. Quy tắc trích một claim
 

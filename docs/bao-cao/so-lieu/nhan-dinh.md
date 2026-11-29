@@ -1,9 +1,9 @@
 # Sổ nhận định — claims chống ảo giác
 
-Sinh tự động ngày 2026-11-29T18:38:42+07:00 từ `build_claims.py`. Tổng **6,189** claim / **46** artifact.
+Sinh tự động ngày 2026-11-29T18:50:48+07:00 từ `build_claims.py`. Tổng **6,192** claim / **46** artifact.
 
 - **Dùng được (fresh):** đo/đọc 29/11/2026 — trích được.
-- **Tham chiếu (reference):** sinh trước 29/11 — chỉ nêu như số lịch sử.
+- **Cấu hình (reference):** mô tả mô hình/phương pháp (đọc 29/11 từ `model.json`) — cấu hình, không phải kết quả đo.
 
 > Luật đọc đầy đủ: `LUAT-DOC.md`. Bản máy đọc: `nhan-dinh.json` (đầy đủ) và `nhan-dinh-citable.json` (fresh + reference).
 
@@ -338,11 +338,12 @@ Sinh tự động ngày 2026-11-29T18:38:42+07:00 từ `build_claims.py`. Tổng
 | bus batches | 118 | lô |  | `bus_batches` |
 | incident batches | 79 | lô |  | `incident_batches` |
 | raw bus rows | 640,945 | dòng |  | `raw_bus_rows` |
-| unique bus events | 496,891 | sự kiện |  | `unique_bus_events` |
+| rejected at input | 17,323 |  |  | `rejected_at_input` |
 | duplicate bus observations | 126,731 | quan sát |  | `duplicate_bus_observations` |
-| accepted bus rows | 391,088 | dòng |  | `accepted_bus_rows` |
+| unique bus events | 496,891 | sự kiện |  | `unique_bus_events` |
+| rejected during processing | 105,803 |  |  | `rejected_during_processing` |
 | rejected bus rows | 123,126 | dòng |  | `rejected_bus_rows` |
-| bus reject input | 17,323 |  |  | `bus_reject_input` |
+| accepted bus rows | 391,088 | dòng |  | `accepted_bus_rows` |
 | raw incident rows | 18,719 | dòng |  | `raw_incident_rows` |
 | incident observations | 18,719 | quan sát |  | `incident_observations` |
 | duplicate incident observations | 0 | quan sát |  | `duplicate_incident_observations` |
@@ -352,10 +353,12 @@ Sinh tự động ngày 2026-11-29T18:38:42+07:00 từ `build_claims.py`. Tổng
 | largest session events | 825 | sự kiện |  | `largest_session_events` |
 | peak worker rss kib | 239,740 | KiB |  | `peak_worker_rss_kib` |
 | executor host count | 2 | mục |  | `executor_host_count` |
-| executor cores | 2 |  |  | `executor_cores` |
-| executor memory mib | 512 | MiB |  | `executor_memory_mib` |
-| max cores | 4 |  |  | `max_cores` |
 | spark partitions | 8 | phân vùng |  | `spark_partitions` |
+| driver memory mib | 512 | MiB |  | `requested_config.driver_memory_mib` |
+| executor cores | 2 |  |  | `requested_config.executor_cores` |
+| executor memory mib | 512 | MiB |  | `requested_config.executor_memory_mib` |
+| max cores | 4 |  |  | `requested_config.max_cores` |
+| partitions | 8 |  |  | `requested_config.partitions` |
 | verified batches | 197 | lô |  | `verified_batches` |
 | verified raw bytes | 267,653,040 | bytes |  | `verified_raw_bytes` |
 | elapsed seconds | 164.023 | s |  | `elapsed_seconds` |
@@ -2896,6 +2899,797 @@ Sinh tự động ngày 2026-11-29T18:38:42+07:00 từ `build_claims.py`. Tổng
 | Số dòng | 9,477 | dòng |  | `plan=route_day_partition` |
 | speedup vs full | 349 | × |  | `plan=route_day_partition` |
 
+#### `baseline-route-tier.csv`
+
+*Ô baseline theo tuyến/chiều/quality tier* — bảng agg_segment_travel_times, truy vấn 29/11
+
+- Nhóm: `baseline-20261129` · Nguồn: collect_inventory.py (truy vấn SQLite ngày 29/11)
+- Đo lúc: 2026-11-29 · Độ tươi: **fresh** · Trích được: có
+- Lưu ý: 'cells' là số ô, không phải số lượt xe; bảng dựng 27/11 nhưng số là kết quả truy vấn 29/11
+
+| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
+|---|---:|---|---:|---|
+| Số ô | 509 | ô |  | `route_code=01` |
+| cell samples | 4,469 | mẫu |  | `route_code=01` |
+| Số ô | 1,047 | ô |  | `route_code=01` |
+| cell samples | 4,645 | mẫu |  | `route_code=01` |
+| Số ô | 229 | ô |  | `route_code=01` |
+| cell samples | 418 | mẫu |  | `route_code=01` |
+| Số ô | 564 | ô |  | `route_code=01` |
+| cell samples | 4,610 | mẫu |  | `route_code=01` |
+| Số ô | 918 | ô |  | `route_code=01` |
+| cell samples | 4,242 | mẫu |  | `route_code=01` |
+| Số ô | 252 | ô |  | `route_code=01` |
+| cell samples | 429 | mẫu |  | `route_code=01` |
+| Số ô | 1,682 | ô |  | `route_code=02` |
+| cell samples | 40,376 | mẫu |  | `route_code=02` |
+| Số ô | 1 | ô |  | `route_code=02` |
+| cell samples | 4 | mẫu |  | `route_code=02` |
+| Số ô | 1,779 | ô |  | `route_code=02` |
+| cell samples | 43,550 | mẫu |  | `route_code=02` |
+| Số ô | 4 | ô |  | `route_code=02` |
+| cell samples | 27 | mẫu |  | `route_code=02` |
+| Số ô | 2 | ô |  | `route_code=02` |
+| cell samples | 2 | mẫu |  | `route_code=02` |
+| Số ô | 1,382 | ô |  | `route_code=05` |
+| cell samples | 12,790 | mẫu |  | `route_code=05` |
+| Số ô | 192 | ô |  | `route_code=05` |
+| cell samples | 946 | mẫu |  | `route_code=05` |
+| Số ô | 58 | ô |  | `route_code=05` |
+| cell samples | 104 | mẫu |  | `route_code=05` |
+| Số ô | 1,444 | ô |  | `route_code=05` |
+| cell samples | 13,244 | mẫu |  | `route_code=05` |
+| Số ô | 259 | ô |  | `route_code=05` |
+| cell samples | 1,255 | mẫu |  | `route_code=05` |
+| Số ô | 82 | ô |  | `route_code=05` |
+| cell samples | 125 | mẫu |  | `route_code=05` |
+| Số ô | 830 | ô |  | `route_code=07` |
+| cell samples | 15,604 | mẫu |  | `route_code=07` |
+| Số ô | 26 | ô |  | `route_code=07` |
+| cell samples | 95 | mẫu |  | `route_code=07` |
+| Số ô | 11 | ô |  | `route_code=07` |
+| cell samples | 14 | mẫu |  | `route_code=07` |
+| Số ô | 1,082 | ô |  | `route_code=07` |
+| cell samples | 20,248 | mẫu |  | `route_code=07` |
+| Số ô | 34 | ô |  | `route_code=07` |
+| cell samples | 147 | mẫu |  | `route_code=07` |
+| Số ô | 6 | ô |  | `route_code=07` |
+| cell samples | 11 | mẫu |  | `route_code=07` |
+| Số ô | 1,444 | ô |  | `route_code=08A` |
+| cell samples | 28,892 | mẫu |  | `route_code=08A` |
+| Số ô | 1 | ô |  | `route_code=08A` |
+| cell samples | 4 | mẫu |  | `route_code=08A` |
+| Số ô | 136 | ô |  | `route_code=08A` |
+| cell samples | 3 | mẫu |  | `route_code=08A` |
+| Số ô | 1,770 | ô |  | `route_code=08A` |
+| cell samples | 33,818 | mẫu |  | `route_code=08A` |
+| Số ô | 6 | ô |  | `route_code=08A` |
+| cell samples | 23 | mẫu |  | `route_code=08A` |
+| Số ô | 9 | ô |  | `route_code=08A` |
+| cell samples | 12 | mẫu |  | `route_code=08A` |
+| Số ô | 158 | ô |  | `route_code=101A` |
+| cell samples | 1,238 | mẫu |  | `route_code=101A` |
+| Số ô | 2,105 | ô |  | `route_code=101A` |
+| cell samples | 10,095 | mẫu |  | `route_code=101A` |
+| Số ô | 950 | ô |  | `route_code=101A` |
+| cell samples | 1,447 | mẫu |  | `route_code=101A` |
+| Số ô | 114 | ô |  | `route_code=101A` |
+| cell samples | 875 | mẫu |  | `route_code=101A` |
+| Số ô | 2,088 | ô |  | `route_code=101A` |
+| cell samples | 9,782 | mẫu |  | `route_code=101A` |
+| Số ô | 1,164 | ô |  | `route_code=101A` |
+| cell samples | 1,595 | mẫu |  | `route_code=101A` |
+| Số ô | 1,472 | ô |  | `route_code=105` |
+| cell samples | 15,034 | mẫu |  | `route_code=105` |
+| Số ô | 238 | ô |  | `route_code=105` |
+| cell samples | 1,187 | mẫu |  | `route_code=105` |
+| Số ô | 75 | ô |  | `route_code=105` |
+| cell samples | 46 | mẫu |  | `route_code=105` |
+| Số ô | 1,620 | ô |  | `route_code=105` |
+| cell samples | 16,950 | mẫu |  | `route_code=105` |
+| Số ô | 241 | ô |  | `route_code=105` |
+| cell samples | 1,061 | mẫu |  | `route_code=105` |
+| Số ô | 77 | ô |  | `route_code=105` |
+| cell samples | 118 | mẫu |  | `route_code=105` |
+| Số ô | 1,804 | ô |  | `route_code=107` |
+| cell samples | 16,982 | mẫu |  | `route_code=107` |
+| Số ô | 714 | ô |  | `route_code=107` |
+| cell samples | 3,236 | mẫu |  | `route_code=107` |
+| Số ô | 236 | ô |  | `route_code=107` |
+| cell samples | 374 | mẫu |  | `route_code=107` |
+| Số ô | 1,648 | ô |  | `route_code=107` |
+| cell samples | 16,141 | mẫu |  | `route_code=107` |
+| Số ô | 685 | ô |  | `route_code=107` |
+| cell samples | 3,232 | mẫu |  | `route_code=107` |
+| Số ô | 268 | ô |  | `route_code=107` |
+| cell samples | 412 | mẫu |  | `route_code=107` |
+| Số ô | 776 | ô |  | `route_code=109` |
+| cell samples | 7,104 | mẫu |  | `route_code=109` |
+| Số ô | 268 | ô |  | `route_code=109` |
+| cell samples | 1,296 | mẫu |  | `route_code=109` |
+| Số ô | 78 | ô |  | `route_code=109` |
+| cell samples | 106 | mẫu |  | `route_code=109` |
+| Số ô | 938 | ô |  | `route_code=109` |
+| cell samples | 8,419 | mẫu |  | `route_code=109` |
+| Số ô | 404 | ô |  | `route_code=109` |
+| cell samples | 1,839 | mẫu |  | `route_code=109` |
+| Số ô | 188 | ô |  | `route_code=109` |
+| cell samples | 270 | mẫu |  | `route_code=109` |
+| Số ô | 1,172 | ô |  | `route_code=11` |
+| cell samples | 12,576 | mẫu |  | `route_code=11` |
+| Số ô | 92 | ô |  | `route_code=11` |
+| cell samples | 344 | mẫu |  | `route_code=11` |
+| Số ô | 11 | ô |  | `route_code=11` |
+| cell samples | 9 | mẫu |  | `route_code=11` |
+| Số ô | 1,039 | ô |  | `route_code=11` |
+| cell samples | 11,194 | mẫu |  | `route_code=11` |
+| Số ô | 95 | ô |  | `route_code=11` |
+| cell samples | 424 | mẫu |  | `route_code=11` |
+| Số ô | 90 | ô |  | `route_code=11` |
+| cell samples | 36 | mẫu |  | `route_code=11` |
+| Số ô | 1,385 | ô |  | `route_code=122` |
+| cell samples | 12,866 | mẫu |  | `route_code=122` |
+| Số ô | 378 | ô |  | `route_code=122` |
+| cell samples | 1,680 | mẫu |  | `route_code=122` |
+| Số ô | 124 | ô |  | `route_code=122` |
+| cell samples | 196 | mẫu |  | `route_code=122` |
+| Số ô | 1,396 | ô |  | `route_code=122` |
+| cell samples | 12,968 | mẫu |  | `route_code=122` |
+| Số ô | 328 | ô |  | `route_code=122` |
+| cell samples | 1,481 | mẫu |  | `route_code=122` |
+| Số ô | 61 | ô |  | `route_code=122` |
+| cell samples | 99 | mẫu |  | `route_code=122` |
+| Số ô | 681 | ô |  | `route_code=123` |
+| cell samples | 5,499 | mẫu |  | `route_code=123` |
+| Số ô | 344 | ô |  | `route_code=123` |
+| cell samples | 1,629 | mẫu |  | `route_code=123` |
+| Số ô | 46 | ô |  | `route_code=123` |
+| cell samples | 85 | mẫu |  | `route_code=123` |
+| Số ô | 196 | ô |  | `route_code=123` |
+| cell samples | 1,607 | mẫu |  | `route_code=123` |
+| Số ô | 467 | ô |  | `route_code=123` |
+| cell samples | 2,236 | mẫu |  | `route_code=123` |
+| Số ô | 408 | ô |  | `route_code=123` |
+| cell samples | 520 | mẫu |  | `route_code=123` |
+| Số ô | 797 | ô |  | `route_code=13` |
+| cell samples | 7,932 | mẫu |  | `route_code=13` |
+| Số ô | 150 | ô |  | `route_code=13` |
+| cell samples | 679 | mẫu |  | `route_code=13` |
+| Số ô | 22 | ô |  | `route_code=13` |
+| cell samples | 34 | mẫu |  | `route_code=13` |
+| Số ô | 770 | ô |  | `route_code=13` |
+| cell samples | 7,522 | mẫu |  | `route_code=13` |
+| Số ô | 138 | ô |  | `route_code=13` |
+| cell samples | 574 | mẫu |  | `route_code=13` |
+| Số ô | 10 | ô |  | `route_code=13` |
+| cell samples | 16 | mẫu |  | `route_code=13` |
+| Số ô | 1,177 | ô |  | `route_code=146` |
+| cell samples | 15,853 | mẫu |  | `route_code=146` |
+| Số ô | 63 | ô |  | `route_code=146` |
+| cell samples | 279 | mẫu |  | `route_code=146` |
+| Số ô | 86 | ô |  | `route_code=146` |
+| cell samples | 32 | mẫu |  | `route_code=146` |
+| Số ô | 1,504 | ô |  | `route_code=146` |
+| cell samples | 19,715 | mẫu |  | `route_code=146` |
+| Số ô | 26 | ô |  | `route_code=146` |
+| cell samples | 143 | mẫu |  | `route_code=146` |
+| Số ô | 1,003 | ô |  | `route_code=17` |
+| cell samples | 8,716 | mẫu |  | `route_code=17` |
+| Số ô | 763 | ô |  | `route_code=17` |
+| cell samples | 3,695 | mẫu |  | `route_code=17` |
+| Số ô | 223 | ô |  | `route_code=17` |
+| cell samples | 301 | mẫu |  | `route_code=17` |
+| Số ô | 1,065 | ô |  | `route_code=17` |
+| cell samples | 9,302 | mẫu |  | `route_code=17` |
+| Số ô | 810 | ô |  | `route_code=17` |
+| cell samples | 3,764 | mẫu |  | `route_code=17` |
+| Số ô | 165 | ô |  | `route_code=17` |
+| cell samples | 262 | mẫu |  | `route_code=17` |
+| Số ô | 2,185 | ô |  | `route_code=19` |
+| cell samples | 41,237 | mẫu |  | `route_code=19` |
+| Số ô | 48 | ô |  | `route_code=19` |
+| cell samples | 219 | mẫu |  | `route_code=19` |
+| Số ô | 11 | ô |  | `route_code=19` |
+| cell samples | 9 | mẫu |  | `route_code=19` |
+| Số ô | 51 | ô |  | `route_code=19` |
+| cell samples | 0 | mẫu |  | `route_code=19` |
+| Số ô | 1,842 | ô |  | `route_code=19` |
+| cell samples | 34,659 | mẫu |  | `route_code=19` |
+| Số ô | 21 | ô |  | `route_code=19` |
+| cell samples | 102 | mẫu |  | `route_code=19` |
+| Số ô | 126 | ô |  | `route_code=19` |
+| cell samples | 46 | mẫu |  | `route_code=19` |
+| Số ô | 51 | ô |  | `route_code=19` |
+| cell samples | 0 | mẫu |  | `route_code=19` |
+| Số ô | 1,631 | ô |  | `route_code=21A` |
+| cell samples | 33,829 | mẫu |  | `route_code=21A` |
+| Số ô | 1 | ô |  | `route_code=21A` |
+| cell samples | 4 | mẫu |  | `route_code=21A` |
+| Số ô | 1,343 | ô |  | `route_code=21A` |
+| cell samples | 27,864 | mẫu |  | `route_code=21A` |
+| Số ô | 24 | ô |  | `route_code=21A` |
+| cell samples | 119 | mẫu |  | `route_code=21A` |
+
+*… còn 366 claim nữa (đã lược để đọc); xem đủ trong `nhan-dinh.json`.*
+
+#### `baseline-summary.json`
+
+*Tổng hợp baseline (truy vấn 29/11)* — bảng agg_segment_travel_times
+
+- Nhóm: `baseline-20261129` · Nguồn: collect_baseline.py (truy vấn SQLite ngày 29/11)
+- Đo lúc: 2026-11-29 · Độ tươi: **fresh** · Trích được: có
+- Lưu ý: Bảng dựng 27/11 nhưng số là kết quả truy vấn 29/11; vận tốc suy luận từ length*3.6/tt_p50, không phải GPS
+
+| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
+|---|---:|---|---:|---|
+| Số ô | 169,830 | ô |  | `cells` |
+| Số tuyến | 48 | tuyến | 169,830 | `routes` |
+| day types | 0 |  | 169,830 | `day_types[0]` |
+| day types | 1 |  | 169,830 | `day_types[1]` |
+| day types | 2 |  | 169,830 | `day_types[2]` |
+| hour slots | 5 |  | 169,830 | `hour_slots[0]` |
+| hour slots | 21 |  | 169,830 | `hour_slots[1]` |
+| 0 | 106,561 |  | 169,830 | `quality_tiers.0` |
+| 1 | 39,077 |  | 169,830 | `quality_tiers.1` |
+| 2 | 21,234 |  | 169,830 | `quality_tiers.2` |
+| 3 | 2,958 |  | 169,830 | `quality_tiers.3` |
+| overall p50 speed kmh | 21.91 | km/h | 169,830 | `overall_p50_speed_kmh` |
+| overall mean p50 sec | 119.84 | s | 169,830 | `overall_mean_p50_sec` |
+
+#### `baseline-profile.csv`
+
+*Hồ sơ baseline theo giờ/ngày (truy vấn 29/11)* — bảng agg_segment_travel_times
+
+- Nhóm: `baseline-20261129` · Nguồn: collect_baseline.py (truy vấn SQLite ngày 29/11)
+- Đo lúc: 2026-11-29 · Độ tươi: **fresh** · Trích được: có
+- Lưu ý: Bảng dựng 27/11, số truy vấn 29/11; vận tốc suy luận
+
+| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
+|---|---:|---|---:|---|
+| Số ô | 3,330 | ô |  | `day_type=0` |
+| mean p50 sec | 99.152459 | s |  | `day_type=0` |
+| p50 speed kmh | 25.404542 | km/h |  | `day_type=0` |
+| mean samples | 11.177477 | mẫu |  | `day_type=0` |
+| Số ô | 3,330 | ô |  | `day_type=0` |
+| mean p50 sec | 116.240967 | s |  | `day_type=0` |
+| p50 speed kmh | 21.910642 | km/h |  | `day_type=0` |
+| mean samples | 15.085886 | mẫu |  | `day_type=0` |
+| Số ô | 3,330 | ô |  | `day_type=0` |
+| mean p50 sec | 141.37 | s |  | `day_type=0` |
+| p50 speed kmh | 19.279835 | km/h |  | `day_type=0` |
+| mean samples | 14.986787 | mẫu |  | `day_type=0` |
+| Số ô | 3,330 | ô |  | `day_type=0` |
+| mean p50 sec | 128.368072 | s |  | `day_type=0` |
+| p50 speed kmh | 20.438036 | km/h |  | `day_type=0` |
+| mean samples | 17.232432 | mẫu |  | `day_type=0` |
+| Số ô | 3,330 | ô |  | `day_type=0` |
+| mean p50 sec | 120.710096 | s |  | `day_type=0` |
+| p50 speed kmh | 21.189238 | km/h |  | `day_type=0` |
+| mean samples | 18.184685 | mẫu |  | `day_type=0` |
+| Số ô | 3,330 | ô |  | `day_type=0` |
+| mean p50 sec | 117.162075 | s |  | `day_type=0` |
+| p50 speed kmh | 21.871158 | km/h |  | `day_type=0` |
+| mean samples | 18.242943 | mẫu |  | `day_type=0` |
+| Số ô | 3,330 | ô |  | `day_type=0` |
+| mean p50 sec | 118.133958 | s |  | `day_type=0` |
+| p50 speed kmh | 21.472468 | km/h |  | `day_type=0` |
+| mean samples | 17.458859 | mẫu |  | `day_type=0` |
+| Số ô | 3,330 | ô |  | `day_type=0` |
+| mean p50 sec | 112.430309 | s |  | `day_type=0` |
+| p50 speed kmh | 22.3039 | km/h |  | `day_type=0` |
+| mean samples | 18.107808 | mẫu |  | `day_type=0` |
+| Số ô | 3,330 | ô |  | `day_type=0` |
+| mean p50 sec | 111.00055 | s |  | `day_type=0` |
+| p50 speed kmh | 22.705927 | km/h |  | `day_type=0` |
+| mean samples | 18.597598 | mẫu |  | `day_type=0` |
+| Số ô | 3,330 | ô |  | `day_type=0` |
+| mean p50 sec | 115.45442 | s |  | `day_type=0` |
+| p50 speed kmh | 21.908529 | km/h |  | `day_type=0` |
+| mean samples | 17.87988 | mẫu |  | `day_type=0` |
+| Số ô | 3,330 | ô |  | `day_type=0` |
+| mean p50 sec | 119.935492 | s |  | `day_type=0` |
+| p50 speed kmh | 21.065167 | km/h |  | `day_type=0` |
+| mean samples | 17.890691 | mẫu |  | `day_type=0` |
+| Số ô | 3,330 | ô |  | `day_type=0` |
+| mean p50 sec | 131.322165 | s |  | `day_type=0` |
+| p50 speed kmh | 19.692527 | km/h |  | `day_type=0` |
+| mean samples | 16.664865 | mẫu |  | `day_type=0` |
+| Số ô | 3,330 | ô |  | `day_type=0` |
+| mean p50 sec | 154.230523 | s |  | `day_type=0` |
+| p50 speed kmh | 17.669842 | km/h |  | `day_type=0` |
+| mean samples | 14.837237 | mẫu |  | `day_type=0` |
+| Số ô | 3,330 | ô |  | `day_type=0` |
+| mean p50 sec | 142.921826 | s |  | `day_type=0` |
+| p50 speed kmh | 19.043939 | km/h |  | `day_type=0` |
+| mean samples | 15.328529 | mẫu |  | `day_type=0` |
+| Số ô | 3,330 | ô |  | `day_type=0` |
+| mean p50 sec | 118.329381 | s |  | `day_type=0` |
+| p50 speed kmh | 21.311499 | km/h |  | `day_type=0` |
+| mean samples | 17.875375 | mẫu |  | `day_type=0` |
+| Số ô | 3,330 | ô |  | `day_type=0` |
+| mean p50 sec | 108.061072 | s |  | `day_type=0` |
+| p50 speed kmh | 22.9927 | km/h |  | `day_type=0` |
+| mean samples | 18.26997 | mẫu |  | `day_type=0` |
+| Số ô | 3,330 | ô |  | `day_type=0` |
+| mean p50 sec | 103.873399 | s |  | `day_type=0` |
+| p50 speed kmh | 23.887598 | km/h |  | `day_type=0` |
+| mean samples | 14.621021 | mẫu |  | `day_type=0` |
+| Số ô | 3,330 | ô |  | `day_type=1` |
+| mean p50 sec | 108.018087 | s |  | `day_type=1` |
+| p50 speed kmh | 23.712376 | km/h |  | `day_type=1` |
+| mean samples | 3.43994 | mẫu |  | `day_type=1` |
+| Số ô | 3,330 | ô |  | `day_type=1` |
+| mean p50 sec | 108.897508 | s |  | `day_type=1` |
+| p50 speed kmh | 23.285718 | km/h |  | `day_type=1` |
+| mean samples | 5.518919 | mẫu |  | `day_type=1` |
+| Số ô | 3,330 | ô |  | `day_type=1` |
+| mean p50 sec | 115.859216 | s |  | `day_type=1` |
+| p50 speed kmh | 21.864504 | km/h |  | `day_type=1` |
+| mean samples | 6.29039 | mẫu |  | `day_type=1` |
+| Số ô | 3,330 | ô |  | `day_type=1` |
+| mean p50 sec | 121.87473 | s |  | `day_type=1` |
+| p50 speed kmh | 20.966582 | km/h |  | `day_type=1` |
+| mean samples | 6.384084 | mẫu |  | `day_type=1` |
+| Số ô | 3,330 | ô |  | `day_type=1` |
+| mean p50 sec | 126.093523 | s |  | `day_type=1` |
+| p50 speed kmh | 20.650877 | km/h |  | `day_type=1` |
+| mean samples | 6.448649 | mẫu |  | `day_type=1` |
+| Số ô | 3,330 | ô |  | `day_type=1` |
+| mean p50 sec | 128.194108 | s |  | `day_type=1` |
+| p50 speed kmh | 20.914953 | km/h |  | `day_type=1` |
+| mean samples | 6.426126 | mẫu |  | `day_type=1` |
+| Số ô | 3,330 | ô |  | `day_type=1` |
+| mean p50 sec | 127.268114 | s |  | `day_type=1` |
+| p50 speed kmh | 21.365481 | km/h |  | `day_type=1` |
+| mean samples | 6.440841 | mẫu |  | `day_type=1` |
+| Số ô | 3,330 | ô |  | `day_type=1` |
+| mean p50 sec | 124.353498 | s |  | `day_type=1` |
+| p50 speed kmh | 21.678147 | km/h |  | `day_type=1` |
+| mean samples | 6.41021 | mẫu |  | `day_type=1` |
+| Số ô | 3,330 | ô |  | `day_type=1` |
+| mean p50 sec | 123.833024 | s |  | `day_type=1` |
+| p50 speed kmh | 21.660597 | km/h |  | `day_type=1` |
+| mean samples | 6.372072 | mẫu |  | `day_type=1` |
+| Số ô | 3,330 | ô |  | `day_type=1` |
+| mean p50 sec | 126.085634 | s |  | `day_type=1` |
+| p50 speed kmh | 21.369374 | km/h |  | `day_type=1` |
+| mean samples | 7.039339 | mẫu |  | `day_type=1` |
+| Số ô | 3,330 | ô |  | `day_type=1` |
+| mean p50 sec | 130.000147 | s |  | `day_type=1` |
+| p50 speed kmh | 20.791192 | km/h |  | `day_type=1` |
+| mean samples | 6.269069 | mẫu |  | `day_type=1` |
+| Số ô | 3,330 | ô |  | `day_type=1` |
+| mean p50 sec | 135.160138 | s |  | `day_type=1` |
+| p50 speed kmh | 20.188222 | km/h |  | `day_type=1` |
+| mean samples | 6.753754 | mẫu |  | `day_type=1` |
+| Số ô | 3,330 | ô |  | `day_type=1` |
+| mean p50 sec | 137.754709 | s |  | `day_type=1` |
+| p50 speed kmh | 20.012516 | km/h |  | `day_type=1` |
+| mean samples | 6.725225 | mẫu |  | `day_type=1` |
+| Số ô | 3,330 | ô |  | `day_type=1` |
+| mean p50 sec | 132.622075 | s |  | `day_type=1` |
+| p50 speed kmh | 20.525612 | km/h |  | `day_type=1` |
+| mean samples | 6.914414 | mẫu |  | `day_type=1` |
+| Số ô | 3,330 | ô |  | `day_type=1` |
+| mean p50 sec | 121.809973 | s |  | `day_type=1` |
+| p50 speed kmh | 21.827454 | km/h |  | `day_type=1` |
+| mean samples | 6.709309 | mẫu |  | `day_type=1` |
+| Số ô | 3,330 | ô |  | `day_type=1` |
+| mean p50 sec | 114.917913 | s |  | `day_type=1` |
+| p50 speed kmh | 22.502609 | km/h |  | `day_type=1` |
+| mean samples | 6.577177 | mẫu |  | `day_type=1` |
+| Số ô | 3,330 | ô |  | `day_type=1` |
+| mean p50 sec | 113.979502 | s |  | `day_type=1` |
+| p50 speed kmh | 22.814827 | km/h |  | `day_type=1` |
+| mean samples | 4.490991 | mẫu |  | `day_type=1` |
+| Số ô | 3,330 | ô |  | `day_type=2` |
+| mean p50 sec | 102.578237 | s |  | `day_type=2` |
+| p50 speed kmh | 24.97635 | km/h |  | `day_type=2` |
+| mean samples | 4.419219 | mẫu |  | `day_type=2` |
+| Số ô | 3,330 | ô |  | `day_type=2` |
+| mean p50 sec | 103.207192 | s |  | `day_type=2` |
+| p50 speed kmh | 24.525189 | km/h |  | `day_type=2` |
+| mean samples | 6.271171 | mẫu |  | `day_type=2` |
+| Số ô | 3,330 | ô |  | `day_type=2` |
+| mean p50 sec | 108.002393 | s |  | `day_type=2` |
+| p50 speed kmh | 23.446829 | km/h |  | `day_type=2` |
+| mean samples | 7.198799 | mẫu |  | `day_type=2` |
+| Số ô | 3,330 | ô |  | `day_type=2` |
+| mean p50 sec | 112.194378 | s |  | `day_type=2` |
+| p50 speed kmh | 22.509098 | km/h |  | `day_type=2` |
+| mean samples | 7.07958 | mẫu |  | `day_type=2` |
+| Số ô | 3,330 | ô |  | `day_type=2` |
+| mean p50 sec | 114.145156 | s |  | `day_type=2` |
+| p50 speed kmh | 22.142494 | km/h |  | `day_type=2` |
+| mean samples | 7.246246 | mẫu |  | `day_type=2` |
+| Số ô | 3,330 | ô |  | `day_type=2` |
+| mean p50 sec | 113.536703 | s |  | `day_type=2` |
+| p50 speed kmh | 22.240453 | km/h |  | `day_type=2` |
+| mean samples | 7.238739 | mẫu |  | `day_type=2` |
+| Số ô | 3,330 | ô |  | `day_type=2` |
+| mean p50 sec | 111.222865 | s |  | `day_type=2` |
+| p50 speed kmh | 22.793236 | km/h |  | `day_type=2` |
+| mean samples | 7.128829 | mẫu |  | `day_type=2` |
+| Số ô | 3,330 | ô |  | `day_type=2` |
+| mean p50 sec | 109.45079 | s |  | `day_type=2` |
+| p50 speed kmh | 23.059018 | km/h |  | `day_type=2` |
+| mean samples | 7.009009 | mẫu |  | `day_type=2` |
+| Số ô | 3,330 | ô |  | `day_type=2` |
+| mean p50 sec | 111.316027 | s |  | `day_type=2` |
+| p50 speed kmh | 22.931359 | km/h |  | `day_type=2` |
+| mean samples | 7.194895 | mẫu |  | `day_type=2` |
+| Số ô | 3,330 | ô |  | `day_type=2` |
+| mean p50 sec | 115.785429 | s |  | `day_type=2` |
+| p50 speed kmh | 22.242425 | km/h |  | `day_type=2` |
+| mean samples | 7.140541 | mẫu |  | `day_type=2` |
+| Số ô | 3,330 | ô |  | `day_type=2` |
+| mean p50 sec | 122.155162 | s |  | `day_type=2` |
+| p50 speed kmh | 21.55932 | km/h |  | `day_type=2` |
+| mean samples | 6.918619 | mẫu |  | `day_type=2` |
+| Số ô | 3,330 | ô |  | `day_type=2` |
+| mean p50 sec | 128.739634 | s |  | `day_type=2` |
+| p50 speed kmh | 20.89657 | km/h |  | `day_type=2` |
+| mean samples | 7.008108 | mẫu |  | `day_type=2` |
+| Số ô | 3,330 | ô |  | `day_type=2` |
+| mean p50 sec | 131.340219 | s |  | `day_type=2` |
+| p50 speed kmh | 20.612375 | km/h |  | `day_type=2` |
+| mean samples | 7.114414 | mẫu |  | `day_type=2` |
+| Số ô | 3,330 | ô |  | `day_type=2` |
+| mean p50 sec | 125.963276 | s |  | `day_type=2` |
+| p50 speed kmh | 21.060672 | km/h |  | `day_type=2` |
+| mean samples | 7.04024 | mẫu |  | `day_type=2` |
+| Số ô | 3,330 | ô |  | `day_type=2` |
+| mean p50 sec | 118.95852 | s |  | `day_type=2` |
+| p50 speed kmh | 21.772946 | km/h |  | `day_type=2` |
+| mean samples | 6.890991 | mẫu |  | `day_type=2` |
+| Số ô | 3,330 | ô |  | `day_type=2` |
+| mean p50 sec | 114.821429 | s |  | `day_type=2` |
+| p50 speed kmh | 22.226187 | km/h |  | `day_type=2` |
+| mean samples | 6.558859 | mẫu |  | `day_type=2` |
+
+*… còn 4 claim nữa (đã lược để đọc); xem đủ trong `nhan-dinh.json`.*
+
+#### `baseline-quality.csv`
+
+*Census chất lượng baseline theo tier (truy vấn 29/11)* — bảng agg_segment_travel_times
+
+- Nhóm: `baseline-20261129` · Nguồn: collect_baseline.py (truy vấn SQLite ngày 29/11)
+- Đo lúc: 2026-11-29 · Độ tươi: **fresh** · Trích được: có
+- Lưu ý: Bảng dựng 27/11, số truy vấn 29/11
+
+| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
+|---|---:|---|---:|---|
+| Số ô | 106,561 | ô |  | `quality_tier=0` |
+| mean samples | 13.741829 | mẫu |  | `quality_tier=0` |
+| mean p50 sec | 123.182739 | s |  | `quality_tier=0` |
+| mean speed kmh | 21.730616 | km/h |  | `quality_tier=0` |
+| Số ô | 39,077 | ô |  | `quality_tier=1` |
+| mean samples | 4.643883 | mẫu |  | `quality_tier=1` |
+| mean p50 sec | 115.530138 | s |  | `quality_tier=1` |
+| mean speed kmh | 25.395831 | km/h |  | `quality_tier=1` |
+| Số ô | 21,234 | ô |  | `quality_tier=2` |
+| mean samples | 1.162334 | mẫu |  | `quality_tier=2` |
+| mean p50 sec | 114.243688 | s |  | `quality_tier=2` |
+| mean speed kmh | 24.952724 | km/h |  | `quality_tier=2` |
+| Số ô | 2,958 | ô |  | `quality_tier=3` |
+| mean samples | 0 | mẫu |  | `quality_tier=3` |
+| mean p50 sec | 96.69931 | s |  | `quality_tier=3` |
+| mean speed kmh | 23.395283 | km/h |  | `quality_tier=3` |
+
+#### `baseline-route-stats.csv`
+
+*Thống kê baseline theo tuyến (truy vấn 29/11)* — bảng agg_segment_travel_times
+
+- Nhóm: `baseline-20261129` · Nguồn: collect_baseline.py (truy vấn SQLite ngày 29/11)
+- Đo lúc: 2026-11-29 · Độ tươi: **fresh** · Trích được: có
+- Lưu ý: Bảng dựng 27/11, số truy vấn 29/11; vận tốc suy luận
+
+| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
+|---|---:|---|---:|---|
+| Số ô | 3,519 | ô |  | `route_code=01` |
+| directions | 2 |  |  | `route_code=01` |
+| segments | 35 |  |  | `route_code=01` |
+| mean p50 sec | 136.923132 | s |  | `route_code=01` |
+| p50 speed kmh | 17.257981 | km/h |  | `route_code=01` |
+| Số ô | 3,468 | ô |  | `route_code=02` |
+| directions | 2 |  |  | `route_code=02` |
+| segments | 35 |  |  | `route_code=02` |
+| mean p50 sec | 109.533486 | s |  | `route_code=02` |
+| p50 speed kmh | 17.154077 | km/h |  | `route_code=02` |
+| Số ô | 3,417 | ô |  | `route_code=05` |
+| directions | 2 |  |  | `route_code=05` |
+| segments | 35 |  |  | `route_code=05` |
+| mean p50 sec | 133.625241 | s |  | `route_code=05` |
+| p50 speed kmh | 17.433782 | km/h |  | `route_code=05` |
+| Số ô | 1,989 | ô |  | `route_code=07` |
+| directions | 2 |  |  | `route_code=07` |
+| segments | 22 |  |  | `route_code=07` |
+| mean p50 sec | 171.559884 | s |  | `route_code=07` |
+| p50 speed kmh | 30.439571 | km/h |  | `route_code=07` |
+| Số ô | 3,366 | ô |  | `route_code=08A` |
+| directions | 2 |  |  | `route_code=08A` |
+| segments | 35 |  |  | `route_code=08A` |
+| mean p50 sec | 103.910713 | s |  | `route_code=08A` |
+| p50 speed kmh | 20.188707 | km/h |  | `route_code=08A` |
+| Số ô | 6,579 | ô |  | `route_code=101A` |
+| directions | 2 |  |  | `route_code=101A` |
+| segments | 66 |  |  | `route_code=101A` |
+| mean p50 sec | 98.40725 | s |  | `route_code=101A` |
+| p50 speed kmh | 30.232296 | km/h |  | `route_code=101A` |
+| Số ô | 3,723 | ô |  | `route_code=105` |
+| directions | 2 |  |  | `route_code=105` |
+| segments | 38 |  |  | `route_code=105` |
+| mean p50 sec | 110.84437 | s |  | `route_code=105` |
+| p50 speed kmh | 18.612678 | km/h |  | `route_code=105` |
+| Số ô | 5,355 | ô |  | `route_code=107` |
+| directions | 2 |  |  | `route_code=107` |
+| segments | 54 |  |  | `route_code=107` |
+| mean p50 sec | 114.411653 | s |  | `route_code=107` |
+| p50 speed kmh | 30.482265 | km/h |  | `route_code=107` |
+| Số ô | 2,652 | ô |  | `route_code=109` |
+| directions | 2 |  |  | `route_code=109` |
+| segments | 30 |  |  | `route_code=109` |
+| mean p50 sec | 113.488081 | s |  | `route_code=109` |
+| p50 speed kmh | 32.774634 | km/h |  | `route_code=109` |
+| Số ô | 2,499 | ô |  | `route_code=11` |
+| directions | 2 |  |  | `route_code=11` |
+| segments | 25 |  |  | `route_code=11` |
+| mean p50 sec | 150.693445 | s |  | `route_code=11` |
+| p50 speed kmh | 19.81165 | km/h |  | `route_code=11` |
+| Số ô | 3,672 | ô |  | `route_code=122` |
+| directions | 2 |  |  | `route_code=122` |
+| segments | 37 |  |  | `route_code=122` |
+| mean p50 sec | 99.588644 | s |  | `route_code=122` |
+| p50 speed kmh | 33.777732 | km/h |  | `route_code=122` |
+| Số ô | 2,142 | ô |  | `route_code=123` |
+| directions | 2 |  |  | `route_code=123` |
+| segments | 21 |  |  | `route_code=123` |
+| mean p50 sec | 132.595075 | s |  | `route_code=123` |
+| p50 speed kmh | 32.00051 | km/h |  | `route_code=123` |
+| Số ô | 1,887 | ô |  | `route_code=13` |
+| directions | 2 |  |  | `route_code=13` |
+| segments | 19 |  |  | `route_code=13` |
+| mean p50 sec | 139.892146 | s |  | `route_code=13` |
+| p50 speed kmh | 19.653362 | km/h |  | `route_code=13` |
+| Số ô | 2,856 | ô |  | `route_code=146` |
+| directions | 2 |  |  | `route_code=146` |
+| segments | 30 |  |  | `route_code=146` |
+| mean p50 sec | 141.943452 | s |  | `route_code=146` |
+| p50 speed kmh | 25.120342 | km/h |  | `route_code=146` |
+| Số ô | 4,029 | ô |  | `route_code=17` |
+| directions | 2 |  |  | `route_code=17` |
+| segments | 40 |  |  | `route_code=17` |
+| mean p50 sec | 117.970581 | s |  | `route_code=17` |
+| p50 speed kmh | 27.053545 | km/h |  | `route_code=17` |
+| Số ô | 4,335 | ô |  | `route_code=19` |
+| directions | 2 |  |  | `route_code=19` |
+| segments | 45 |  |  | `route_code=19` |
+| mean p50 sec | 113.901633 | s |  | `route_code=19` |
+| p50 speed kmh | 20.359503 | km/h |  | `route_code=19` |
+| Số ô | 3,009 | ô |  | `route_code=21A` |
+| directions | 2 |  |  | `route_code=21A` |
+| segments | 32 |  |  | `route_code=21A` |
+| mean p50 sec | 104.101349 | s |  | `route_code=21A` |
+| p50 speed kmh | 18.904166 | km/h |  | `route_code=21A` |
+| Số ô | 3,570 | ô |  | `route_code=22A` |
+| directions | 2 |  |  | `route_code=22A` |
+| segments | 35 |  |  | `route_code=22A` |
+| mean p50 sec | 132.759406 | s |  | `route_code=22A` |
+| p50 speed kmh | 18.318837 | km/h |  | `route_code=22A` |
+| Số ô | 2,907 | ô |  | `route_code=26` |
+| directions | 2 |  |  | `route_code=26` |
+| segments | 29 |  |  | `route_code=26` |
+| mean p50 sec | 134.920038 | s |  | `route_code=26` |
+| p50 speed kmh | 15.727849 | km/h |  | `route_code=26` |
+| Số ô | 4,131 | ô |  | `route_code=27` |
+| directions | 2 |  |  | `route_code=27` |
+| segments | 43 |  |  | `route_code=27` |
+| mean p50 sec | 101.640458 | s |  | `route_code=27` |
+| p50 speed kmh | 19.570681 | km/h |  | `route_code=27` |
+| Số ô | 3,519 | ô |  | `route_code=28` |
+| directions | 2 |  |  | `route_code=28` |
+| segments | 39 |  |  | `route_code=28` |
+| mean p50 sec | 124.789821 | s |  | `route_code=28` |
+| p50 speed kmh | 19.272285 | km/h |  | `route_code=28` |
+| Số ô | 2,958 | ô |  | `route_code=32` |
+| directions | 2 |  |  | `route_code=32` |
+| segments | 30 |  |  | `route_code=32` |
+| mean p50 sec | 122.632032 | s |  | `route_code=32` |
+| p50 speed kmh | 18.823765 | km/h |  | `route_code=32` |
+| Số ô | 2,448 | ô |  | `route_code=34` |
+| directions | 2 |  |  | `route_code=34` |
+| segments | 25 |  |  | `route_code=34` |
+| mean p50 sec | 147.503558 | s |  | `route_code=34` |
+| p50 speed kmh | 16.63185 | km/h |  | `route_code=34` |
+| Số ô | 3,162 | ô |  | `route_code=35A` |
+| directions | 2 |  |  | `route_code=35A` |
+| segments | 31 |  |  | `route_code=35A` |
+| mean p50 sec | 110.846553 | s |  | `route_code=35A` |
+| p50 speed kmh | 18.645252 | km/h |  | `route_code=35A` |
+| Số ô | 3,570 | ô |  | `route_code=37` |
+| directions | 2 |  |  | `route_code=37` |
+| segments | 37 |  |  | `route_code=37` |
+| mean p50 sec | 122.928832 | s |  | `route_code=37` |
+| p50 speed kmh | 20.044597 | km/h |  | `route_code=37` |
+| Số ô | 3,723 | ô |  | `route_code=38` |
+| directions | 2 |  |  | `route_code=38` |
+| segments | 38 |  |  | `route_code=38` |
+| mean p50 sec | 122.408388 | s |  | `route_code=38` |
+| p50 speed kmh | 17.915914 | km/h |  | `route_code=38` |
+| Số ô | 4,335 | ô |  | `route_code=39` |
+| directions | 2 |  |  | `route_code=39` |
+| segments | 44 |  |  | `route_code=39` |
+| mean p50 sec | 109.544404 | s |  | `route_code=39` |
+| p50 speed kmh | 19.614677 | km/h |  | `route_code=39` |
+| Số ô | 3,009 | ô |  | `route_code=40` |
+| directions | 2 |  |  | `route_code=40` |
+| segments | 30 |  |  | `route_code=40` |
+| mean p50 sec | 131.574716 | s |  | `route_code=40` |
+| p50 speed kmh | 24.808433 | km/h |  | `route_code=40` |
+| Số ô | 3,978 | ô |  | `route_code=42` |
+| directions | 2 |  |  | `route_code=42` |
+| segments | 40 |  |  | `route_code=42` |
+| mean p50 sec | 126.601011 | s |  | `route_code=42` |
+| p50 speed kmh | 20.710982 | km/h |  | `route_code=42` |
+| Số ô | 3,111 | ô |  | `route_code=43` |
+| directions | 2 |  |  | `route_code=43` |
+| segments | 31 |  |  | `route_code=43` |
+| mean p50 sec | 143.181723 | s |  | `route_code=43` |
+| p50 speed kmh | 20.646084 | km/h |  | `route_code=43` |
+| Số ô | 3,876 | ô |  | `route_code=48` |
+| directions | 2 |  |  | `route_code=48` |
+| segments | 39 |  |  | `route_code=48` |
+| mean p50 sec | 113.796556 | s |  | `route_code=48` |
+| p50 speed kmh | 23.903855 | km/h |  | `route_code=48` |
+| Số ô | 3,570 | ô |  | `route_code=51` |
+| directions | 2 |  |  | `route_code=51` |
+| segments | 37 |  |  | `route_code=51` |
+| mean p50 sec | 130.374678 | s |  | `route_code=51` |
+| p50 speed kmh | 19.744116 | km/h |  | `route_code=51` |
+| Số ô | 3,825 | ô |  | `route_code=56B` |
+| directions | 2 |  |  | `route_code=56B` |
+| segments | 38 |  |  | `route_code=56B` |
+| mean p50 sec | 99.904437 | s |  | `route_code=56B` |
+| p50 speed kmh | 29.857601 | km/h |  | `route_code=56B` |
+| Số ô | 4,845 | ô |  | `route_code=61` |
+| directions | 2 |  |  | `route_code=61` |
+| segments | 48 |  |  | `route_code=61` |
+| mean p50 sec | 102.454305 | s |  | `route_code=61` |
+| p50 speed kmh | 29.923345 | km/h |  | `route_code=61` |
+| Số ô | 4,284 | ô |  | `route_code=64` |
+| directions | 2 |  |  | `route_code=64` |
+| segments | 42 |  |  | `route_code=64` |
+| mean p50 sec | 118.188992 | s |  | `route_code=64` |
+| p50 speed kmh | 30.367023 | km/h |  | `route_code=64` |
+| Số ô | 5,661 | ô |  | `route_code=67` |
+| directions | 2 |  |  | `route_code=67` |
+| segments | 57 |  |  | `route_code=67` |
+| mean p50 sec | 90.955087 | s |  | `route_code=67` |
+| p50 speed kmh | 27.402212 | km/h |  | `route_code=67` |
+| Số ô | 1,989 | ô |  | `route_code=90` |
+| directions | 2 |  |  | `route_code=90` |
+| segments | 22 |  |  | `route_code=90` |
+| mean p50 sec | 171.23004 | s |  | `route_code=90` |
+| p50 speed kmh | 20.957967 | km/h |  | `route_code=90` |
+| Số ô | 6,018 | ô |  | `route_code=92` |
+| directions | 2 |  |  | `route_code=92` |
+| segments | 59 |  |  | `route_code=92` |
+| mean p50 sec | 94.050861 | s |  | `route_code=92` |
+| p50 speed kmh | 29.000506 | km/h |  | `route_code=92` |
+| Số ô | 2,805 | ô |  | `route_code=99` |
+| directions | 2 |  |  | `route_code=99` |
+| segments | 28 |  |  | `route_code=99` |
+| mean p50 sec | 120.359137 | s |  | `route_code=99` |
+| p50 speed kmh | 17.677384 | km/h |  | `route_code=99` |
+| Số ô | 2,040 | ô |  | `route_code=BRT01` |
+| directions | 2 |  |  | `route_code=BRT01` |
+| segments | 20 |  |  | `route_code=BRT01` |
+| mean p50 sec | 103.573892 | s |  | `route_code=BRT01` |
+| p50 speed kmh | 22.628358 | km/h |  | `route_code=BRT01` |
+
+*… còn 40 claim nữa (đã lược để đọc); xem đủ trong `nhan-dinh.json`.*
+
+#### `baseline-slowest.csv`
+
+*30 ô baseline chậm nhất (truy vấn 29/11)* — bảng agg_segment_travel_times
+
+- Nhóm: `baseline-20261129` · Nguồn: collect_baseline.py (truy vấn SQLite ngày 29/11)
+- Đo lúc: 2026-11-29 · Độ tươi: **fresh** · Trích được: có
+- Lưu ý: Top 30 theo tt_p50; bảng dựng 27/11, số truy vấn 29/11
+
+| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
+|---|---:|---|---:|---|
+| segment length m | 19151.4 | m |  | `route_code=E10` |
+| tt p50 sec | 2304.91 | s |  | `route_code=E10` |
+| speed kmh | 29.912248 | km/h |  | `route_code=E10` |
+| segment length m | 4953.2 | m |  | `route_code=E03` |
+| tt p50 sec | 2257.31 | s |  | `route_code=E03` |
+| speed kmh | 7.899456 | km/h |  | `route_code=E03` |
+| segment length m | 19151.4 | m |  | `route_code=E10` |
+| tt p50 sec | 2165.18 | s |  | `route_code=E10` |
+| speed kmh | 31.842637 | km/h |  | `route_code=E10` |
+| segment length m | 5020.3 | m |  | `route_code=E04` |
+| tt p50 sec | 2084.16 | s |  | `route_code=E04` |
+| speed kmh | 8.671637 | km/h |  | `route_code=E04` |
+| segment length m | 5020.3 | m |  | `route_code=E04` |
+| tt p50 sec | 2084.16 | s |  | `route_code=E04` |
+| speed kmh | 8.671637 | km/h |  | `route_code=E04` |
+| segment length m | 19151.4 | m |  | `route_code=E10` |
+| tt p50 sec | 2042.97 | s |  | `route_code=E10` |
+| speed kmh | 33.747456 | km/h |  | `route_code=E10` |
+| segment length m | 5020.3 | m |  | `route_code=E04` |
+| tt p50 sec | 2039.41 | s |  | `route_code=E04` |
+| speed kmh | 8.861916 | km/h |  | `route_code=E04` |
+| segment length m | 5020.3 | m |  | `route_code=E04` |
+| tt p50 sec | 2011.83 | s |  | `route_code=E04` |
+| speed kmh | 8.983403 | km/h |  | `route_code=E04` |
+| segment length m | 11959.9 | m |  | `route_code=90` |
+| tt p50 sec | 1993.68 | s |  | `route_code=90` |
+| speed kmh | 21.596064 | km/h |  | `route_code=90` |
+| segment length m | 4953.2 | m |  | `route_code=E03` |
+| tt p50 sec | 1978.5 | s |  | `route_code=E03` |
+| speed kmh | 9.012646 | km/h |  | `route_code=E03` |
+| segment length m | 19151.4 | m |  | `route_code=E10` |
+| tt p50 sec | 1971.89 | s |  | `route_code=E10` |
+| speed kmh | 34.963938 | km/h |  | `route_code=E10` |
+| segment length m | 5020.3 | m |  | `route_code=E04` |
+| tt p50 sec | 1924.83 | s |  | `route_code=E04` |
+| speed kmh | 9.389442 | km/h |  | `route_code=E04` |
+| segment length m | 4,854 | m |  | `route_code=61` |
+| tt p50 sec | 1905.04 | s |  | `route_code=61` |
+| speed kmh | 9.172721 | km/h |  | `route_code=61` |
+| segment length m | 5074.2 | m |  | `route_code=40` |
+| tt p50 sec | 1900.31 | s |  | `route_code=40` |
+| speed kmh | 9.612705 | km/h |  | `route_code=40` |
+| segment length m | 5074.2 | m |  | `route_code=40` |
+| tt p50 sec | 1886.95 | s |  | `route_code=40` |
+| speed kmh | 9.680765 | km/h |  | `route_code=40` |
+| segment length m | 11959.9 | m |  | `route_code=90` |
+| tt p50 sec | 1880.65 | s |  | `route_code=90` |
+| speed kmh | 22.894021 | km/h |  | `route_code=90` |
+| segment length m | 5074.2 | m |  | `route_code=40` |
+| tt p50 sec | 1848.88 | s |  | `route_code=40` |
+| speed kmh | 9.8801 | km/h |  | `route_code=40` |
+| segment length m | 5820.5 | m |  | `route_code=51` |
+| tt p50 sec | 1848.12 | s |  | `route_code=51` |
+| speed kmh | 11.3379 | km/h |  | `route_code=51` |
+| segment length m | 5820.5 | m |  | `route_code=51` |
+| tt p50 sec | 1844.18 | s |  | `route_code=51` |
+| speed kmh | 11.362123 | km/h |  | `route_code=51` |
+| segment length m | 5820.5 | m |  | `route_code=51` |
+| tt p50 sec | 1823.53 | s |  | `route_code=51` |
+| speed kmh | 11.49079 | km/h |  | `route_code=51` |
+| segment length m | 4953.2 | m |  | `route_code=E03` |
+| tt p50 sec | 1822.39 | s |  | `route_code=E03` |
+| speed kmh | 9.784689 | km/h |  | `route_code=E03` |
+| segment length m | 5074.2 | m |  | `route_code=40` |
+| tt p50 sec | 1814.85 | s |  | `route_code=40` |
+| speed kmh | 10.065361 | km/h |  | `route_code=40` |
+| segment length m | 4953.2 | m |  | `route_code=E03` |
+| tt p50 sec | 1809.13 | s |  | `route_code=E03` |
+| speed kmh | 9.856406 | km/h |  | `route_code=E03` |
+| segment length m | 5820.5 | m |  | `route_code=51` |
+| tt p50 sec | 1794.82 | s |  | `route_code=51` |
+| speed kmh | 11.674597 | km/h |  | `route_code=51` |
+| segment length m | 5820.5 | m |  | `route_code=51` |
+| tt p50 sec | 1794.82 | s |  | `route_code=51` |
+| speed kmh | 11.674597 | km/h |  | `route_code=51` |
+| segment length m | 4953.2 | m |  | `route_code=E03` |
+| tt p50 sec | 1780.7 | s |  | `route_code=E03` |
+| speed kmh | 10.01377 | km/h |  | `route_code=E03` |
+| segment length m | 4953.2 | m |  | `route_code=E03` |
+| tt p50 sec | 1752.26 | s |  | `route_code=E03` |
+| speed kmh | 10.176298 | km/h |  | `route_code=E03` |
+| segment length m | 4957.1 | m |  | `route_code=E01` |
+| tt p50 sec | 1740.74 | s |  | `route_code=E01` |
+| speed kmh | 10.251709 | km/h |  | `route_code=E01` |
+| segment length m | 5074.2 | m |  | `route_code=40` |
+| tt p50 sec | 1737.02 | s |  | `route_code=40` |
+| speed kmh | 10.516356 | km/h |  | `route_code=40` |
+| segment length m | 4953.2 | m |  | `route_code=E03` |
+| tt p50 sec | 1733.2 | s |  | `route_code=E03` |
+| speed kmh | 10.288207 | km/h |  | `route_code=E03` |
+
 ### 1.5. Hạ tầng
 
 #### `cluster-summary.json`
@@ -3180,17 +3974,17 @@ Sinh tự động ngày 2026-11-29T18:38:42+07:00 từ `build_claims.py`. Tổng
 
 *… còn 525 claim nữa (đã lược để đọc); xem đủ trong `nhan-dinh.json`.*
 
-## 2. Số tham chiếu (reference — không thay số hiện hành)
+## 2. Cấu hình mô hình (reference — mô tả phương pháp, không phải kết quả đo)
 
 ### 2.1. Mô hình & sai số
 
 #### `model-profile.json`
 
-*Hồ sơ mô hình v3* — mô hình đã huấn luyện
+*Cấu hình mô hình v3 (mô tả phương pháp)* — mô hình đã huấn luyện (đầu vào hợp lệ)
 
-- Nhóm: `model-v3-manifest` · Nguồn: causal_eta_v3/model.json + manifest
-- Đo lúc: 2026-11-29 · Độ tươi: **reference** · Trích được: có
-- Lưu ý: Manifest sinh 26–27/11 → tham chiếu
+- Nhóm: `model-v3-config` · Nguồn: causal_eta_v3/model.json + manifest (đọc 29/11)
+- Đo lúc: 2026-11-27 · Độ tươi: **reference** · Trích được: có
+- Lưu ý: Mô tả cấu hình/phương pháp, KHÔNG phải kết quả đánh giá; model huấn luyện trước 29/11
 
 | Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
 |---|---:|---|---:|---|
@@ -3208,11 +4002,11 @@ Sinh tự động ngày 2026-11-29T18:38:42+07:00 từ `build_claims.py`. Tổng
 
 #### `model-importance.csv`
 
-*Độ quan trọng feature* — 40 feature
+*Độ quan trọng feature (mô tả phương pháp)* — 40 feature của mô hình đã huấn luyện
 
-- Nhóm: `model-v3-manifest` · Nguồn: causal_eta_v3/model.json
-- Đo lúc: 2026-11-29 · Độ tươi: **reference** · Trích được: có
-- Lưu ý: Gain là thống kê huấn luyện, không phải nhân quả
+- Nhóm: `model-v3-config` · Nguồn: causal_eta_v3/model.json (đọc 29/11)
+- Đo lúc: 2026-11-27 · Độ tươi: **reference** · Trích được: có
+- Lưu ý: Gain là thống kê huấn luyện của mô hình, không phải nhân quả; không trích như kết quả đo
 
 | Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
 |---|---:|---|---:|---|
@@ -3297,820 +4091,27 @@ Sinh tự động ngày 2026-11-29T18:38:42+07:00 từ `build_claims.py`. Tổng
 | splits | 1,590 |  |  | `feature=inc_info_age_sec` |
 | mean gain | 77.711555 |  |  | `feature=inc_info_age_sec` |
 
-### 2.2. Lưu trữ
-
-#### `baseline-route-tier.csv`
-
-*Ô baseline theo tuyến/chiều/quality tier* — bảng agg_segment_travel_times
-
-- Nhóm: `baseline-20261127` · Nguồn: serving_bus_system.db (build 27/11)
-- Đo lúc: 2026-11-29 · Độ tươi: **reference** · Trích được: có
-- Lưu ý: 'cells' là số ô, không phải số lượt xe; build 27/11 → tham chiếu
-
-| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
-|---|---:|---|---:|---|
-| Số ô | 509 | ô |  | `route_code=01` |
-| cell samples | 4,469 | mẫu |  | `route_code=01` |
-| Số ô | 1,047 | ô |  | `route_code=01` |
-| cell samples | 4,645 | mẫu |  | `route_code=01` |
-| Số ô | 229 | ô |  | `route_code=01` |
-| cell samples | 418 | mẫu |  | `route_code=01` |
-| Số ô | 564 | ô |  | `route_code=01` |
-| cell samples | 4,610 | mẫu |  | `route_code=01` |
-| Số ô | 918 | ô |  | `route_code=01` |
-| cell samples | 4,242 | mẫu |  | `route_code=01` |
-| Số ô | 252 | ô |  | `route_code=01` |
-| cell samples | 429 | mẫu |  | `route_code=01` |
-| Số ô | 1,682 | ô |  | `route_code=02` |
-| cell samples | 40,376 | mẫu |  | `route_code=02` |
-| Số ô | 1 | ô |  | `route_code=02` |
-| cell samples | 4 | mẫu |  | `route_code=02` |
-| Số ô | 1,779 | ô |  | `route_code=02` |
-| cell samples | 43,550 | mẫu |  | `route_code=02` |
-| Số ô | 4 | ô |  | `route_code=02` |
-| cell samples | 27 | mẫu |  | `route_code=02` |
-| Số ô | 2 | ô |  | `route_code=02` |
-| cell samples | 2 | mẫu |  | `route_code=02` |
-| Số ô | 1,382 | ô |  | `route_code=05` |
-| cell samples | 12,790 | mẫu |  | `route_code=05` |
-| Số ô | 192 | ô |  | `route_code=05` |
-| cell samples | 946 | mẫu |  | `route_code=05` |
-| Số ô | 58 | ô |  | `route_code=05` |
-| cell samples | 104 | mẫu |  | `route_code=05` |
-| Số ô | 1,444 | ô |  | `route_code=05` |
-| cell samples | 13,244 | mẫu |  | `route_code=05` |
-| Số ô | 259 | ô |  | `route_code=05` |
-| cell samples | 1,255 | mẫu |  | `route_code=05` |
-| Số ô | 82 | ô |  | `route_code=05` |
-| cell samples | 125 | mẫu |  | `route_code=05` |
-| Số ô | 830 | ô |  | `route_code=07` |
-| cell samples | 15,604 | mẫu |  | `route_code=07` |
-| Số ô | 26 | ô |  | `route_code=07` |
-| cell samples | 95 | mẫu |  | `route_code=07` |
-| Số ô | 11 | ô |  | `route_code=07` |
-| cell samples | 14 | mẫu |  | `route_code=07` |
-| Số ô | 1,082 | ô |  | `route_code=07` |
-| cell samples | 20,248 | mẫu |  | `route_code=07` |
-| Số ô | 34 | ô |  | `route_code=07` |
-| cell samples | 147 | mẫu |  | `route_code=07` |
-| Số ô | 6 | ô |  | `route_code=07` |
-| cell samples | 11 | mẫu |  | `route_code=07` |
-| Số ô | 1,444 | ô |  | `route_code=08A` |
-| cell samples | 28,892 | mẫu |  | `route_code=08A` |
-| Số ô | 1 | ô |  | `route_code=08A` |
-| cell samples | 4 | mẫu |  | `route_code=08A` |
-| Số ô | 136 | ô |  | `route_code=08A` |
-| cell samples | 3 | mẫu |  | `route_code=08A` |
-| Số ô | 1,770 | ô |  | `route_code=08A` |
-| cell samples | 33,818 | mẫu |  | `route_code=08A` |
-| Số ô | 6 | ô |  | `route_code=08A` |
-| cell samples | 23 | mẫu |  | `route_code=08A` |
-| Số ô | 9 | ô |  | `route_code=08A` |
-| cell samples | 12 | mẫu |  | `route_code=08A` |
-| Số ô | 158 | ô |  | `route_code=101A` |
-| cell samples | 1,238 | mẫu |  | `route_code=101A` |
-| Số ô | 2,105 | ô |  | `route_code=101A` |
-| cell samples | 10,095 | mẫu |  | `route_code=101A` |
-| Số ô | 950 | ô |  | `route_code=101A` |
-| cell samples | 1,447 | mẫu |  | `route_code=101A` |
-| Số ô | 114 | ô |  | `route_code=101A` |
-| cell samples | 875 | mẫu |  | `route_code=101A` |
-| Số ô | 2,088 | ô |  | `route_code=101A` |
-| cell samples | 9,782 | mẫu |  | `route_code=101A` |
-| Số ô | 1,164 | ô |  | `route_code=101A` |
-| cell samples | 1,595 | mẫu |  | `route_code=101A` |
-| Số ô | 1,472 | ô |  | `route_code=105` |
-| cell samples | 15,034 | mẫu |  | `route_code=105` |
-| Số ô | 238 | ô |  | `route_code=105` |
-| cell samples | 1,187 | mẫu |  | `route_code=105` |
-| Số ô | 75 | ô |  | `route_code=105` |
-| cell samples | 46 | mẫu |  | `route_code=105` |
-| Số ô | 1,620 | ô |  | `route_code=105` |
-| cell samples | 16,950 | mẫu |  | `route_code=105` |
-| Số ô | 241 | ô |  | `route_code=105` |
-| cell samples | 1,061 | mẫu |  | `route_code=105` |
-| Số ô | 77 | ô |  | `route_code=105` |
-| cell samples | 118 | mẫu |  | `route_code=105` |
-| Số ô | 1,804 | ô |  | `route_code=107` |
-| cell samples | 16,982 | mẫu |  | `route_code=107` |
-| Số ô | 714 | ô |  | `route_code=107` |
-| cell samples | 3,236 | mẫu |  | `route_code=107` |
-| Số ô | 236 | ô |  | `route_code=107` |
-| cell samples | 374 | mẫu |  | `route_code=107` |
-| Số ô | 1,648 | ô |  | `route_code=107` |
-| cell samples | 16,141 | mẫu |  | `route_code=107` |
-| Số ô | 685 | ô |  | `route_code=107` |
-| cell samples | 3,232 | mẫu |  | `route_code=107` |
-| Số ô | 268 | ô |  | `route_code=107` |
-| cell samples | 412 | mẫu |  | `route_code=107` |
-| Số ô | 776 | ô |  | `route_code=109` |
-| cell samples | 7,104 | mẫu |  | `route_code=109` |
-| Số ô | 268 | ô |  | `route_code=109` |
-| cell samples | 1,296 | mẫu |  | `route_code=109` |
-| Số ô | 78 | ô |  | `route_code=109` |
-| cell samples | 106 | mẫu |  | `route_code=109` |
-| Số ô | 938 | ô |  | `route_code=109` |
-| cell samples | 8,419 | mẫu |  | `route_code=109` |
-| Số ô | 404 | ô |  | `route_code=109` |
-| cell samples | 1,839 | mẫu |  | `route_code=109` |
-| Số ô | 188 | ô |  | `route_code=109` |
-| cell samples | 270 | mẫu |  | `route_code=109` |
-| Số ô | 1,172 | ô |  | `route_code=11` |
-| cell samples | 12,576 | mẫu |  | `route_code=11` |
-| Số ô | 92 | ô |  | `route_code=11` |
-| cell samples | 344 | mẫu |  | `route_code=11` |
-| Số ô | 11 | ô |  | `route_code=11` |
-| cell samples | 9 | mẫu |  | `route_code=11` |
-| Số ô | 1,039 | ô |  | `route_code=11` |
-| cell samples | 11,194 | mẫu |  | `route_code=11` |
-| Số ô | 95 | ô |  | `route_code=11` |
-| cell samples | 424 | mẫu |  | `route_code=11` |
-| Số ô | 90 | ô |  | `route_code=11` |
-| cell samples | 36 | mẫu |  | `route_code=11` |
-| Số ô | 1,385 | ô |  | `route_code=122` |
-| cell samples | 12,866 | mẫu |  | `route_code=122` |
-| Số ô | 378 | ô |  | `route_code=122` |
-| cell samples | 1,680 | mẫu |  | `route_code=122` |
-| Số ô | 124 | ô |  | `route_code=122` |
-| cell samples | 196 | mẫu |  | `route_code=122` |
-| Số ô | 1,396 | ô |  | `route_code=122` |
-| cell samples | 12,968 | mẫu |  | `route_code=122` |
-| Số ô | 328 | ô |  | `route_code=122` |
-| cell samples | 1,481 | mẫu |  | `route_code=122` |
-| Số ô | 61 | ô |  | `route_code=122` |
-| cell samples | 99 | mẫu |  | `route_code=122` |
-| Số ô | 681 | ô |  | `route_code=123` |
-| cell samples | 5,499 | mẫu |  | `route_code=123` |
-| Số ô | 344 | ô |  | `route_code=123` |
-| cell samples | 1,629 | mẫu |  | `route_code=123` |
-| Số ô | 46 | ô |  | `route_code=123` |
-| cell samples | 85 | mẫu |  | `route_code=123` |
-| Số ô | 196 | ô |  | `route_code=123` |
-| cell samples | 1,607 | mẫu |  | `route_code=123` |
-| Số ô | 467 | ô |  | `route_code=123` |
-| cell samples | 2,236 | mẫu |  | `route_code=123` |
-| Số ô | 408 | ô |  | `route_code=123` |
-| cell samples | 520 | mẫu |  | `route_code=123` |
-| Số ô | 797 | ô |  | `route_code=13` |
-| cell samples | 7,932 | mẫu |  | `route_code=13` |
-| Số ô | 150 | ô |  | `route_code=13` |
-| cell samples | 679 | mẫu |  | `route_code=13` |
-| Số ô | 22 | ô |  | `route_code=13` |
-| cell samples | 34 | mẫu |  | `route_code=13` |
-| Số ô | 770 | ô |  | `route_code=13` |
-| cell samples | 7,522 | mẫu |  | `route_code=13` |
-| Số ô | 138 | ô |  | `route_code=13` |
-| cell samples | 574 | mẫu |  | `route_code=13` |
-| Số ô | 10 | ô |  | `route_code=13` |
-| cell samples | 16 | mẫu |  | `route_code=13` |
-| Số ô | 1,177 | ô |  | `route_code=146` |
-| cell samples | 15,853 | mẫu |  | `route_code=146` |
-| Số ô | 63 | ô |  | `route_code=146` |
-| cell samples | 279 | mẫu |  | `route_code=146` |
-| Số ô | 86 | ô |  | `route_code=146` |
-| cell samples | 32 | mẫu |  | `route_code=146` |
-| Số ô | 1,504 | ô |  | `route_code=146` |
-| cell samples | 19,715 | mẫu |  | `route_code=146` |
-| Số ô | 26 | ô |  | `route_code=146` |
-| cell samples | 143 | mẫu |  | `route_code=146` |
-| Số ô | 1,003 | ô |  | `route_code=17` |
-| cell samples | 8,716 | mẫu |  | `route_code=17` |
-| Số ô | 763 | ô |  | `route_code=17` |
-| cell samples | 3,695 | mẫu |  | `route_code=17` |
-| Số ô | 223 | ô |  | `route_code=17` |
-| cell samples | 301 | mẫu |  | `route_code=17` |
-| Số ô | 1,065 | ô |  | `route_code=17` |
-| cell samples | 9,302 | mẫu |  | `route_code=17` |
-| Số ô | 810 | ô |  | `route_code=17` |
-| cell samples | 3,764 | mẫu |  | `route_code=17` |
-| Số ô | 165 | ô |  | `route_code=17` |
-| cell samples | 262 | mẫu |  | `route_code=17` |
-| Số ô | 2,185 | ô |  | `route_code=19` |
-| cell samples | 41,237 | mẫu |  | `route_code=19` |
-| Số ô | 48 | ô |  | `route_code=19` |
-| cell samples | 219 | mẫu |  | `route_code=19` |
-| Số ô | 11 | ô |  | `route_code=19` |
-| cell samples | 9 | mẫu |  | `route_code=19` |
-| Số ô | 51 | ô |  | `route_code=19` |
-| cell samples | 0 | mẫu |  | `route_code=19` |
-| Số ô | 1,842 | ô |  | `route_code=19` |
-| cell samples | 34,659 | mẫu |  | `route_code=19` |
-| Số ô | 21 | ô |  | `route_code=19` |
-| cell samples | 102 | mẫu |  | `route_code=19` |
-| Số ô | 126 | ô |  | `route_code=19` |
-| cell samples | 46 | mẫu |  | `route_code=19` |
-| Số ô | 51 | ô |  | `route_code=19` |
-| cell samples | 0 | mẫu |  | `route_code=19` |
-| Số ô | 1,631 | ô |  | `route_code=21A` |
-| cell samples | 33,829 | mẫu |  | `route_code=21A` |
-| Số ô | 1 | ô |  | `route_code=21A` |
-| cell samples | 4 | mẫu |  | `route_code=21A` |
-| Số ô | 1,343 | ô |  | `route_code=21A` |
-| cell samples | 27,864 | mẫu |  | `route_code=21A` |
-| Số ô | 24 | ô |  | `route_code=21A` |
-| cell samples | 119 | mẫu |  | `route_code=21A` |
-
-*… còn 366 claim nữa (đã lược để đọc); xem đủ trong `nhan-dinh.json`.*
-
-#### `baseline-summary.json`
-
-*Tổng hợp baseline* — bảng agg_segment_travel_times
-
-- Nhóm: `baseline-20261127` · Nguồn: serving_bus_system.db (build 27/11)
-- Đo lúc: 2026-11-29 · Độ tươi: **reference** · Trích được: có
-- Lưu ý: Build 27/11 → tham chiếu; vận tốc suy luận từ length*3.6/tt_p50, không phải GPS
-
-| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
-|---|---:|---|---:|---|
-| Số ô | 169,830 | ô |  | `cells` |
-| Số tuyến | 48 | tuyến | 169,830 | `routes` |
-| day types | 0 |  | 169,830 | `day_types[0]` |
-| day types | 1 |  | 169,830 | `day_types[1]` |
-| day types | 2 |  | 169,830 | `day_types[2]` |
-| hour slots | 5 |  | 169,830 | `hour_slots[0]` |
-| hour slots | 21 |  | 169,830 | `hour_slots[1]` |
-| 0 | 106,561 |  | 169,830 | `quality_tiers.0` |
-| 1 | 39,077 |  | 169,830 | `quality_tiers.1` |
-| 2 | 21,234 |  | 169,830 | `quality_tiers.2` |
-| 3 | 2,958 |  | 169,830 | `quality_tiers.3` |
-| overall p50 speed kmh | 21.91 | km/h | 169,830 | `overall_p50_speed_kmh` |
-| overall mean p50 sec | 119.84 | s | 169,830 | `overall_mean_p50_sec` |
-
-#### `baseline-profile.csv`
-
-*Hồ sơ baseline theo giờ/ngày* — bảng agg_segment_travel_times
-
-- Nhóm: `baseline-20261127` · Nguồn: serving_bus_system.db (build 27/11)
-- Đo lúc: 2026-11-29 · Độ tươi: **reference** · Trích được: có
-- Lưu ý: Build 27/11 → tham chiếu; vận tốc suy luận
-
-| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
-|---|---:|---|---:|---|
-| Số ô | 3,330 | ô |  | `day_type=0` |
-| mean p50 sec | 99.152459 | s |  | `day_type=0` |
-| p50 speed kmh | 25.404542 | km/h |  | `day_type=0` |
-| mean samples | 11.177477 | mẫu |  | `day_type=0` |
-| Số ô | 3,330 | ô |  | `day_type=0` |
-| mean p50 sec | 116.240967 | s |  | `day_type=0` |
-| p50 speed kmh | 21.910642 | km/h |  | `day_type=0` |
-| mean samples | 15.085886 | mẫu |  | `day_type=0` |
-| Số ô | 3,330 | ô |  | `day_type=0` |
-| mean p50 sec | 141.37 | s |  | `day_type=0` |
-| p50 speed kmh | 19.279835 | km/h |  | `day_type=0` |
-| mean samples | 14.986787 | mẫu |  | `day_type=0` |
-| Số ô | 3,330 | ô |  | `day_type=0` |
-| mean p50 sec | 128.368072 | s |  | `day_type=0` |
-| p50 speed kmh | 20.438036 | km/h |  | `day_type=0` |
-| mean samples | 17.232432 | mẫu |  | `day_type=0` |
-| Số ô | 3,330 | ô |  | `day_type=0` |
-| mean p50 sec | 120.710096 | s |  | `day_type=0` |
-| p50 speed kmh | 21.189238 | km/h |  | `day_type=0` |
-| mean samples | 18.184685 | mẫu |  | `day_type=0` |
-| Số ô | 3,330 | ô |  | `day_type=0` |
-| mean p50 sec | 117.162075 | s |  | `day_type=0` |
-| p50 speed kmh | 21.871158 | km/h |  | `day_type=0` |
-| mean samples | 18.242943 | mẫu |  | `day_type=0` |
-| Số ô | 3,330 | ô |  | `day_type=0` |
-| mean p50 sec | 118.133958 | s |  | `day_type=0` |
-| p50 speed kmh | 21.472468 | km/h |  | `day_type=0` |
-| mean samples | 17.458859 | mẫu |  | `day_type=0` |
-| Số ô | 3,330 | ô |  | `day_type=0` |
-| mean p50 sec | 112.430309 | s |  | `day_type=0` |
-| p50 speed kmh | 22.3039 | km/h |  | `day_type=0` |
-| mean samples | 18.107808 | mẫu |  | `day_type=0` |
-| Số ô | 3,330 | ô |  | `day_type=0` |
-| mean p50 sec | 111.00055 | s |  | `day_type=0` |
-| p50 speed kmh | 22.705927 | km/h |  | `day_type=0` |
-| mean samples | 18.597598 | mẫu |  | `day_type=0` |
-| Số ô | 3,330 | ô |  | `day_type=0` |
-| mean p50 sec | 115.45442 | s |  | `day_type=0` |
-| p50 speed kmh | 21.908529 | km/h |  | `day_type=0` |
-| mean samples | 17.87988 | mẫu |  | `day_type=0` |
-| Số ô | 3,330 | ô |  | `day_type=0` |
-| mean p50 sec | 119.935492 | s |  | `day_type=0` |
-| p50 speed kmh | 21.065167 | km/h |  | `day_type=0` |
-| mean samples | 17.890691 | mẫu |  | `day_type=0` |
-| Số ô | 3,330 | ô |  | `day_type=0` |
-| mean p50 sec | 131.322165 | s |  | `day_type=0` |
-| p50 speed kmh | 19.692527 | km/h |  | `day_type=0` |
-| mean samples | 16.664865 | mẫu |  | `day_type=0` |
-| Số ô | 3,330 | ô |  | `day_type=0` |
-| mean p50 sec | 154.230523 | s |  | `day_type=0` |
-| p50 speed kmh | 17.669842 | km/h |  | `day_type=0` |
-| mean samples | 14.837237 | mẫu |  | `day_type=0` |
-| Số ô | 3,330 | ô |  | `day_type=0` |
-| mean p50 sec | 142.921826 | s |  | `day_type=0` |
-| p50 speed kmh | 19.043939 | km/h |  | `day_type=0` |
-| mean samples | 15.328529 | mẫu |  | `day_type=0` |
-| Số ô | 3,330 | ô |  | `day_type=0` |
-| mean p50 sec | 118.329381 | s |  | `day_type=0` |
-| p50 speed kmh | 21.311499 | km/h |  | `day_type=0` |
-| mean samples | 17.875375 | mẫu |  | `day_type=0` |
-| Số ô | 3,330 | ô |  | `day_type=0` |
-| mean p50 sec | 108.061072 | s |  | `day_type=0` |
-| p50 speed kmh | 22.9927 | km/h |  | `day_type=0` |
-| mean samples | 18.26997 | mẫu |  | `day_type=0` |
-| Số ô | 3,330 | ô |  | `day_type=0` |
-| mean p50 sec | 103.873399 | s |  | `day_type=0` |
-| p50 speed kmh | 23.887598 | km/h |  | `day_type=0` |
-| mean samples | 14.621021 | mẫu |  | `day_type=0` |
-| Số ô | 3,330 | ô |  | `day_type=1` |
-| mean p50 sec | 108.018087 | s |  | `day_type=1` |
-| p50 speed kmh | 23.712376 | km/h |  | `day_type=1` |
-| mean samples | 3.43994 | mẫu |  | `day_type=1` |
-| Số ô | 3,330 | ô |  | `day_type=1` |
-| mean p50 sec | 108.897508 | s |  | `day_type=1` |
-| p50 speed kmh | 23.285718 | km/h |  | `day_type=1` |
-| mean samples | 5.518919 | mẫu |  | `day_type=1` |
-| Số ô | 3,330 | ô |  | `day_type=1` |
-| mean p50 sec | 115.859216 | s |  | `day_type=1` |
-| p50 speed kmh | 21.864504 | km/h |  | `day_type=1` |
-| mean samples | 6.29039 | mẫu |  | `day_type=1` |
-| Số ô | 3,330 | ô |  | `day_type=1` |
-| mean p50 sec | 121.87473 | s |  | `day_type=1` |
-| p50 speed kmh | 20.966582 | km/h |  | `day_type=1` |
-| mean samples | 6.384084 | mẫu |  | `day_type=1` |
-| Số ô | 3,330 | ô |  | `day_type=1` |
-| mean p50 sec | 126.093523 | s |  | `day_type=1` |
-| p50 speed kmh | 20.650877 | km/h |  | `day_type=1` |
-| mean samples | 6.448649 | mẫu |  | `day_type=1` |
-| Số ô | 3,330 | ô |  | `day_type=1` |
-| mean p50 sec | 128.194108 | s |  | `day_type=1` |
-| p50 speed kmh | 20.914953 | km/h |  | `day_type=1` |
-| mean samples | 6.426126 | mẫu |  | `day_type=1` |
-| Số ô | 3,330 | ô |  | `day_type=1` |
-| mean p50 sec | 127.268114 | s |  | `day_type=1` |
-| p50 speed kmh | 21.365481 | km/h |  | `day_type=1` |
-| mean samples | 6.440841 | mẫu |  | `day_type=1` |
-| Số ô | 3,330 | ô |  | `day_type=1` |
-| mean p50 sec | 124.353498 | s |  | `day_type=1` |
-| p50 speed kmh | 21.678147 | km/h |  | `day_type=1` |
-| mean samples | 6.41021 | mẫu |  | `day_type=1` |
-| Số ô | 3,330 | ô |  | `day_type=1` |
-| mean p50 sec | 123.833024 | s |  | `day_type=1` |
-| p50 speed kmh | 21.660597 | km/h |  | `day_type=1` |
-| mean samples | 6.372072 | mẫu |  | `day_type=1` |
-| Số ô | 3,330 | ô |  | `day_type=1` |
-| mean p50 sec | 126.085634 | s |  | `day_type=1` |
-| p50 speed kmh | 21.369374 | km/h |  | `day_type=1` |
-| mean samples | 7.039339 | mẫu |  | `day_type=1` |
-| Số ô | 3,330 | ô |  | `day_type=1` |
-| mean p50 sec | 130.000147 | s |  | `day_type=1` |
-| p50 speed kmh | 20.791192 | km/h |  | `day_type=1` |
-| mean samples | 6.269069 | mẫu |  | `day_type=1` |
-| Số ô | 3,330 | ô |  | `day_type=1` |
-| mean p50 sec | 135.160138 | s |  | `day_type=1` |
-| p50 speed kmh | 20.188222 | km/h |  | `day_type=1` |
-| mean samples | 6.753754 | mẫu |  | `day_type=1` |
-| Số ô | 3,330 | ô |  | `day_type=1` |
-| mean p50 sec | 137.754709 | s |  | `day_type=1` |
-| p50 speed kmh | 20.012516 | km/h |  | `day_type=1` |
-| mean samples | 6.725225 | mẫu |  | `day_type=1` |
-| Số ô | 3,330 | ô |  | `day_type=1` |
-| mean p50 sec | 132.622075 | s |  | `day_type=1` |
-| p50 speed kmh | 20.525612 | km/h |  | `day_type=1` |
-| mean samples | 6.914414 | mẫu |  | `day_type=1` |
-| Số ô | 3,330 | ô |  | `day_type=1` |
-| mean p50 sec | 121.809973 | s |  | `day_type=1` |
-| p50 speed kmh | 21.827454 | km/h |  | `day_type=1` |
-| mean samples | 6.709309 | mẫu |  | `day_type=1` |
-| Số ô | 3,330 | ô |  | `day_type=1` |
-| mean p50 sec | 114.917913 | s |  | `day_type=1` |
-| p50 speed kmh | 22.502609 | km/h |  | `day_type=1` |
-| mean samples | 6.577177 | mẫu |  | `day_type=1` |
-| Số ô | 3,330 | ô |  | `day_type=1` |
-| mean p50 sec | 113.979502 | s |  | `day_type=1` |
-| p50 speed kmh | 22.814827 | km/h |  | `day_type=1` |
-| mean samples | 4.490991 | mẫu |  | `day_type=1` |
-| Số ô | 3,330 | ô |  | `day_type=2` |
-| mean p50 sec | 102.578237 | s |  | `day_type=2` |
-| p50 speed kmh | 24.97635 | km/h |  | `day_type=2` |
-| mean samples | 4.419219 | mẫu |  | `day_type=2` |
-| Số ô | 3,330 | ô |  | `day_type=2` |
-| mean p50 sec | 103.207192 | s |  | `day_type=2` |
-| p50 speed kmh | 24.525189 | km/h |  | `day_type=2` |
-| mean samples | 6.271171 | mẫu |  | `day_type=2` |
-| Số ô | 3,330 | ô |  | `day_type=2` |
-| mean p50 sec | 108.002393 | s |  | `day_type=2` |
-| p50 speed kmh | 23.446829 | km/h |  | `day_type=2` |
-| mean samples | 7.198799 | mẫu |  | `day_type=2` |
-| Số ô | 3,330 | ô |  | `day_type=2` |
-| mean p50 sec | 112.194378 | s |  | `day_type=2` |
-| p50 speed kmh | 22.509098 | km/h |  | `day_type=2` |
-| mean samples | 7.07958 | mẫu |  | `day_type=2` |
-| Số ô | 3,330 | ô |  | `day_type=2` |
-| mean p50 sec | 114.145156 | s |  | `day_type=2` |
-| p50 speed kmh | 22.142494 | km/h |  | `day_type=2` |
-| mean samples | 7.246246 | mẫu |  | `day_type=2` |
-| Số ô | 3,330 | ô |  | `day_type=2` |
-| mean p50 sec | 113.536703 | s |  | `day_type=2` |
-| p50 speed kmh | 22.240453 | km/h |  | `day_type=2` |
-| mean samples | 7.238739 | mẫu |  | `day_type=2` |
-| Số ô | 3,330 | ô |  | `day_type=2` |
-| mean p50 sec | 111.222865 | s |  | `day_type=2` |
-| p50 speed kmh | 22.793236 | km/h |  | `day_type=2` |
-| mean samples | 7.128829 | mẫu |  | `day_type=2` |
-| Số ô | 3,330 | ô |  | `day_type=2` |
-| mean p50 sec | 109.45079 | s |  | `day_type=2` |
-| p50 speed kmh | 23.059018 | km/h |  | `day_type=2` |
-| mean samples | 7.009009 | mẫu |  | `day_type=2` |
-| Số ô | 3,330 | ô |  | `day_type=2` |
-| mean p50 sec | 111.316027 | s |  | `day_type=2` |
-| p50 speed kmh | 22.931359 | km/h |  | `day_type=2` |
-| mean samples | 7.194895 | mẫu |  | `day_type=2` |
-| Số ô | 3,330 | ô |  | `day_type=2` |
-| mean p50 sec | 115.785429 | s |  | `day_type=2` |
-| p50 speed kmh | 22.242425 | km/h |  | `day_type=2` |
-| mean samples | 7.140541 | mẫu |  | `day_type=2` |
-| Số ô | 3,330 | ô |  | `day_type=2` |
-| mean p50 sec | 122.155162 | s |  | `day_type=2` |
-| p50 speed kmh | 21.55932 | km/h |  | `day_type=2` |
-| mean samples | 6.918619 | mẫu |  | `day_type=2` |
-| Số ô | 3,330 | ô |  | `day_type=2` |
-| mean p50 sec | 128.739634 | s |  | `day_type=2` |
-| p50 speed kmh | 20.89657 | km/h |  | `day_type=2` |
-| mean samples | 7.008108 | mẫu |  | `day_type=2` |
-| Số ô | 3,330 | ô |  | `day_type=2` |
-| mean p50 sec | 131.340219 | s |  | `day_type=2` |
-| p50 speed kmh | 20.612375 | km/h |  | `day_type=2` |
-| mean samples | 7.114414 | mẫu |  | `day_type=2` |
-| Số ô | 3,330 | ô |  | `day_type=2` |
-| mean p50 sec | 125.963276 | s |  | `day_type=2` |
-| p50 speed kmh | 21.060672 | km/h |  | `day_type=2` |
-| mean samples | 7.04024 | mẫu |  | `day_type=2` |
-| Số ô | 3,330 | ô |  | `day_type=2` |
-| mean p50 sec | 118.95852 | s |  | `day_type=2` |
-| p50 speed kmh | 21.772946 | km/h |  | `day_type=2` |
-| mean samples | 6.890991 | mẫu |  | `day_type=2` |
-| Số ô | 3,330 | ô |  | `day_type=2` |
-| mean p50 sec | 114.821429 | s |  | `day_type=2` |
-| p50 speed kmh | 22.226187 | km/h |  | `day_type=2` |
-| mean samples | 6.558859 | mẫu |  | `day_type=2` |
-
-*… còn 4 claim nữa (đã lược để đọc); xem đủ trong `nhan-dinh.json`.*
-
-#### `baseline-quality.csv`
-
-*Census chất lượng baseline theo tier* — bảng agg_segment_travel_times
-
-- Nhóm: `baseline-20261127` · Nguồn: serving_bus_system.db (build 27/11)
-- Đo lúc: 2026-11-29 · Độ tươi: **reference** · Trích được: có
-- Lưu ý: Build 27/11 → tham chiếu
-
-| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
-|---|---:|---|---:|---|
-| Số ô | 106,561 | ô |  | `quality_tier=0` |
-| mean samples | 13.741829 | mẫu |  | `quality_tier=0` |
-| mean p50 sec | 123.182739 | s |  | `quality_tier=0` |
-| mean speed kmh | 21.730616 | km/h |  | `quality_tier=0` |
-| Số ô | 39,077 | ô |  | `quality_tier=1` |
-| mean samples | 4.643883 | mẫu |  | `quality_tier=1` |
-| mean p50 sec | 115.530138 | s |  | `quality_tier=1` |
-| mean speed kmh | 25.395831 | km/h |  | `quality_tier=1` |
-| Số ô | 21,234 | ô |  | `quality_tier=2` |
-| mean samples | 1.162334 | mẫu |  | `quality_tier=2` |
-| mean p50 sec | 114.243688 | s |  | `quality_tier=2` |
-| mean speed kmh | 24.952724 | km/h |  | `quality_tier=2` |
-| Số ô | 2,958 | ô |  | `quality_tier=3` |
-| mean samples | 0 | mẫu |  | `quality_tier=3` |
-| mean p50 sec | 96.69931 | s |  | `quality_tier=3` |
-| mean speed kmh | 23.395283 | km/h |  | `quality_tier=3` |
-
-#### `baseline-route-stats.csv`
-
-*Thống kê baseline theo tuyến* — bảng agg_segment_travel_times
-
-- Nhóm: `baseline-20261127` · Nguồn: serving_bus_system.db (build 27/11)
-- Đo lúc: 2026-11-29 · Độ tươi: **reference** · Trích được: có
-- Lưu ý: Build 27/11 → tham chiếu; vận tốc suy luận
-
-| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
-|---|---:|---|---:|---|
-| Số ô | 3,519 | ô |  | `route_code=01` |
-| directions | 2 |  |  | `route_code=01` |
-| segments | 35 |  |  | `route_code=01` |
-| mean p50 sec | 136.923132 | s |  | `route_code=01` |
-| p50 speed kmh | 17.257981 | km/h |  | `route_code=01` |
-| Số ô | 3,468 | ô |  | `route_code=02` |
-| directions | 2 |  |  | `route_code=02` |
-| segments | 35 |  |  | `route_code=02` |
-| mean p50 sec | 109.533486 | s |  | `route_code=02` |
-| p50 speed kmh | 17.154077 | km/h |  | `route_code=02` |
-| Số ô | 3,417 | ô |  | `route_code=05` |
-| directions | 2 |  |  | `route_code=05` |
-| segments | 35 |  |  | `route_code=05` |
-| mean p50 sec | 133.625241 | s |  | `route_code=05` |
-| p50 speed kmh | 17.433782 | km/h |  | `route_code=05` |
-| Số ô | 1,989 | ô |  | `route_code=07` |
-| directions | 2 |  |  | `route_code=07` |
-| segments | 22 |  |  | `route_code=07` |
-| mean p50 sec | 171.559884 | s |  | `route_code=07` |
-| p50 speed kmh | 30.439571 | km/h |  | `route_code=07` |
-| Số ô | 3,366 | ô |  | `route_code=08A` |
-| directions | 2 |  |  | `route_code=08A` |
-| segments | 35 |  |  | `route_code=08A` |
-| mean p50 sec | 103.910713 | s |  | `route_code=08A` |
-| p50 speed kmh | 20.188707 | km/h |  | `route_code=08A` |
-| Số ô | 6,579 | ô |  | `route_code=101A` |
-| directions | 2 |  |  | `route_code=101A` |
-| segments | 66 |  |  | `route_code=101A` |
-| mean p50 sec | 98.40725 | s |  | `route_code=101A` |
-| p50 speed kmh | 30.232296 | km/h |  | `route_code=101A` |
-| Số ô | 3,723 | ô |  | `route_code=105` |
-| directions | 2 |  |  | `route_code=105` |
-| segments | 38 |  |  | `route_code=105` |
-| mean p50 sec | 110.84437 | s |  | `route_code=105` |
-| p50 speed kmh | 18.612678 | km/h |  | `route_code=105` |
-| Số ô | 5,355 | ô |  | `route_code=107` |
-| directions | 2 |  |  | `route_code=107` |
-| segments | 54 |  |  | `route_code=107` |
-| mean p50 sec | 114.411653 | s |  | `route_code=107` |
-| p50 speed kmh | 30.482265 | km/h |  | `route_code=107` |
-| Số ô | 2,652 | ô |  | `route_code=109` |
-| directions | 2 |  |  | `route_code=109` |
-| segments | 30 |  |  | `route_code=109` |
-| mean p50 sec | 113.488081 | s |  | `route_code=109` |
-| p50 speed kmh | 32.774634 | km/h |  | `route_code=109` |
-| Số ô | 2,499 | ô |  | `route_code=11` |
-| directions | 2 |  |  | `route_code=11` |
-| segments | 25 |  |  | `route_code=11` |
-| mean p50 sec | 150.693445 | s |  | `route_code=11` |
-| p50 speed kmh | 19.81165 | km/h |  | `route_code=11` |
-| Số ô | 3,672 | ô |  | `route_code=122` |
-| directions | 2 |  |  | `route_code=122` |
-| segments | 37 |  |  | `route_code=122` |
-| mean p50 sec | 99.588644 | s |  | `route_code=122` |
-| p50 speed kmh | 33.777732 | km/h |  | `route_code=122` |
-| Số ô | 2,142 | ô |  | `route_code=123` |
-| directions | 2 |  |  | `route_code=123` |
-| segments | 21 |  |  | `route_code=123` |
-| mean p50 sec | 132.595075 | s |  | `route_code=123` |
-| p50 speed kmh | 32.00051 | km/h |  | `route_code=123` |
-| Số ô | 1,887 | ô |  | `route_code=13` |
-| directions | 2 |  |  | `route_code=13` |
-| segments | 19 |  |  | `route_code=13` |
-| mean p50 sec | 139.892146 | s |  | `route_code=13` |
-| p50 speed kmh | 19.653362 | km/h |  | `route_code=13` |
-| Số ô | 2,856 | ô |  | `route_code=146` |
-| directions | 2 |  |  | `route_code=146` |
-| segments | 30 |  |  | `route_code=146` |
-| mean p50 sec | 141.943452 | s |  | `route_code=146` |
-| p50 speed kmh | 25.120342 | km/h |  | `route_code=146` |
-| Số ô | 4,029 | ô |  | `route_code=17` |
-| directions | 2 |  |  | `route_code=17` |
-| segments | 40 |  |  | `route_code=17` |
-| mean p50 sec | 117.970581 | s |  | `route_code=17` |
-| p50 speed kmh | 27.053545 | km/h |  | `route_code=17` |
-| Số ô | 4,335 | ô |  | `route_code=19` |
-| directions | 2 |  |  | `route_code=19` |
-| segments | 45 |  |  | `route_code=19` |
-| mean p50 sec | 113.901633 | s |  | `route_code=19` |
-| p50 speed kmh | 20.359503 | km/h |  | `route_code=19` |
-| Số ô | 3,009 | ô |  | `route_code=21A` |
-| directions | 2 |  |  | `route_code=21A` |
-| segments | 32 |  |  | `route_code=21A` |
-| mean p50 sec | 104.101349 | s |  | `route_code=21A` |
-| p50 speed kmh | 18.904166 | km/h |  | `route_code=21A` |
-| Số ô | 3,570 | ô |  | `route_code=22A` |
-| directions | 2 |  |  | `route_code=22A` |
-| segments | 35 |  |  | `route_code=22A` |
-| mean p50 sec | 132.759406 | s |  | `route_code=22A` |
-| p50 speed kmh | 18.318837 | km/h |  | `route_code=22A` |
-| Số ô | 2,907 | ô |  | `route_code=26` |
-| directions | 2 |  |  | `route_code=26` |
-| segments | 29 |  |  | `route_code=26` |
-| mean p50 sec | 134.920038 | s |  | `route_code=26` |
-| p50 speed kmh | 15.727849 | km/h |  | `route_code=26` |
-| Số ô | 4,131 | ô |  | `route_code=27` |
-| directions | 2 |  |  | `route_code=27` |
-| segments | 43 |  |  | `route_code=27` |
-| mean p50 sec | 101.640458 | s |  | `route_code=27` |
-| p50 speed kmh | 19.570681 | km/h |  | `route_code=27` |
-| Số ô | 3,519 | ô |  | `route_code=28` |
-| directions | 2 |  |  | `route_code=28` |
-| segments | 39 |  |  | `route_code=28` |
-| mean p50 sec | 124.789821 | s |  | `route_code=28` |
-| p50 speed kmh | 19.272285 | km/h |  | `route_code=28` |
-| Số ô | 2,958 | ô |  | `route_code=32` |
-| directions | 2 |  |  | `route_code=32` |
-| segments | 30 |  |  | `route_code=32` |
-| mean p50 sec | 122.632032 | s |  | `route_code=32` |
-| p50 speed kmh | 18.823765 | km/h |  | `route_code=32` |
-| Số ô | 2,448 | ô |  | `route_code=34` |
-| directions | 2 |  |  | `route_code=34` |
-| segments | 25 |  |  | `route_code=34` |
-| mean p50 sec | 147.503558 | s |  | `route_code=34` |
-| p50 speed kmh | 16.63185 | km/h |  | `route_code=34` |
-| Số ô | 3,162 | ô |  | `route_code=35A` |
-| directions | 2 |  |  | `route_code=35A` |
-| segments | 31 |  |  | `route_code=35A` |
-| mean p50 sec | 110.846553 | s |  | `route_code=35A` |
-| p50 speed kmh | 18.645252 | km/h |  | `route_code=35A` |
-| Số ô | 3,570 | ô |  | `route_code=37` |
-| directions | 2 |  |  | `route_code=37` |
-| segments | 37 |  |  | `route_code=37` |
-| mean p50 sec | 122.928832 | s |  | `route_code=37` |
-| p50 speed kmh | 20.044597 | km/h |  | `route_code=37` |
-| Số ô | 3,723 | ô |  | `route_code=38` |
-| directions | 2 |  |  | `route_code=38` |
-| segments | 38 |  |  | `route_code=38` |
-| mean p50 sec | 122.408388 | s |  | `route_code=38` |
-| p50 speed kmh | 17.915914 | km/h |  | `route_code=38` |
-| Số ô | 4,335 | ô |  | `route_code=39` |
-| directions | 2 |  |  | `route_code=39` |
-| segments | 44 |  |  | `route_code=39` |
-| mean p50 sec | 109.544404 | s |  | `route_code=39` |
-| p50 speed kmh | 19.614677 | km/h |  | `route_code=39` |
-| Số ô | 3,009 | ô |  | `route_code=40` |
-| directions | 2 |  |  | `route_code=40` |
-| segments | 30 |  |  | `route_code=40` |
-| mean p50 sec | 131.574716 | s |  | `route_code=40` |
-| p50 speed kmh | 24.808433 | km/h |  | `route_code=40` |
-| Số ô | 3,978 | ô |  | `route_code=42` |
-| directions | 2 |  |  | `route_code=42` |
-| segments | 40 |  |  | `route_code=42` |
-| mean p50 sec | 126.601011 | s |  | `route_code=42` |
-| p50 speed kmh | 20.710982 | km/h |  | `route_code=42` |
-| Số ô | 3,111 | ô |  | `route_code=43` |
-| directions | 2 |  |  | `route_code=43` |
-| segments | 31 |  |  | `route_code=43` |
-| mean p50 sec | 143.181723 | s |  | `route_code=43` |
-| p50 speed kmh | 20.646084 | km/h |  | `route_code=43` |
-| Số ô | 3,876 | ô |  | `route_code=48` |
-| directions | 2 |  |  | `route_code=48` |
-| segments | 39 |  |  | `route_code=48` |
-| mean p50 sec | 113.796556 | s |  | `route_code=48` |
-| p50 speed kmh | 23.903855 | km/h |  | `route_code=48` |
-| Số ô | 3,570 | ô |  | `route_code=51` |
-| directions | 2 |  |  | `route_code=51` |
-| segments | 37 |  |  | `route_code=51` |
-| mean p50 sec | 130.374678 | s |  | `route_code=51` |
-| p50 speed kmh | 19.744116 | km/h |  | `route_code=51` |
-| Số ô | 3,825 | ô |  | `route_code=56B` |
-| directions | 2 |  |  | `route_code=56B` |
-| segments | 38 |  |  | `route_code=56B` |
-| mean p50 sec | 99.904437 | s |  | `route_code=56B` |
-| p50 speed kmh | 29.857601 | km/h |  | `route_code=56B` |
-| Số ô | 4,845 | ô |  | `route_code=61` |
-| directions | 2 |  |  | `route_code=61` |
-| segments | 48 |  |  | `route_code=61` |
-| mean p50 sec | 102.454305 | s |  | `route_code=61` |
-| p50 speed kmh | 29.923345 | km/h |  | `route_code=61` |
-| Số ô | 4,284 | ô |  | `route_code=64` |
-| directions | 2 |  |  | `route_code=64` |
-| segments | 42 |  |  | `route_code=64` |
-| mean p50 sec | 118.188992 | s |  | `route_code=64` |
-| p50 speed kmh | 30.367023 | km/h |  | `route_code=64` |
-| Số ô | 5,661 | ô |  | `route_code=67` |
-| directions | 2 |  |  | `route_code=67` |
-| segments | 57 |  |  | `route_code=67` |
-| mean p50 sec | 90.955087 | s |  | `route_code=67` |
-| p50 speed kmh | 27.402212 | km/h |  | `route_code=67` |
-| Số ô | 1,989 | ô |  | `route_code=90` |
-| directions | 2 |  |  | `route_code=90` |
-| segments | 22 |  |  | `route_code=90` |
-| mean p50 sec | 171.23004 | s |  | `route_code=90` |
-| p50 speed kmh | 20.957967 | km/h |  | `route_code=90` |
-| Số ô | 6,018 | ô |  | `route_code=92` |
-| directions | 2 |  |  | `route_code=92` |
-| segments | 59 |  |  | `route_code=92` |
-| mean p50 sec | 94.050861 | s |  | `route_code=92` |
-| p50 speed kmh | 29.000506 | km/h |  | `route_code=92` |
-| Số ô | 2,805 | ô |  | `route_code=99` |
-| directions | 2 |  |  | `route_code=99` |
-| segments | 28 |  |  | `route_code=99` |
-| mean p50 sec | 120.359137 | s |  | `route_code=99` |
-| p50 speed kmh | 17.677384 | km/h |  | `route_code=99` |
-| Số ô | 2,040 | ô |  | `route_code=BRT01` |
-| directions | 2 |  |  | `route_code=BRT01` |
-| segments | 20 |  |  | `route_code=BRT01` |
-| mean p50 sec | 103.573892 | s |  | `route_code=BRT01` |
-| p50 speed kmh | 22.628358 | km/h |  | `route_code=BRT01` |
-
-*… còn 40 claim nữa (đã lược để đọc); xem đủ trong `nhan-dinh.json`.*
-
-#### `baseline-slowest.csv`
-
-*30 ô baseline chậm nhất* — bảng agg_segment_travel_times
-
-- Nhóm: `baseline-20261127` · Nguồn: serving_bus_system.db (build 27/11)
-- Đo lúc: 2026-11-29 · Độ tươi: **reference** · Trích được: có
-- Lưu ý: Top 30 theo tt_p50; build 27/11 → tham chiếu
-
-| Nhãn | Giá trị | Đơn vị | n | Đường dẫn |
-|---|---:|---|---:|---|
-| segment length m | 19151.4 | m |  | `route_code=E10` |
-| tt p50 sec | 2304.91 | s |  | `route_code=E10` |
-| speed kmh | 29.912248 | km/h |  | `route_code=E10` |
-| segment length m | 4953.2 | m |  | `route_code=E03` |
-| tt p50 sec | 2257.31 | s |  | `route_code=E03` |
-| speed kmh | 7.899456 | km/h |  | `route_code=E03` |
-| segment length m | 19151.4 | m |  | `route_code=E10` |
-| tt p50 sec | 2165.18 | s |  | `route_code=E10` |
-| speed kmh | 31.842637 | km/h |  | `route_code=E10` |
-| segment length m | 5020.3 | m |  | `route_code=E04` |
-| tt p50 sec | 2084.16 | s |  | `route_code=E04` |
-| speed kmh | 8.671637 | km/h |  | `route_code=E04` |
-| segment length m | 5020.3 | m |  | `route_code=E04` |
-| tt p50 sec | 2084.16 | s |  | `route_code=E04` |
-| speed kmh | 8.671637 | km/h |  | `route_code=E04` |
-| segment length m | 19151.4 | m |  | `route_code=E10` |
-| tt p50 sec | 2042.97 | s |  | `route_code=E10` |
-| speed kmh | 33.747456 | km/h |  | `route_code=E10` |
-| segment length m | 5020.3 | m |  | `route_code=E04` |
-| tt p50 sec | 2039.41 | s |  | `route_code=E04` |
-| speed kmh | 8.861916 | km/h |  | `route_code=E04` |
-| segment length m | 5020.3 | m |  | `route_code=E04` |
-| tt p50 sec | 2011.83 | s |  | `route_code=E04` |
-| speed kmh | 8.983403 | km/h |  | `route_code=E04` |
-| segment length m | 11959.9 | m |  | `route_code=90` |
-| tt p50 sec | 1993.68 | s |  | `route_code=90` |
-| speed kmh | 21.596064 | km/h |  | `route_code=90` |
-| segment length m | 4953.2 | m |  | `route_code=E03` |
-| tt p50 sec | 1978.5 | s |  | `route_code=E03` |
-| speed kmh | 9.012646 | km/h |  | `route_code=E03` |
-| segment length m | 19151.4 | m |  | `route_code=E10` |
-| tt p50 sec | 1971.89 | s |  | `route_code=E10` |
-| speed kmh | 34.963938 | km/h |  | `route_code=E10` |
-| segment length m | 5020.3 | m |  | `route_code=E04` |
-| tt p50 sec | 1924.83 | s |  | `route_code=E04` |
-| speed kmh | 9.389442 | km/h |  | `route_code=E04` |
-| segment length m | 4,854 | m |  | `route_code=61` |
-| tt p50 sec | 1905.04 | s |  | `route_code=61` |
-| speed kmh | 9.172721 | km/h |  | `route_code=61` |
-| segment length m | 5074.2 | m |  | `route_code=40` |
-| tt p50 sec | 1900.31 | s |  | `route_code=40` |
-| speed kmh | 9.612705 | km/h |  | `route_code=40` |
-| segment length m | 5074.2 | m |  | `route_code=40` |
-| tt p50 sec | 1886.95 | s |  | `route_code=40` |
-| speed kmh | 9.680765 | km/h |  | `route_code=40` |
-| segment length m | 11959.9 | m |  | `route_code=90` |
-| tt p50 sec | 1880.65 | s |  | `route_code=90` |
-| speed kmh | 22.894021 | km/h |  | `route_code=90` |
-| segment length m | 5074.2 | m |  | `route_code=40` |
-| tt p50 sec | 1848.88 | s |  | `route_code=40` |
-| speed kmh | 9.8801 | km/h |  | `route_code=40` |
-| segment length m | 5820.5 | m |  | `route_code=51` |
-| tt p50 sec | 1848.12 | s |  | `route_code=51` |
-| speed kmh | 11.3379 | km/h |  | `route_code=51` |
-| segment length m | 5820.5 | m |  | `route_code=51` |
-| tt p50 sec | 1844.18 | s |  | `route_code=51` |
-| speed kmh | 11.362123 | km/h |  | `route_code=51` |
-| segment length m | 5820.5 | m |  | `route_code=51` |
-| tt p50 sec | 1823.53 | s |  | `route_code=51` |
-| speed kmh | 11.49079 | km/h |  | `route_code=51` |
-| segment length m | 4953.2 | m |  | `route_code=E03` |
-| tt p50 sec | 1822.39 | s |  | `route_code=E03` |
-| speed kmh | 9.784689 | km/h |  | `route_code=E03` |
-| segment length m | 5074.2 | m |  | `route_code=40` |
-| tt p50 sec | 1814.85 | s |  | `route_code=40` |
-| speed kmh | 10.065361 | km/h |  | `route_code=40` |
-| segment length m | 4953.2 | m |  | `route_code=E03` |
-| tt p50 sec | 1809.13 | s |  | `route_code=E03` |
-| speed kmh | 9.856406 | km/h |  | `route_code=E03` |
-| segment length m | 5820.5 | m |  | `route_code=51` |
-| tt p50 sec | 1794.82 | s |  | `route_code=51` |
-| speed kmh | 11.674597 | km/h |  | `route_code=51` |
-| segment length m | 5820.5 | m |  | `route_code=51` |
-| tt p50 sec | 1794.82 | s |  | `route_code=51` |
-| speed kmh | 11.674597 | km/h |  | `route_code=51` |
-| segment length m | 4953.2 | m |  | `route_code=E03` |
-| tt p50 sec | 1780.7 | s |  | `route_code=E03` |
-| speed kmh | 10.01377 | km/h |  | `route_code=E03` |
-| segment length m | 4953.2 | m |  | `route_code=E03` |
-| tt p50 sec | 1752.26 | s |  | `route_code=E03` |
-| speed kmh | 10.176298 | km/h |  | `route_code=E03` |
-| segment length m | 4957.1 | m |  | `route_code=E01` |
-| tt p50 sec | 1740.74 | s |  | `route_code=E01` |
-| speed kmh | 10.251709 | km/h |  | `route_code=E01` |
-| segment length m | 5074.2 | m |  | `route_code=40` |
-| tt p50 sec | 1737.02 | s |  | `route_code=40` |
-| speed kmh | 10.516356 | km/h |  | `route_code=40` |
-| segment length m | 4953.2 | m |  | `route_code=E03` |
-| tt p50 sec | 1733.2 | s |  | `route_code=E03` |
-| speed kmh | 10.288207 | km/h |  | `route_code=E03` |
-
 ## 3. Danh mục artifact
 
 | Artifact | Là gì | Độ tươi | Citable | Claim | Nhóm | Nguồn |
 |---|---|---|---|---:|---|---|
-| `baseline-profile.csv` | Hồ sơ baseline theo giờ/ngày | reference | có | 204 | baseline-20261127 | serving_bus_system.db (build 27/11) |
-| `baseline-quality.csv` | Census chất lượng baseline theo tier | reference | có | 16 | baseline-20261127 | serving_bus_system.db (build 27/11) |
-| `baseline-route-stats.csv` | Thống kê baseline theo tuyến | reference | có | 240 | baseline-20261127 | serving_bus_system.db (build 27/11) |
-| `baseline-route-tier.csv` | Ô baseline theo tuyến/chiều/quality tier | reference | có | 566 | baseline-20261127 | serving_bus_system.db (build 27/11) |
-| `baseline-slowest.csv` | 30 ô baseline chậm nhất | reference | có | 90 | baseline-20261127 | serving_bus_system.db (build 27/11) |
-| `baseline-summary.json` | Tổng hợp baseline | reference | có | 13 | baseline-20261127 | serving_bus_system.db (build 27/11) |
+| `baseline-profile.csv` | Hồ sơ baseline theo giờ/ngày (truy vấn 29/11) | fresh | có | 204 | baseline-20261129 | collect_baseline.py (truy vấn SQLite ngày 29/11) |
+| `baseline-quality.csv` | Census chất lượng baseline theo tier (truy vấn 29/11) | fresh | có | 16 | baseline-20261129 | collect_baseline.py (truy vấn SQLite ngày 29/11) |
+| `baseline-route-stats.csv` | Thống kê baseline theo tuyến (truy vấn 29/11) | fresh | có | 240 | baseline-20261129 | collect_baseline.py (truy vấn SQLite ngày 29/11) |
+| `baseline-route-tier.csv` | Ô baseline theo tuyến/chiều/quality tier | fresh | có | 566 | baseline-20261129 | collect_inventory.py (truy vấn SQLite ngày 29/11) |
+| `baseline-slowest.csv` | 30 ô baseline chậm nhất (truy vấn 29/11) | fresh | có | 90 | baseline-20261129 | collect_baseline.py (truy vấn SQLite ngày 29/11) |
+| `baseline-summary.json` | Tổng hợp baseline (truy vấn 29/11) | fresh | có | 13 | baseline-20261129 | collect_baseline.py (truy vấn SQLite ngày 29/11) |
 | `batch-stage-timing.csv` | Wall-time từng stage (bảng) | fresh | có | 8 | batch-20261129 | collect_batch_stages.py |
 | `batch-stage-timing.json` | Wall-time từng stage pipeline lịch sử | fresh | có | 20 | batch-20261129 | collect_batch_stages.py (bấm giờ hàm stage, không sửa source) |
 | `catalog-health.csv` | Sức khỏe danh mục | fresh | có | 8 | infra-20261129 | data/metadata/daily_catalog_health.json |
 | `cluster-summary.json` | Cấu hình cụm | fresh | có | 3 | infra-20261129 | data/metadata/hust_cluster_config.json |
-| `hdfs-run-20261129.json` | Lần chạy Silver toàn cụm trên HDFS (đo 29/11) | fresh | có | 27 | hdfs-20261129 | collect_hdfs_run.py (Spark trên Docker HDFS+Spark) |
+| `hdfs-run-20261129.json` | Lần chạy Silver toàn cụm trên HDFS (đo 29/11) | fresh | có | 30 | hdfs-20261129 | collect_hdfs_run.py (Spark trên Docker HDFS+Spark) |
 | `live/session_20261129/live-eval-crosstabs.json` | Cắt lát phiên live: nguồn dự báo, mốc trạm theo hai điều kiện lọc, cách dựng nhãn | fresh | có | 52 | live-20261129 | collect_live_crosstabs.py (từ live-eval.csv / live-arrivals.csv) |
 | `live/session_20261129/live-summary.json` | Tổng hợp phiên live 29/11 | fresh | có | 230 | live-20261129 | collect_live_session.py reconcile |
 | `live/session_20261129/progress.json` | Tiến độ cuối phiên live | fresh | không | 6 | live-20261129 | collect_live_session.py (progress) |
 | `live/session_20261129/session.json` | Cấu hình phiên live 29/11 | fresh | có | 5 | live-20261129 | collect_live_session.py run |
-| `model-importance.csv` | Độ quan trọng feature | reference | có | 80 | model-v3-manifest | causal_eta_v3/model.json |
-| `model-profile.json` | Hồ sơ mô hình v3 | reference | có | 11 | model-v3-manifest | causal_eta_v3/model.json + manifest |
+| `model-importance.csv` | Độ quan trọng feature (mô tả phương pháp) | reference | có | 80 | model-v3-config | causal_eta_v3/model.json (đọc 29/11) |
+| `model-profile.json` | Cấu hình mô hình v3 (mô tả phương pháp) | reference | có | 11 | model-v3-config | causal_eta_v3/model.json + manifest (đọc 29/11) |
 | `online-latency-summary.json` | Phân bố độ trễ gọi ETA | fresh | có | 16 | online-latency-20261129 | collect_latency.py |
 | `online-latency.csv` | Độ trễ 96 lần gọi get_station_eta | fresh | có | 192 | online-latency-20261129 | collect_latency.py |
 | `parquet-partition-timing.csv` | Thời gian lọc theo phân vùng | fresh | có | 10 | lakehouse-20261129 | collect_parquet_stats.py |

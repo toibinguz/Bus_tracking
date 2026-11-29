@@ -29,9 +29,9 @@ SELECT COUNT(*) FROM canonical_station_master;
 SELECT COUNT(*), COUNT(DISTINCT route_code) FROM agg_segment_travel_times;
 ~~~
 
-Đối với ETA, đọc `data/models/causal_eta_v3/manifest.json`, lấy các trường `evaluation.overall.{baseline,model}.{rows,mae,median_ae,p90_ae}`. Manifest ghi phạm vi 22/10–19/11/2026, bắt đầu phần đánh giá từ 13/11 và dùng phần này cho early stopping. Khi chú thích hình, gọi đúng là **kết quả trên tập đánh giá đã dùng để chọn vòng huấn luyện**. Không cộng số dòng validation và test của lần chạy này. File `reference_eval.json` có trường reference_model trỏ tới v1, cần giữ riêng khi lập bảng v3.
+Đối với ETA, đọc kết quả **tái đo 29/11** từ `so-lieu/test-full-cohort-summary.json` (toàn bộ mốc trạm 1–66) và `so-lieu/test-error-slices-summary.json` (bốn mốc chính xác 1/2/5/10). Manifest `data/models/causal_eta_v3/manifest.json` chỉ dùng để biết **cấu hình/early stopping** (mô tả phương pháp), **không** lấy MAE từ đó. Manifest ghi phạm vi 22/10–19/11/2026, bắt đầu phần đánh giá từ 13/11 và dùng phần này cho early stopping — nên khi chú thích hình phải gọi đúng là **tập đánh giá in-sample theo lựa chọn vòng**. File `reference_eval.json` có trường reference_model trỏ tới v1, cần giữ riêng khi lập bảng v3.
 
-> **Quy tắc ngày:** bốn chỉ số ETA ở bảng trên đọc từ `manifest.json` **sinh 27/11/2026** — là *phép đo do chương trình tạo trước ngày thu 29/11*, nên khi trình bày phải ghi rõ **tham chiếu**. Bản **tái đo ngày 29/11** trên cùng tập test (bốn mốc trạm chính xác, 1.763.305 dòng) nằm ở `so-lieu/test-exact-hops.csv` và `so-lieu/test-error-slices-summary.json`: MAE model **77,89s** so baseline **100,33s**, MdAE 42,22/61,22s, P90 178,00/217,30s. Hai bộ số có **tập mẫu khác nhau** (manifest phủ mọi dòng dự báo; bản tái đo chỉ gồm bốn mốc trạm) nên chỉ so trong nội bộ từng bộ, không trộn.
+> **Quy tắc ngày:** bốn chỉ số ETA ở bảng trên lấy từ **bản tái đo 29/11** (`test-full-cohort-summary.json` / `test-error-slices-summary.json`), **không** đọc MAE từ manifest 27/11. Số manifest là phép đo trước ngày thu, **không dùng**, kể cả để đối chiếu xu hướng. Bản **tái đo ngày 29/11** trên bốn mốc trạm chính xác (1.763.305 dòng): MAE model **77,89s** so baseline **100,33s**, MdAE 42,22/61,22s, P90 178,00/217,30s; trên toàn bộ mốc trạm: MAE **138,539s** so **178,972s**.
 
 ## 3. Phân công và thứ tự thực hiện
 

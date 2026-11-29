@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import platform
+from datetime import datetime, timezone
 import pandas as pd
 from xgboost import XGBRegressor
 
@@ -29,6 +30,7 @@ counts=booster.get_score(importance_type="weight")
 gains=booster.get_score(importance_type="gain")
 pd.DataFrame([dict(feature=f,splits=counts.get(f,0),mean_gain=gains.get(f,0)) for f in manifest["features"]]).sort_values("mean_gain",ascending=False).to_csv(out/"model-importance.csv",index=False)
 (out/"model-profile.json").write_text(json.dumps(dict(model_sha256=manifest["hashes"]["model"],file_bytes=model_path.stat().st_size,
+    read_at=datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
     serialized_xgboost_version=data["version"],objective=learner["objective"]["name"],
     observed_max_depth=max(depths),trees=len(trees),total_nodes=sum(len(t["left_children"]) for t in trees),
     features=len(manifest["features"]),best_iteration=manifest["best_iteration"],

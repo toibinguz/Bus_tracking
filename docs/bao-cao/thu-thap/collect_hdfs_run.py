@@ -17,6 +17,7 @@ Outputs: `hdfs-run-20261129.json` (curated summary) and `hdfs-run-20261129.log`
 import json
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -86,26 +87,31 @@ def main():
     # per-category reject counts from the report's own accounting.
     bus_reject = n.get("bus_reject", r["raw_bus_rows"] - r["unique_bus_events"] - r["duplicate_bus_observations"])
     incident_reject = n.get("incidents_reject", r["raw_incident_rows"] - r["incident_observations"])
+    # `published_at` is when the snapshot was actually built. `verified_at` is this
+    # collection. On the noop branch the executor settings below are only what *this*
+    # invocation requested, not what the original build used, so they stay separate.
     summary = {
-        "measured_at": "2026-11-29",
+        "measured_at": r["published_at"][:10],
+        "snapshot_built_at_utc": r["published_at"],
+        "verified_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "reused_publication": bool(r.get("noop")),
         "scope": "raw_data/2026-11-19 (bus + incidents)",
         "dataset": plan["dataset"],
         "revision": plan["revision"],
         "reference_uri": reference_uri,
         "snapshot_id": r["snapshot_id"],
-        "published_at": r["published_at"],
-        "reused_publication": bool(r.get("noop")),
         "command": 'docker compose -f docker-compose.hdfs.yml exec -T spark-master bash -lc "' + inner + '"',
         "input_batches": len(batch_ids),
         "input_bytes": sum(m["bytes"] for m in r["source_manifests"]),
         "bus_batches": sum(m["category"] == "bus" for m in r["source_manifests"]),
         "incident_batches": sum(m["category"] == "incidents" for m in r["source_manifests"]),
         "raw_bus_rows": r["raw_bus_rows"],
-        "unique_bus_events": r["unique_bus_events"],
+        "rejected_at_input": bus_reject,
         "duplicate_bus_observations": r["duplicate_bus_observations"],
-        "accepted_bus_rows": r["accepted_bus_rows"],
+        "unique_bus_events": r["unique_bus_events"],
+        "rejected_during_processing": r["rejected_rows"] - bus_reject,
         "rejected_bus_rows": r["rejected_rows"],
-        "bus_reject_input": bus_reject,
+        "accepted_bus_rows": r["accepted_bus_rows"],
         "raw_incident_rows": r["raw_incident_rows"],
         "incident_observations": r["incident_observations"],
         "duplicate_incident_observations": r["duplicate_incident_observations"],
@@ -116,10 +122,14 @@ def main():
         "peak_worker_rss_kib": exec_["peak_worker_rss_kib"],
         "executor_hosts": exec_["executor_hosts"],
         "executor_host_count": len(exec_["executor_hosts"]),
-        "executor_cores": EXECUTOR_CORES,
-        "executor_memory_mib": EXECUTOR_MEMORY_MIB,
-        "max_cores": MAX_CORES,
         "spark_partitions": exec_["partitions"],
+        "requested_config": {
+            "driver_memory_mib": 512,
+            "executor_cores": EXECUTOR_CORES,
+            "executor_memory_mib": EXECUTOR_MEMORY_MIB,
+            "max_cores": MAX_CORES,
+            "partitions": PARTITIONS,
+        },
         "verified_batches": exec_["verified_batches"],
         "verified_raw_bytes": exec_["verified_raw_bytes"],
         "elapsed_seconds": exec_["elapsed_seconds"],

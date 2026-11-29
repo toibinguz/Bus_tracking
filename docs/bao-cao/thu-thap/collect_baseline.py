@@ -5,6 +5,7 @@ quality-tier census, an hour-of-day profile, a per-route census and the slowest
 segments. Read-only; no network.
 """
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -51,6 +52,8 @@ def main():
     ].to_csv(OUT / "baseline-slowest.csv", index=False)
 
     summary = dict(
+        queried_at=datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
+        db_built_at="2026-11-27",
         cells=len(df), routes=int(df.route_code.nunique()),
         day_types=sorted(df.day_type.unique().tolist()),
         hour_slots=[int(df.hour_slot.min()), int(df.hour_slot.max())],
