@@ -8,7 +8,7 @@ Batch Layer biến dữ liệu thô của nhiều ngày thành các sản phẩm
 
 **Đẩy lên kho trung chuyển.** Các lô được đẩy lên Hugging Face qua Commit API bằng thư viện chuẩn. Mỗi lần đẩy mã hóa nội dung tệp dạng base64 và gửi kèm bản ghi header mô tả lô. Kho trung chuyển đóng vai "hộp thư" giữa môi trường thu thập (chạy trên runner hoặc thiết bị biên) và môi trường xử lý (HDFS/Spark): nó không phải nơi phân tích mà là nơi bảo toàn nguyên vẹn lô thô để bước nhập có thể đọc lại nhiều lần. Cùng cơ chế này cũng đẩy một snapshot sự cố mới nhất sang phía Speed Layer mà không tốn thêm lời gọi TomTom.
 
-**Nhập vào HDFS Bronze.** Bước nhập không tin tưởng tên tệp mà kiểm tra cấu trúc đường dẫn: phải có dạng `raw_data/<YYYY-MM-DD>/<category>/<*.jsonl>` với `category` thuộc {bus, incidents, traffic}, và `revision` phải là một commit 40 ký tự hex đã ghim. Từ nội dung lô, hệ thống tính `content_sha256`, rồi dựng định danh lô:
+**Nhập vào HDFS Bronze.** Bước nhập không tin tưởng tên tệp mà kiểm tra cấu trúc đường dẫn: phải có dạng `raw_data/<YYYY-MM-DD>/<category>/<*.jsonl>` với `category` thuộc {bus, incidents}, và `revision` phải là một commit 40 ký tự hex đã ghim. Từ nội dung lô, hệ thống tính `content_sha256`, rồi dựng định danh lô:
 
 ```
 identity = {dataset, path, content_sha256}
@@ -36,7 +36,7 @@ flowchart TB
   S --> G["Nhóm phiên xe (gap > 300s, không cắt nửa đêm)"]
   G --> P["Chiếu 1D Frenet / RouteHMM (cpp_project_route_full)"]
   P --> F["Lọc ngưỡng: 35m cross-track, 20m jitter, 80 km/h, 800m terminal"]
-  F --> Q["Parquet route_code=<code>/dt=<YYYY-MM-DD>/"]
+  F --> Q["Parquet route_code={code}/dt={YYYY-MM-DD}/"]
   NI --> C["Chiếu sự cố lên tim tuyến"]
   C --> R["fact_route_tomtom_incidents (route_code=...)"]
   Q --> OUT["Silver snapshot bất biến (snapshot_id)"]
@@ -116,12 +116,12 @@ Lý do tách tuyệt đối logic khỏi lớp phân phối là **chống lệch
 
 ```mermaid
 flowchart TB
-  CLI["Thin CLI wrapper (hdfs_build_*)"] -->|"spark-submit"| SM["Spark Master 3.5.4 :8080/:7077 · 1024MB"]
-  subgraph NET["Mạng nội bộ hdfs-private (internal)"]
+  CLI["Thin CLI wrapper (hdfs_build_*)"] -->|"spark-submit"| SM
+  subgraph NET["Mạng nội bộ hdfs-private (internal) - mọi cổng :9870 và :8080/:7077 chỉ tồn tại trong mạng này"]
+    SM["Spark Master 3.5.4 :8080/:7077 · 1024MB"]
     NN["NameNode Hadoop 3.3.6 :9870 · 768MB"]
     DN1["DataNode-1 3.3.6 · 512MB"]
     DN2["DataNode-2 3.3.6 · 512MB"]
-    SM
     SW1["Spark Worker-1 3.5.4 · 1152MB"]
     SW2["Spark Worker-2 3.5.4 · 1152MB"]
     NN --- DN1
