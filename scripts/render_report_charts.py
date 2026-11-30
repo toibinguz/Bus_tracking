@@ -99,7 +99,7 @@ def fig_per_route(eval_, out_path):
     ax.set_axisbelow(True)
     ax.set_title(
         f"MAE theo từng tuyến: Gold Baseline → causal_eta_v3\n"
-        f"{n_dec}/48 tuyến đều giảm sai số (sắp xếp theo mức giảm)",
+        f"{n_dec}/48 tuyến đều giảm sai số (sắp xếp theo tỷ lệ giảm %)",
         fontsize=13, fontweight="bold",
     )
     ax.legend(loc="lower right", fontsize=9)

@@ -27,7 +27,7 @@ Bốn thực thể dữ liệu dưới đây tạo thành chuỗi biến đổi 
 - **Lượt qua trạm (crossing)** là thời điểm xe vượt qua một trạm dọc tim tuyến, được suy ra bằng nội suy giữa hai bản tin kẹp quanh vị trí trạm chứ không phải một bản tin thô. Chỉ những crossing nằm trong khoảng kẹp thời gian và khoảng cách hợp lệ mới được chấp nhận; đây là cơ sở để tính thời gian đi từng đoạn và nhãn ETA thực tế.
 - **Mẫu dự báo (feature sample)** là một vector đặc trưng được trích tại thời điểm dự báo, gắn với một trạm đích và một nhãn là ETA thực tế mà xe đã đi tới trạm đó. Mẫu dự báo là đầu vào cho mô hình hiệu chỉnh, và là cầu nối giữa dữ liệu hành trình lịch sử với bài toán dự báo trực tuyến.
 
-Quan hệ giữa bốn thực thể là quan hệ một chiều theo mức độ tổng hợp tăng dần: nhiều bản tin GPS tạo thành một hành trình; một hành trình sinh ra nhiều crossing; các cặp crossing liên tiếp tạo ra thời gian đi đoạn; và mỗi thời điểm dự báo trên hành trình sinh ra một mẫu đặc trưng với nhãn là ETA tới trạm đích. Một bản ghi GPS rút gọn đủ để minh họa vị trí, thời gian thiết bị và thời gian thu nhận:
+Quan hệ giữa bốn thực thể là quan hệ một chiều theo mức độ tổng hợp tăng dần: nhiều bản tin GPS tạo thành một hành trình; một hành trình sinh ra nhiều crossing; các cặp crossing liên tiếp tạo ra thời gian đi đoạn; và mỗi thời điểm dự báo trên hành trình sinh ra một mẫu đặc trưng với nhãn là ETA tới trạm đích. Một bản ghi GPS rút gọn với các trường định danh xe/tuyến, chiều, thời điểm thiết bị, tọa độ, vận tốc và trạng thái chất lượng:
 
 ```json
 {"vehicle_id": 501, "route_id": 2, "route_code": "02", "direction": "go",
@@ -75,8 +75,8 @@ flowchart LR
   TB["GPS TimBus"] -->|"JSONL lô"| HF
   TT["TomTom Incidents"] -->|"JSONL lô"| HF
   HF -->|"nhập lô thô"| BR["HDFS Bronze (/bus-eta/v1/bronze/hf_raw)"]
-  BR -->|"đọc lô"| SV["Batch Silver (route_projected_telemetry)"]
-  SV -->|"chiếu, khử trùng"| GB["Batch Gold Baseline (agg_segment_travel_times)"]
+  BR -->|"khử trùng, chiếu tim tuyến"| SV["Batch Silver (route_projected_telemetry)"]
+  SV -->|"tổng hợp thời gian đi đoạn"| GB["Batch Gold Baseline (agg_segment_travel_times)"]
   SV -->|"trích đặc trưng"| GF["Batch Gold Features (causal_features)"]
   GB -->|"đồng bộ baseline"| SDB["serving_bus_system.db (5 bảng)"]
   GF -->|"huấn luyện"| MD["Mô hình causal_eta_v3"]
@@ -88,6 +88,7 @@ flowchart LR
   MD --> SRV
   SVD -->|"replay 2s"| SRV
   BM -->|"live 5s–15s theo tuyến đang xem"| SRV
+  TB -->|"live 5s (khi có)"| SRV
   SRV -->|"ETA (giây)"| APP["Ứng dụng người dùng"]
 ```
 
