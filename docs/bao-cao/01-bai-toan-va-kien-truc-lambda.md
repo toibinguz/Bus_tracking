@@ -2,58 +2,68 @@
 
 ## 1.1. Mục tiêu và phạm vi ứng dụng
 
-Bài toán trả lời câu hỏi: xe nào đang đến trạm và còn bao lâu nữa thì tới. Với một yêu cầu gồm tuyến, chiều chạy, trạm đích và thời điểm hỏi, hệ thống xác định các xe đang tiến về trạm và ước lượng thời gian đến trạm (ETA). Đầu vào là định danh tuyến (mã tuyến hoặc route_id), chiều đi (`go`/`re`) và thứ tự trạm đích; đầu ra là danh sách xe đang tiếp cận kèm ETA tính bằng giây, khoảng cách còn lại, hướng và nguồn vị trí, sắp xếp theo ETA tăng dần.
+Bài toán cốt lõi là dự báo thời gian xe buýt đến trạm (ETA — estimated time of arrival) theo thời gian thực. Một truy vấn được mô tả bằng bộ ba $(route, direction, station\_order)$ cùng thời điểm hỏi $t_q$; hệ thống phải trả về danh sách các xe đang trên hành trình tiến về trạm đích, mỗi xe kèm ETA tính bằng giây, khoảng cách còn lại tới trạm, hướng di chuyển và nguồn vị trí (BusMap hay TimBus). Kết quả được sắp xếp theo ETA tăng dần để người dùng thấy ngay xe gần nhất. Đầu vào không phải một ảnh chụp tĩnh mà là trạng thái vận hành tại thời điểm hỏi, nên mỗi lần gọi phải phản ánh vị trí mới nhất của đội xe trên tuyến đang xem.
 
-Phạm vi là mạng lưới xe buýt Hà Nội với 48 tuyến, gồm buýt thường, buýt điện E01–E11 và tuyến BRT01; mỗi tuyến có hai chiều, mỗi chiều có danh sách trạm và một hình tuyến riêng. Dữ liệu lịch sử trải trên 43 ngày, từ `2026-10-08` đến `2026-11-19`. Hệ thống thu thập trong khung `05:00–22:00`; ngoài giờ này các tiến trình nền tạm nghỉ.
+Bài toán có các điều kiện biên rõ ràng. Tại trạm đầu bến (`station_order = 0`), chưa tồn tại chặng phía trước để nội suy; hệ thống trả trạng thái "đầu bến, xe xuất bến theo điều độ" thay vì một ETA động học sai lệch. Với các trạm mà xe đã vượt qua, xe đó bị loại khỏi danh sách ứng viên vì không còn "tiến về" trạm nữa; tương tự, xe không khớp chiều hoặc lệch khỏi hành lang tim tuyến quá ngưỡng cũng bị loại. Khi chưa có dữ liệu quan sát đủ để mô hình hóa, hệ thống phải trả về câu trả lời suy giảm có kiểm soát (không có xe, lỗi upstream, hoặc tuyến ngoài phạm vi dự báo) kèm lý do, thay vì bịa ra một con số. Các điều kiện biên này không phải chi tiết phụ mà quyết định tính đúng đắn của toàn bộ đường ống dữ liệu phía sau.
 
-Điểm khó là phải đồng thời giữ lịch sử dài ngày để học quy luật di chuyển và cập nhật trạng thái gần thời điểm thực để câu trả lời không cũ; hai nhu cầu trái ngược này dẫn tới kiến trúc ở Chương 2.
+Phạm vi của nhóm là mạng lưới xe buýt Hà Nội với 48 tuyến, bao gồm buýt thường, buýt điện E01–E11 và tuyến BRT01. Mỗi tuyến có hai chiều, mỗi chiều có danh sách trạm và một hình tuyến riêng; hình tuyến là chuỗi điểm polyline kèm khoảng cách tích lũy dọc tim đường. Dữ liệu lịch sử dùng để xây dựng và đánh giá trải trên 43 ngày, từ `2026-10-08` đến `2026-11-19`. Hệ thống thu thập trong khung vận hành `05:00–22:00`; ngoài khung giờ này các tiến trình nền tạm nghỉ để tránh tiêu tốn hạn ngạch gọi API và tài nguyên tính toán cho dữ liệu không hữu ích. Ở đây "thời gian thực" mang nghĩa gần thời gian thực (near-real-time): vị trí được làm mới theo chu kỳ chục giây, còn tri thức lịch sử về tuyến được tổng hợp theo lô — hai nhịp độ khác nhau này là nguồn gốc của kiến trúc trình bày ở Chương 2.
 
 ## 1.2. Dữ liệu cần thiết cho bài toán
 
-Năm nhóm nguồn dữ liệu:
+Hệ thống kết hợp bốn nhóm nguồn dữ liệu có vai trò bổ trợ lẫn nhau:
 
-| Nguồn dữ liệu | Thông tin cung cấp | Mục đích |
-|---|---|---|
-| GPS BusMap | Vị trí, vận tốc, hướng, trạng thái, thời điểm cập nhật | Nguồn vị trí chính |
-| GPS bổ sung TimBus | Vị trí và ETA tham chiếu | Tăng độ phủ, đối chiếu khi BusMap thiếu xe |
-| Danh mục `canonical_*` | Mã tuyến, chiều, danh sách và thứ tự trạm | Chuẩn hóa định danh, xác định trạm đích |
-| Hình tuyến (shape) | Polyline kèm khoảng cách tích lũy dọc tim tuyến | Chiếu GPS lên tim tuyến |
-| Sự cố TomTom Incidents | Vị trí, mức độ, thời lượng ùn tắc | Đặc trưng giao thông bất thường |
+**GPS BusMap** là nguồn vị trí chính. Mỗi bản ghi cung cấp định danh xe, tuyến, chiều, tọa độ, vận tốc, hướng, trạng thái vận hành và thời điểm thiết bị cập nhật. Vì đây là nguồn duy nhất phủ đều toàn mạng trong suốt khung giờ hoạt động, nó vừa là đầu vào cho thu thập nền, vừa là nguồn cho truy vấn trực tiếp khi người dùng mở một tuyến.
 
-Trong hạn mức miễn phí, nhóm chọn TomTom Incidents (80 request/ngày, 2.500 request/tháng) thay vì Traffic Flow.
+**GPS bổ sung TimBus** cung cấp vị trí và ETA tham chiếu từ một hệ thống độc lập. Vai trò của nó là tăng độ phủ và đối chiếu khi BusMap thiếu xe trên tuyến đang xem. Trong lớp phục vụ, hai nguồn được hợp nhất theo xe và theo tuyến; khi TimBus có mặt, hệ thống có thể dùng nhịp truy vấn nhanh hơn, còn khi chỉ có BusMap thì dùng nhịp chậm hơn để giữ hạn ngạch.
 
-Bốn khái niệm cần phân biệt:
+**Bộ danh mục chuẩn hóa `canonical_*`** gồm danh mục tuyến/chiều, danh mục trạm và hình tuyến. Đây là "từ điển" để mọi nguồn dữ liệu nói cùng một ngôn ngữ: mã tuyến và route_id được chuẩn hóa, mỗi trạm có thứ tự và khoảng cách tích lũy dọc tuyến, mỗi chiều có polyline riêng. Không có lớp danh mục này, tọa độ GPS chỉ là điểm rời rạc trong không gian hai chiều và không thể quy về "còn bao xa tới trạm kế tiếp".
 
-- **Bản tin GPS**: một quan sát đơn lẻ của một thiết bị tại một thời điểm, gồm thời gian thiết bị ghi nhận và thời gian hệ thống thu nhận.
-- **Hành trình (trip)**: chuỗi bản tin liên tục của một xe trên một tuyến/chiều sau khi khử trùng, sắp xếp thời gian và nối đoạn đứt.
-- **Lượt qua trạm (crossing)**: thời điểm xe vượt một trạm, suy ra bằng nội suy giữa hai bản tin kẹp quanh trạm.
-- **Mẫu dự báo (feature sample)**: vector đặc trưng tại thời điểm dự báo, gắn trạm đích và nhãn ETA thực tế.
+**Sự cố giao thông TomTom Incidents** cung cấp vị trí, mức độ và thời lượng ùn tắc theo khung bao hành lang. Nhóm chỉ sử dụng TomTom Incidents trong hạn mức miễn phí 80 request/ngày và 2.500 request/tháng, thay vì dùng thêm luồng Traffic Flow, để dồn ngân sách gọi API cho tín hiệu sự cố — loại thông tin bổ sung mà dữ liệu GPS xe buýt không tự suy ra được. Dữ liệu sự cố không được dùng như một chuỗi thời gian riêng rẽ mà được chiếu lên tim tuyến thành các khoảng dọc tuyến có gắn thời lượng trễ và thời điểm hết hạn, để lớp phục vụ biết đoạn đường nào đang bị ảnh hưởng tại thời điểm hỏi.
+
+Bốn thực thể dữ liệu dưới đây tạo thành chuỗi biến đổi từ thô đến mẫu học, và cần được phân biệt chính xác:
+
+- **Bản tin GPS (raw ping)** là một quan sát đơn lẻ của một thiết bị tại một thời điểm. Một bản tin mang hai mốc thời gian khác nhau: thời gian thiết bị ghi nhận (`device_update_time`/`device_epoch`) và thời gian hệ thống thu nhận. Hai mốc này có thể lệch nhau do mạng, do lô được đẩy lên trễ hoặc do thiết bị mất kết nối tạm thời. Việc tách bạch hai mốc là bất biến quan trọng: mọi phép tính động học phải dùng thời gian thiết bị, còn việc sắp xếp lô và xử lý trễ dùng thời gian thu nhận.
+- **Hành trình (trip)** là chuỗi bản tin liên tục của một xe trên một tuyến và một chiều, sau khi đã khử trùng lặp, sắp xếp theo thời gian và nối các đoạn bị đứt trong giới hạn cho phép. Hành trình là đơn vị để tính vận tốc, phát hiện quay đầu và xác định xe còn đang phục vụ hay đã rời tuyến.
+- **Lượt qua trạm (crossing)** là thời điểm xe vượt qua một trạm dọc tim tuyến, được suy ra bằng nội suy giữa hai bản tin kẹp quanh vị trí trạm chứ không phải một bản tin thô. Chỉ những crossing nằm trong khoảng kẹp thời gian và khoảng cách hợp lệ mới được chấp nhận; đây là cơ sở để tính thời gian đi từng đoạn và nhãn ETA thực tế.
+- **Mẫu dự báo (feature sample)** là một vector đặc trưng được trích tại thời điểm dự báo, gắn với một trạm đích và một nhãn là ETA thực tế mà xe đã đi tới trạm đó. Mẫu dự báo là đầu vào cho mô hình hiệu chỉnh, và là cầu nối giữa dữ liệu hành trình lịch sử với bài toán dự báo trực tuyến.
+
+Quan hệ giữa bốn thực thể là quan hệ một chiều theo mức độ tổng hợp tăng dần: nhiều bản tin GPS tạo thành một hành trình; một hành trình sinh ra nhiều crossing; các cặp crossing liên tiếp tạo ra thời gian đi đoạn; và mỗi thời điểm dự báo trên hành trình sinh ra một mẫu đặc trưng với nhãn là ETA tới trạm đích. Một bản ghi GPS rút gọn đủ để minh họa vị trí, thời gian thiết bị và thời gian thu nhận:
+
+```json
+{"vehicle_id": 501, "route_id": 2, "route_code": "02", "direction": "go",
+ "device_update_time": "2026-10-18T08:00:30+07:00", "device_epoch": 1760749230.0,
+ "lat": 21.0020, "lon": 105.8000, "speed_kmh": 18, "quality_status": "ACTIVE_VALID"}
+```
 
 ## 1.3. Các yêu cầu lưu trữ và xử lý
 
-Năm yêu cầu cốt lõi:
+Từ bài toán trên, hệ thống phải giải quyết năm yêu cầu kỹ thuật mang tính Big Data, mỗi yêu cầu kéo theo một quyết định thiết kế cụ thể:
 
-1. **Lưu trữ lịch sử nhiều ngày.** Dữ liệu thô và đã xử lý của 43 ngày, hơn 35 triệu bản ghi, phải giữ bền vững và đọc lại được để tái xử lý; không thể chỉ giữ trạng thái mới nhất.
-2. **Khử trùng, xử lý trễ và chiếu lên tim tuyến.** Bản tin có thể trùng, sai thứ tự hoặc trễ; vị trí phải chiếu lên hình tuyến để có tọa độ dọc tuyến, làm cơ sở tính quãng đường và thời gian qua trạm.
-3. **Khai thác theo phân vùng tuyến–ngày trên Spark/HDFS.** Xử lý phải chọn được cột và phạm vi (tuyến, ngày) thay vì quét toàn bộ, và phân phối được việc trên nhiều worker.
-4. **Duy trì cửa sổ quan sát gần thời gian thực.** Vận tốc cần lịch sử ngắn hạn trong cửa sổ 180 giây và 300 giây; chỉ có vị trí mới nhất thì không tính được vận tốc ổn định.
-5. **Tách biệt ghi nền và đọc phục vụ ETA.** Thu thập nền ghi liên tục trong khi lớp phục vụ đọc để trả lời; hai bên phải độc lập, không khóa lẫn nhau và không phụ thuộc vòng đời nhau.
+**Thứ nhất, lưu trữ lịch sử nhiều ngày với khả năng tái xử lý.** Toàn bộ dữ liệu thô và đã xử lý của 43 ngày, hơn 35 triệu bản ghi, phải được giữ bền vững và đọc lại được. Yêu cầu "tái xử lý" quan trọng ngang yêu cầu "lưu trữ": khi logic làm sạch hay logic trích đặc trưng thay đổi, hệ thống phải có khả năng chạy lại từ dữ liệu gốc thay vì phải thu thập lại từ API (điều gần như không thể vì dữ liệu quá khứ không phát lại được). Điều này dẫn tới nguyên tắc dữ liệu gốc là bất biến và mỗi lần xử lý tạo ra một phiên bản mới có định danh riêng, không ghi đè lên kết quả cũ.
 
-Năm yêu cầu này tương ứng ba nhánh của Lambda.
+**Thứ hai, khử trùng, xử lý bản tin trễ/nhiễu và chiếu tọa độ lên tim tuyến.** Bản tin GPS thực tế có thể trùng lặp, đến sai thứ tự hoặc trễ; tọa độ có nhiễu và đôi khi nhảy do mất tín hiệu. Hệ thống phải khử trùng theo định danh sự kiện (event_id mã hóa tuyến, xe và mốc quan sát), sắp xếp lại theo thời gian, rồi chiếu vị trí hai chiều lên hình tuyến để thu được tọa độ một chiều dọc tim đường (Frenet) cùng độ lệch ngang. Chỉ sau phép chiếu này mới có thể so sánh vị trí xe với vị trí trạm và tính quãng đường còn lại; đây là bước biến dữ liệu không gian thành dữ liệu tuyến tính phục vụ tính toán.
+
+**Thứ ba, khai thác song song theo phân vùng tuyến–ngày trên Spark/HDFS.** Khối lượng lịch sử đủ lớn để việc quét toàn bộ cho mỗi phép tính là không khả thi. Dữ liệu phải được tổ chức theo cột và phân vùng theo tuyến và ngày để bước sau chỉ đọc đúng cột cần thiết và đúng phạm vi cần thiết, đồng thời phân phối được công việc trên nhiều worker của cụm. Yêu cầu này chi phối trực tiếp lựa chọn định dạng lưu trữ và cách đặt tên thư mục phân vùng.
+
+**Thứ tư, duy trì trạng thái cửa sổ trượt khi phục vụ trực tuyến.** Vận tốc hiện tại của xe không thể suy ra từ một điểm duy nhất; nó cần lịch sử ngắn hạn trong các cửa sổ 180 giây và 300 giây (tương ứng các đặc trưng vận tốc 3 phút và 5 phút). Điều này tạo ra một yêu cầu trạng thái: hệ thống phải giữ lại các quan sát gần đây, không chỉ quan sát mới nhất, và phải có cơ chế khôi phục trạng thái đó khi tiến trình phục vụ khởi động lại giữa chừng.
+
+**Thứ năm, cô lập I/O đọc–ghi giữa tiến trình thu nền và tiến trình phục vụ.** Tiến trình thu thập nền ghi liên tục trong khi lớp phục vụ đọc để trả lời truy vấn. Nếu dùng chung một tệp cơ sở dữ liệu với cơ chế khóa thông thường, hai bên sẽ chặn lẫn nhau và tạo ra độ trễ khó đoán. Yêu cầu này buộc phải tách kho ghi và kho đọc, hoặc dùng cơ chế nhiều-người-đọc/một-người-ghi có kiểm soát, để luồng phục vụ không bị nghẽn bởi luồng thu thập.
+
+Năm yêu cầu trên không độc lập: chúng vừa đòi hỏi xử lý lô trên dữ liệu lớn, vừa đòi hỏi một đường cập nhật gần thời gian thực và một lớp phục vụ đọc nhanh. Đây chính là lý do bài toán ETA là một ca áp dụng tự nhiên của kiến trúc Lambda, được trình bày ở Chương 2.
 
 # Chương 2. Kiến trúc Lambda và luồng dữ liệu tổng thể
 
 ## 2.1. Vai trò của Batch, Speed và Serving
 
-Lambda tách hệ thống thành ba nhánh: **Batch** xử lý toàn bộ lịch sử để tạo sản phẩm tổng hợp; **Speed** xử lý dữ liệu mới nhất để bù khoảng chênh giữa lần chạy lô gần nhất và hiện tại; **Serving** phục vụ truy vấn bằng cách kết hợp sản phẩm hai nhánh trên. Mỗi nhánh tối ưu cho đặc tính truy cập của nó: Batch chấp nhận chạy lâu trên dữ liệu lớn, Speed phải cập nhật liên tục, Serving phải trả lời nhanh trên dữ liệu đã chuẩn bị sẵn.
+Kiến trúc Lambda tách hệ thống thành ba nhánh theo đặc tính truy cập dữ liệu. Nhánh **Batch** xử lý toàn bộ lịch sử để tạo ra các sản phẩm đã tổng hợp, chấp nhận độ trễ phút đến giờ để đổi lấy khả năng xử lý khối lượng lớn và tính tái lập. Nhánh **Speed** xử lý dữ liệu mới nhất để bù khoảng chênh giữa lần chạy lô gần nhất và hiện tại, chấp nhận cửa sổ dữ liệu ngắn nhưng phải cập nhật liên tục. Nhánh **Serving** phục vụ truy vấn bằng cách kết hợp sản phẩm của hai nhánh trên với vị trí truy vấn trực tiếp, và là nơi duy nhất chịu ràng buộc độ trễ tương tác người dùng.
 
-| Lớp | Nhiệm vụ | Đầu vào | Sản phẩm / kho |
-|---|---|---|---|
-| Batch | Làm sạch, khử trùng, chiếu GPS lên tim tuyến, tổng hợp thời gian từng đoạn, trích đặc trưng–nhãn | Dữ liệu thô trên HDFS Bronze | Silver `route_projected_telemetry`, Gold Baseline `agg_segment_travel_times`, Gold Features `causal_features` (Parquet trên HDFS); baseline đồng bộ sang `serving_bus_system.db`, đặc trưng dùng huấn luyện `causal_eta_v3` |
-| Speed | Thu quan sát nền từ BusMap/TimBus và cập nhật snapshot sự cố theo chu kỳ ngắn | BusMap, TimBus, TomTom Incidents | `speed_view.db` (SQLite WAL) chứa lịch sử quan sát gần đây |
-| Serving | Kết hợp baseline, mô hình, lịch sử speed và vị trí truy vấn trực tiếp để trả ETA | `serving_bus_system.db`, mô hình `causal_eta_v3`, `speed_view.db`, truy vấn live theo tuyến | Kết quả ETA cho ứng dụng |
+| Lớp | Nhiệm vụ | Công nghệ lưu trữ | Chu kỳ / độ trễ | Sản phẩm đầu ra |
+|---|---|---|---|---|
+| Batch | Làm sạch, khử trùng, chiếu GPS lên tim tuyến, dựng hành trình, tổng hợp thời gian từng đoạn, trích đặc trưng–nhãn | HDFS + Parquet, xử lý phân tán bằng Spark | Phút đến giờ (theo lần chạy lô) | Silver `route_projected_telemetry`; Gold Baseline `agg_segment_travel_times`; Gold Features `causal_features` (Parquet, snapshot bất biến); bản baseline đồng bộ sang `serving_bus_system.db`; tập đặc trưng dùng huấn luyện `causal_eta_v3` |
+| Speed | Thu quan sát nền từ BusMap/TimBus, cập nhật snapshot sự cố, duy trì lịch sử quan sát gần đây | `speed_view.db` — SQLite chế độ WAL | Chu kỳ nền 45 giây | Bảng `speed_batches`, `live_incidents_snapshot`, `poller_health`, `store_meta` |
+| Serving | Kết hợp baseline, mô hình hiệu chỉnh, lịch sử speed và vị trí truy vấn trực tiếp để trả ETA | `serving_bus_system.db` (đọc), mô hình `causal_eta_v3`, `speed_view.db` (đọc) | Mili-giây đến vài giây mỗi truy vấn; replay nền 2 giây | Phản hồi ETA cho ứng dụng người dùng |
 
-Lựa chọn Lambda xuất phát trực tiếp từ mục 1.3: lịch sử nhiều ngày và khai thác phân vùng giao cho Batch trên HDFS/Spark; cửa sổ quan sát gần thời gian thực giao cho Speed; trả ETA nhanh, tách khỏi ghi nền, giao cho Serving đọc các kho đã chuẩn bị.
+Việc chọn Lambda xuất phát trực tiếp từ mục 1.3. Yêu cầu lưu trữ lịch sử nhiều ngày và khai thác theo phân vùng được giao trọn cho Batch trên HDFS/Spark. Yêu cầu cửa sổ quan sát gần thời gian thực được giao cho Speed. Yêu cầu trả ETA nhanh và cô lập I/O được giao cho Serving, nơi chỉ đọc các kho đã chuẩn bị sẵn và một kho trạng thái động riêng. Sự phân chia này cũng tạo ra một bất biến vận hành: Batch có thể chạy lại nhiều lần mà không ảnh hưởng đến khả năng phục vụ, vì Serving không phụ thuộc vào việc Batch đang chạy hay đã dừng.
 
 ## 2.2. Sơ đồ tổng thể và các kho dữ liệu (Hình 1)
 
@@ -64,7 +74,7 @@ flowchart LR
   BM["GPS BusMap"] -->|"JSONL lô"| HF["Hugging Face (kho trung chuyển)"]
   TB["GPS TimBus"] -->|"JSONL lô"| HF
   TT["TomTom Incidents"] -->|"JSONL lô"| HF
-  HF -->|"nhập lô thô"| BR["HDFS Bronze"]
+  HF -->|"nhập lô thô"| BR["HDFS Bronze (/bus-eta/v1/bronze/hf_raw)"]
   BR -->|"đọc lô"| SV["Batch Silver (route_projected_telemetry)"]
   SV -->|"chiếu, khử trùng"| GB["Batch Gold Baseline (agg_segment_travel_times)"]
   SV -->|"trích đặc trưng"| GF["Batch Gold Features (causal_features)"]
@@ -81,20 +91,26 @@ flowchart LR
   SRV -->|"ETA (giây)"| APP["Ứng dụng người dùng"]
 ```
 
-| Kho | Loại | Dữ liệu chứa | Bên ghi | Bên đọc |
-|---|---|---|---|---|
-| Hugging Face | Kho trung chuyển JSONL | Lô thô BusMap, TimBus, sự cố | Crawler | Batch khi nhập Bronze |
-| HDFS | Tệp phân tán | Bronze, Silver, Gold dạng Parquet | Job nhập lô, job Spark | Job Spark, bước đồng bộ serving |
-| Parquet | Định dạng cột, phân vùng tuyến–ngày | Dữ liệu đã làm sạch, baseline, đặc trưng | Batch | Batch, bước đồng bộ baseline |
-| `serving_bus_system.db` | SQLite | 5 bảng: ba bảng `canonical_*`, baseline đoạn, manifest baseline | Bước đồng bộ từ Gold Baseline | Serving Layer |
-| `speed_view.db` | SQLite WAL | Lịch sử quan sát gần đây, snapshot sự cố | Speed Layer worker | Serving Layer |
+Bảng vai trò và hợp đồng giao tiếp của các kho dữ liệu (đặt cạnh Hình 1):
 
-Sự phân vai là có chủ đích. HDFS lưu trữ phân tán khối lịch sử lớn và cho nhiều worker cùng đọc; Parquet theo cột nên bước sau chỉ đọc đúng cột và đúng phân vùng; Spark xử lý phân tán trên các phân vùng đó. Ở đầu ra, SQLite đọc dữ liệu đã chuẩn bị sẵn trên máy chạy ứng dụng: `serving_bus_system.db` chứa danh mục và baseline tổng hợp, còn `speed_view.db` chứa trạng thái gần thời gian thực. Tách hai tệp SQLite giúp lớp phục vụ vừa đọc dữ liệu tĩnh đã chuẩn bị, vừa đọc trạng thái động mới nhất mà không trộn hai nhịp cập nhật.
+| Kho | Loại / vai trò | Dữ liệu chứa | Bên ghi | Bên đọc | Hợp đồng / bất biến |
+|---|---|---|---|---|---|
+| Hugging Face | Kho trung chuyển tệp JSONL | Lô thô BusMap, TimBus, sự cố | Crawler đóng lô | Batch khi nhập Bronze | Mỗi lô có định danh và băm nội dung; đơn vị vận chuyển bất biến, kích thước lô bị chặn trần |
+| HDFS | Hệ thống tệp phân tán | Bronze, Silver, Gold dạng Parquet | Job nhập lô, job Spark | Job Spark, bước đồng bộ serving | Lưu trữ bền vững, đọc lại được để tái xử lý |
+| Parquet | Định dạng cột, phân vùng tuyến–ngày | Dữ liệu đã làm sạch, baseline, đặc trưng | Batch | Batch, bước đồng bộ baseline | Chỉ đọc đúng cột và đúng phân vùng; mỗi lần build là một snapshot bất biến |
+| `serving_bus_system.db` | SQLite phục vụ (đọc) | 5 bảng: ba bảng `canonical_*`, `agg_segment_travel_times`, `eta_baseline_manifest` | Bước đồng bộ từ Gold Baseline | Serving Layer | Thay thế nguyên tử; tập bảng phải khớp chính xác danh sách cho phép |
+| `speed_view.db` | SQLite WAL (một-ghi, nhiều-đọc) | Lịch sử quan sát gần đây, snapshot sự cố, heartbeat | Speed Layer worker | Serving Layer | Ghi tuần tự theo `seq`; đọc incremental; dữ liệu cũ bị prune theo TTL |
 
-## 2.3. Cách áp dụng Lambda cho bài toán ETA
+Cách phân vai giữa các kho là có chủ đích và phản ánh từng yêu cầu ở mục 1.3. **Hugging Face** đóng vai kho trung chuyển: dữ liệu thô được đóng thành lô JSONL có định danh và băm nội dung, đảm bảo một lô đã nhập có thể được truy vết và không bị nhập trùng. **HDFS** đảm nhiệm lưu trữ phân tán cho khối lịch sử lớn, cho phép nhiều worker cùng đọc và cho phép giữ nguyên dữ liệu gốc phục vụ tái xử lý. **Parquet** là định dạng theo cột nên các bước sau chỉ đọc đúng cột và đúng phân vùng; đây là cơ sở để Spark xử lý phân tán hiệu quả thay vì quét toàn bộ. Ở đầu ra, **SQLite** phục vụ việc đọc dữ liệu đã chuẩn bị sẵn ngay trên máy chạy ứng dụng: `serving_bus_system.db` chứa danh mục và baseline đã tổng hợp, còn `speed_view.db` chứa trạng thái động gần thời gian thực. Việc tách hai tệp SQLite cho hai mục đích khác nhau là quyết định then chốt: lớp phục vụ vừa đọc dữ liệu tĩnh đã chuẩn bị, vừa đọc trạng thái động mới nhất, mà hai nhịp cập nhật không trộn lẫn và không khóa lẫn nhau.
 
-Điểm điều chỉnh của nhóm so với sơ đồ Lambda đơn giản là **tách hai luồng truy vấn độc lập**. Luồng thứ nhất do Speed Layer chạy nền theo chu kỳ 45 giây trong khung `04:45–22:30`, không phụ thuộc việc có người xem hay không, liên tục thu quan sát và ghi `speed_view.db`. Nhờ vậy lịch sử luôn tồn tại trước khi có truy vấn, và các cửa sổ vận tốc 180 giây/300 giây luôn đủ dữ liệu để tính ngay cả khi ứng dụng vừa khởi động.
+Các sản phẩm Batch cũng có hợp đồng riêng. Silver là dữ liệu mức sự kiện đã chiếu lên tim tuyến, phân vùng theo tuyến và ngày, kèm định danh sự kiện và độ lệch ngang. Gold Baseline là bảng tổng hợp thời gian đi từng đoạn, khóa theo tuyến, chiều, cặp trạm kề, loại ngày và khung giờ, kèm số mẫu, phân hạng chất lượng và các phân vị thời gian đi. Gold Features là tập mẫu đặc trưng–nhãn đã gắn nhãn huấn luyện/kiểm định/kiểm thử theo mốc thời gian. Ba sản phẩm này đều là snapshot bất biến: chạy lại không ghi đè kết quả cũ mà tạo phiên bản mới, để một mô hình đã huấn luyện vẫn truy vết được đúng đầu vào đã sinh ra nó.
 
-Luồng thứ hai là Serving Layer. Khi khởi động, lớp này **bootstrap/replay** lịch sử đã có từ `speed_view.db` với chu kỳ đọc 2 giây để dựng lại trạng thái tính đặc trưng; trong quá trình phục vụ, mỗi yêu cầu ETA vẫn tự truy vấn vị trí mới theo đúng tuyến đang xem với nhịp 5 giây khi có hỗ trợ TimBus và 15 giây khi chỉ dùng BusMap. Cách làm này giải quyết hai yêu cầu tưởng mâu thuẫn: câu trả lời cần lịch sử đủ dài, nhưng vị trí dùng để dự báo phải là vị trí mới nhất tại thời điểm hỏi. Lịch sử đến từ speed view, vị trí tức thời đến từ truy vấn live; hai nguồn kết hợp trong cùng kết quả ETA.
+## 2.3. Cách nhóm áp dụng Lambda cho bài toán ETA
 
-Để Speed và Serving có nhịp lấy dữ liệu độc lập cũng đảm bảo vòng đời hai tiến trình không ràng buộc nhau: web mở sau vẫn có lịch sử, web đóng không dừng worker nền, worker khởi động lại không buộc lớp phục vụ khởi động lại. Kết quả cuối là sự kết hợp của baseline lịch sử (Batch), mô hình hiệu chỉnh `causal_eta_v3`, lịch sử quan sát gần thời gian thực (Speed) và vị trí truy vấn trực tiếp (Serving). Đây là phần nhóm điều chỉnh khi áp Lambda vào bài toán ETA, khai triển chi tiết ở các chương sau.
+Điểm điều chỉnh quan trọng của nhóm so với một sơ đồ Lambda đơn giản là **tách hai luồng truy vấn độc lập nhưng dùng chung một kho quan sát**. Luồng thứ nhất do Speed Layer chạy nền theo chu kỳ 45 giây trong khung `04:45–22:30`, không phụ thuộc việc có người đang xem hay không. Việc chọn chu kỳ 45 giây là một đánh đổi có căn cứ: cửa sổ vận tốc 180 giây cần tối thiểu khoảng bốn mẫu và cửa sổ 300 giây cần khoảng sáu đến bảy mẫu để ước lượng vận tốc ổn định; đồng thời nhịp này đủ thưa để không vượt hạn ngạch gọi API của nguồn dữ liệu. Speed worker là bên duy nhất sở hữu quyền ghi vào `speed_view.db`, ghi tuần tự theo số thứ tự tăng dần và định kỳ prune dữ liệu cũ theo thời gian sống, nhờ đó lịch sử quan sát luôn tồn tại trước khi có bất kỳ truy vấn nào.
+
+Luồng thứ hai là Serving Layer. Khi khởi động, lớp này **bootstrap** bằng cách replay toàn bộ lịch sử còn hạn trong `speed_view.db` để dựng lại trạng thái tính đặc trưng; sau đó nó **replay incremental** mỗi 2 giây, chỉ đọc các bản ghi mới hơn số thứ tự đã thấy. Cơ chế này giải quyết trực tiếp bài toán mất lịch sử vận tốc khi web khởi động lại: dù tiến trình phục vụ vừa bật, nó vẫn có ngay 180 giây và 300 giây quan sát trước đó nhờ dữ liệu đã được worker nền ghi sẵn. Trong quá trình phục vụ, mỗi yêu cầu ETA vẫn tự truy vấn vị trí mới theo đúng tuyến đang xem — nhịp 5 giây khi có hỗ trợ TimBus và 15 giây khi chỉ dùng BusMap. Như vậy lịch sử đến từ speed view còn vị trí tức thời đến từ truy vấn live; hai nguồn kết hợp trong cùng một kết quả ETA.
+
+Việc để hai luồng có nhịp lấy dữ liệu độc lập còn tránh xung đột tài nguyên và xung đột lịch polling upstream. Speed worker quét phạm vi nền rộng theo nhịp thưa (45 giây), còn Serving chỉ truy vấn đúng tuyến người dùng đang mở với nhịp nhanh hơn (5–15 giây). Hai phạm vi và hai nhịp khác nhau nên không giẫm lên nhau, đồng thời tổng tải gọi API vẫn nằm trong giới hạn cho phép. Về vòng đời, web mở sau vẫn có lịch sử để dùng, web đóng không làm dừng worker nền, và worker khởi động lại không buộc lớp phục vụ phải khởi động lại theo. Cơ chế replay dựa trên số thứ tự và định danh vòng đời cơ sở dữ liệu còn xử lý được cả trường hợp tệp speed view bị thay thế: khi phát hiện vòng đời mới, lớp phục vụ đặt lại vị trí đọc và dựng lại trạng thái thay vì đọc nhầm dữ liệu cũ.
+
+Kết quả dự báo cuối cùng là sự kết hợp của bốn thành phần: baseline lịch sử từ Batch, mô hình hiệu chỉnh `causal_eta_v3` học trên đặc trưng–nhãn lịch sử, lịch sử quan sát gần thời gian thực từ Speed, và vị trí truy vấn trực tiếp do Serving tự lấy. Cách bố trí này chính là phần nhóm điều chỉnh khi áp Lambda vào bài toán ETA: giữ nguyên tinh thần "lô cho lịch sử, luồng cho hiện tại, phục vụ cho truy vấn", nhưng cụ thể hóa bằng hai kho SQLite tách biệt và hai nhịp polling độc lập để thỏa mãn đồng thời tính đúng đắn của cửa sổ trượt và tính cô lập I/O. Các chương sau khai triển chi tiết từng nhánh bắt đầu từ Batch Layer.
