@@ -31,13 +31,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import (
     CONFIG_FILE,
     BUS_MICRO_BATCH_SIZE,
-    BUS_MICRO_BATCH_DELAY_SEC,
     get_hanoi_time
 )
 from config.system_config import (
     CATALOG_STALE_HOURS,
     CATALOG_PRUNE_STALE_HOURS,
-    CATALOG_MIN_ACTIVE_PER_ROUTE,
     get_busmap_device_id,
 )
 from modules.ingestion import (
@@ -125,7 +123,6 @@ def audit_vehicle(vid):
     
     route_id = int(raw.get("RouteId", 0))
     plate = raw.get("VehicleNumber", "")
-    speed = float(raw.get("Speed", 0.0))
     direction = int(raw.get("direction", 0))
     age_h = _parse_hours_since_update(raw)
     

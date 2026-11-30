@@ -1,0 +1,35 @@
+{
+  "revision_id": "R05",
+  "status": "complete",
+  "scope": "Bounded real local vs Docker Spark/HDFS run on route 02, two days; same input/config, output parity; report integration.",
+  "commands": {
+    "local": "python scripts/run_local_batch_pipeline.py --raw-dir <R05/work/input> --workspace <R05/work/local> --fit-end-date 2026-10-21 --train-to-day 2026-10-22 --routes 02 --feature-routes 02 --export-features --workers 2",
+    "docker_build": "docker --context desktop-linux compose -f docker-compose.hdfs.yml -p bus-ssot-test-r05-a build",
+    "docker_up": "docker --context desktop-linux compose -f docker-compose.hdfs.yml -p bus-ssot-test-r05-a up -d",
+    "docker_spark": "docker exec ... spark-submit ... hdfs_build_history_snapshot.py --all-received --partitions 2 --build-gold --export-features --to-day 2026-10-22 --fit-end-date 2026-10-21 --feature-routes 02 --routes 02",
+    "compare": "python scripts/r05_compare.py",
+    "checks": "python docs/bao-cao/kiem-chung/revisions/R05/check_r05.py"
+  },
+  "results": {
+    "input": {"files": 405, "bytes": 361912319, "sha256": "ae42e1325f069a0c2ed52cf465b5619d7fdf63d2875cb774133920849102c1ad", "days": ["2026-10-21", "2026-10-22"], "route": "02"},
+    "local": {"wall_s": 61.5, "silver": 20744, "baseline": 3468, "features": 45028, "engine": "cpp_native"},
+    "docker": {"build_s": 4.925, "startup_s": 18.486, "upload_s": 95.602, "spark_wall_s": 208.392, "silver_s": 170.789, "baseline_s": 10.598, "features_s": 16.136, "silver": 20744, "baseline": 3468, "features": 45028, "engine": "cpp_native"},
+    "parity": {"mismatch_rows": 0, "max_numeric_delta": 0.0, "products": ["silver", "gold_baseline", "causal_features"]}
+  },
+  "environment": {
+    "local": "Windows 11, Python 3.14.2, PyArrow 26.0.0, 12 logical CPUs, 16 GiB RAM",
+    "docker": "Docker 29.9.2 Linux WSL2; Spark 3.5.4, Scala 2.12.18, OpenJDK 11.0.25, Hadoop 3.3.6; partitions 2; driver/executor 512m; 1 total executor core"
+  },
+  "limits": [
+    "One measured run per mode; no statistical P95.",
+    "Local wall includes serving sync; Docker Spark wall covers silver+baseline+features only; not a like-for-like speedup comparison.",
+    "Input is a bounded two-day single-route subset, not the full 43-day/48-route corpus."
+  ],
+  "paths": [
+    "docs/bao-cao/kiem-chung/revisions/R05/evidence/run_summary.json",
+    "docs/bao-cao/kiem-chung/revisions/R05/evidence/parity.json",
+    "docs/bao-cao/kiem-chung/revisions/R05/evidence/checks.json",
+    "docs/bao-cao/kiem-chung/revisions/R05/work/local.stdout.json",
+    "docs/bao-cao/kiem-chung/revisions/R05/work/docker.stdout.txt"
+  ]
+}

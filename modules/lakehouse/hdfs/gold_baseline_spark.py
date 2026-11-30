@@ -1,21 +1,18 @@
 from __future__ import annotations
 
 from modules.lakehouse.pipeline.baseline import (
-    GOLD_BASELINE_COLUMNS,
     build_reference_lookup,
     compute_route_baseline,
-    aggregate_route_baseline,
-    extract_partition_samples,
+    aggregate_route_baseline,  # noqa: F401  (re-export cho tests/lakehouse)
+    extract_partition_samples,  # noqa: F401  (re-export cho tests/lakehouse)
 )
 
 build_route_baseline_spark = compute_route_baseline
 
 
-from modules.lakehouse.pipeline.spec import (
-    FEATURE_START, FORECAST_SECONDS, MAX_SESSION_EVENTS, logic_version, run_pipeline, stage_manifest, validate_counts,
-)
+from modules.lakehouse.pipeline.spec import run_pipeline, stage_manifest, validate_counts
 from modules.lakehouse.hdfs.spark_adapter import SparkAdapter, cli_spec
-from config.system_config import BASELINE_FIT_END_DATE, TEST_SPLIT_START_DATE, TEST_SPLIT_END_DATE
+from config.system_config import BASELINE_FIT_END_DATE
 
 
 def main():
@@ -48,12 +45,11 @@ def execute(spec, args, source):
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
 
-    from config.system_config import BASELINE_FIT_END_DATE, TEST_SPLIT_START_DATE, TRAIN_SPLIT_END_DATE
+    from config.system_config import TEST_SPLIT_START_DATE, TRAIN_SPLIT_END_DATE
     from modules.lakehouse.hdfs.hf_bronze import digest, encoded
     from modules.lakehouse.hdfs.gold_publication import publish_gold
 
     hdfs_root = "hdfs://namenode:8020/bus-eta/v1"
-    publications = hdfs_root + "/_published/history_snapshots"
     gold_root_prefix = hdfs_root + "/gold/agg_segment_travel_times"
 
 
@@ -74,8 +70,6 @@ def execute(spec, args, source):
     )
     spark.sparkContext.setLogLevel("WARN")
     spark.conf.set("spark.sql.shuffle.partitions", str(args.partitions))
-    fs = spark._jvm.org.apache.hadoop.fs.FileSystem.get(spark._jsc.hadoopConfiguration())
-    jpath = spark._jvm.org.apache.hadoop.fs.Path
 
     def read_bytes(path: str) -> bytes:
         return bytes(spark.read.format("binaryFile").load(path).first().content)

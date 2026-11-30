@@ -1,0 +1,31 @@
+# Keep raw runs, working datasets, backups, prompts and scratch files local.
+# Publish the aggregate evidence linked by the report.
+*
+!.gitignore
+!evidence/
+!evidence/ETA-03.original-run-log.json
+!evidence/RESULTS-01.baseline-parity.json
+!evidence/RESULTS-01.independent-inventory.json
+!revisions/
+!revisions/R03/
+!revisions/R03/evidence/
+!revisions/R03/evidence/eta03_bins.json
+!revisions/R03/evidence/per_route.csv
+!revisions/R03/evidence/pytest-run-2.stdout.txt
+!revisions/R03/evidence/pytest-run-2.xml
+!revisions/R04/
+!revisions/R04/evidence/
+!revisions/R04/evidence/accuracy_by_time.csv
+!revisions/R04/evidence/accuracy_by_time.json
+!revisions/R04/evidence/api_latency.json
+!revisions/R04/evidence/checks.json
+!revisions/R05/
+!revisions/R05/evidence/
+!revisions/R05/evidence/docker_metadata.json
+!revisions/R05/evidence/final-closeout.json
+!revisions/R05/evidence/parity.json
+!revisions/R05/evidence/receipt.json
+!revisions/R05/evidence/run_summary.json
+!revisions/R07/
+!revisions/R07/checks.json
+!revisions/R07/receipt.json

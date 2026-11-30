@@ -13,7 +13,6 @@ import os
 from typing import Any, Dict, Optional, Tuple
 
 from config.system_config import DEFAULT_DB_PATH  # noqa: F401  (giữ import config để đồng bộ SSOT)
-from modules.eta.features.causal_eta import FEATURES
 from modules.eta.training.causal_eta_training import ResidualETA
 
 logger = logging.getLogger(__name__)

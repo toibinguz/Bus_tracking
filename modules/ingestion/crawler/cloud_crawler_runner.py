@@ -20,27 +20,23 @@ if sys.stdout.encoding != 'utf-8':
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import (
-    CONFIG_FILE, HF_DATASET_ID,
-    MAX_DAILY_TOMTOM_BATCHES, MAX_TOMTOM_FLOW_DAILY, MAX_TOMTOM_FLOW_MONTHLY,
+    CONFIG_FILE,
     MAX_TOMTOM_INCIDENT_DAILY, MAX_TOMTOM_INCIDENT_MONTHLY,
     SESSION_DURATION_SEC, BUS_MICRO_BATCH_SIZE, BUS_MICRO_BATCH_DELAY_SEC,
     BUS_POLL_INTERVAL_SEC, WATCHDOG_MIN_RESPONSE_RATE,
-    get_hanoi_time, is_operating_hours, is_peak_hours,
-    get_tomtom_api_key, get_hf_token, HUST_BOTTLENECK_NODES,
+    get_hanoi_time, is_operating_hours,
+    get_tomtom_api_key, get_hf_token,
     get_current_progressive_pool_size, MAX_POOL_SIZE
 )
 from .socket_client import SOCKET_RETRY_TIMEOUT_SEC, SOCKET_TIMEOUT_SEC, fetch_single_bus_raw
 from .catalog_manager import load_cluster_config
 from .incident_client import (
-    execute_tomtom_flow_poll, execute_tomtom_incident_poll,
-    execute_tomtom_poll, TOMTOM_CIRCUIT_OPEN,
+    execute_tomtom_incident_poll, TOMTOM_CIRCUIT_OPEN,
     load_tomtom_quota_state, save_tomtom_quota_state
 )
 from .hf_lake_sync import (
-    get_hf_today_batch_count, get_hf_today_traffic_batch_count,
     upload_batches_to_hf_native, push_latest_incidents_to_hf,
 )
-from .hotspot_evaluator import evaluate_hotspot_congestion
 from ..sanitizer.telemetry_sanitizer import sanitize_and_validate_telemetry
 
 
@@ -67,7 +63,6 @@ def main():
         return
 
     config = load_cluster_config(CONFIG_FILE)
-    single_test = "--test" in sys.argv
     today_str = hn_time.strftime("%Y-%m-%d")
     last_refresh = config.get("last_catalog_refresh", "")
 
@@ -97,7 +92,6 @@ def main():
     round_no = 1
 
     all_session_bus_records = []
-    traffic_records = []
     incident_records = []
     kinematic_cache = {}
 
@@ -191,7 +185,7 @@ def main():
         sleep_wait = max(3, BUS_POLL_INTERVAL_SEC - round_elapsed)
         time.sleep(sleep_wait)
 
-    print(f"\n[SUMMARY] Kết thúc phiên: Thu được {len(all_session_bus_records)} pings ({round_no-1} vòng), {len(traffic_records)} TomTom flow và {len(incident_records)} TomTom incidents.", flush=True)
+    print(f"\n[SUMMARY] Kết thúc phiên: Thu được {len(all_session_bus_records)} pings ({round_no-1} vòng), {len(incident_records)} TomTom incidents.", flush=True)
 
     # 4. Ghi file batch và đẩy lên Hugging Face qua native Commit API
     tmp_dir = "temp_cloud_output"
@@ -204,12 +198,6 @@ def main():
         for r in all_session_bus_records:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
-    traffic_chunk = os.path.join(tmp_dir, f"traffic_batch_{time_tag}.jsonl")
-    if traffic_records:
-        with open(traffic_chunk, "w", encoding="utf-8") as f:
-            for r in traffic_records:
-                f.write(json.dumps(r, ensure_ascii=False) + "\n")
-
     incident_chunk = os.path.join(tmp_dir, f"incident_batch_{time_tag}.jsonl")
     if incident_records:
         with open(incident_chunk, "w", encoding="utf-8") as f:
@@ -219,7 +207,7 @@ def main():
     if single_test:
         print("\n[INFO] Chế độ --test: Đã ghi file batch cục bộ, KHÔNG đẩy lên Hugging Face.", flush=True)
     else:
-        upload_batches_to_hf_native(bus_chunk, traffic_chunk, incident_chunk, date_tag, time_tag, hf_token, quota_state=quota_state)
+        upload_batches_to_hf_native(bus_chunk, incident_chunk, date_tag, time_tag, hf_token, quota_state=quota_state)
 
 if __name__ == "__main__":
     main()

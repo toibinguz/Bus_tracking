@@ -1,0 +1,19 @@
+{
+  "source": "OpenCode persisted synthetic background-shell completion",
+  "session_id": "ses_dd4d3ea6fffeyYsASzBACgJq93",
+  "message_id": "msg_22c468914001vodDaPfZrGinry",
+  "time": {
+    "created": 1796039269030
+  },
+  "command": "python scripts/render_report_charts.py 2>&1 | Select-Object -Last 20",
+  "markers": [
+    "[CONVERGENCE] test samples (0<=eta<=1200) = 4201498 | bins = 40",
+    "[MARK 600s] bin_center=585 n=108252 P10-P90 width=230.5s | median|err| causal_eta_v3=57.4s vs baseline=67.3s",
+    "[MARK 300s] bin_center=285 n=117358 P10-P90 width=158.5s | median|err| causal_eta_v3=39.1s vs baseline=53.1s",
+    "[MARK 60s] bin_center=45 n=123053 P10-P90 width=67.6s | median|err| causal_eta_v3=15.6s vs baseline=47.3s",
+    "[MONOTONIC] 39/39 bước chuyển bin liên tiếp giảm (khi tiến về 0s)",
+    "[TRIP 1] route=99 vehicle=29B18873 journey=4132 span=1295s points=149 has_incident=False",
+    "[TRIP 2] route=27 vehicle=29B40073 journey=7368 span=1295s points=208 has_incident=True"
+  ],
+  "scope": "Original recorded run output; no new inference or independent recomputation. Source message inspected locally, unrelated history not retained."
+}

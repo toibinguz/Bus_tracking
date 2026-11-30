@@ -1,4 +1,0 @@
-bracket_bin,n,baseline_mae_s,baseline_median_ae_s,baseline_p90_ae_s,baseline_bias_s,baseline_wape_pct,baseline_within60_pct,model_mae_s,model_median_ae_s,model_p90_ae_s,model_bias_s,model_wape_pct,model_within60_pct
-<=30,81098,95.524,58.526,208.674,1.581,19.236,50.936,72.254,38.954,166.631,-20.858,14.55,64.281
-30-60,368170,98.814,61.436,210.307,-2.015,19.023,49.04,76.547,41.774,173.049,-24.122,14.736,62.159
-60-90,1314037,101.045,61.321,219.908,-9.354,19.32,49.119,78.612,42.563,180.087,-30.034,15.031,61.463

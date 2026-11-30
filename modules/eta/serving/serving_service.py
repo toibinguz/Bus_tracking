@@ -11,7 +11,6 @@ import logging
 import math
 import threading
 import time
-from pathlib import Path
 from datetime import datetime
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -19,7 +18,6 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from config.system_config import (
     CONGESTION_SPEED_THRESHOLD_KMPH,
     DEFAULT_ETA_POLL_SEC,
-    DEFAULT_DB_PATH,
     FREEFLOW_SPEED_THRESHOLD_KMPH,
     GPS_DRIFT_MAX_SPEED_KMPH,
     MACRO_SPEED_EMA_ALPHA,

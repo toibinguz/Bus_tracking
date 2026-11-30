@@ -5,7 +5,7 @@ Ghi nối đuôi (append-only) an toàn các bản ghi jsonl phân vùng theo ng
 
 import os
 import json
-from config import BUS_OUTPUT_DIR, TRAFFIC_OUTPUT_DIR, INCIDENT_OUTPUT_DIR
+from config import BUS_OUTPUT_DIR, INCIDENT_OUTPUT_DIR
 
 
 def append_jsonl_records(records, out_file_path):
@@ -20,11 +20,6 @@ def append_jsonl_records(records, out_file_path):
 
 def save_bus_telemetry_batch(records, date_tag, base_dir=BUS_OUTPUT_DIR):
     """Lưu các bản ghi xe buýt vào file phân vùng data/raw/bus/YYYY-MM-DD.jsonl."""
-    target_path = os.path.join(base_dir, f"{date_tag}.jsonl")
-    return append_jsonl_records(records, target_path)
-
-def save_traffic_flow_batch(records, date_tag, base_dir=TRAFFIC_OUTPUT_DIR):
-    """Lưu các bản ghi TomTom Flow vào file phân vùng data/raw/traffic/YYYY-MM-DD.jsonl."""
     target_path = os.path.join(base_dir, f"{date_tag}.jsonl")
     return append_jsonl_records(records, target_path)
 

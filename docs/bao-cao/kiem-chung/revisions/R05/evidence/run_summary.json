@@ -1,0 +1,67 @@
+{
+  "revision": "R05",
+  "input": {
+    "selection": "route 02; 2026-10-21 (baseline-fit day) and 2026-10-22 (post-fit day); all bus/incidents JSONL for those days",
+    "days": ["2026-10-21", "2026-10-22"],
+    "route_count": 1,
+    "feature_routes": ["02"],
+    "files": 405,
+    "files_by_category": {"bus": 245, "incidents": 160},
+    "bytes": 361912319,
+    "logical_input_sha256": "ae42e1325f069a0c2ed52cf465b5619d7fdf63d2875cb774133920849102c1ad",
+    "raw_bus_lines": 863684,
+    "unique_bus_events": 646949,
+    "raw_incident_rows": 26291,
+    "fit_end_date": "2026-10-21",
+    "to_day": "2026-10-22"
+  },
+  "local": {
+    "command": "python scripts/run_local_batch_pipeline.py --raw-dir <staged-input> --workspace <work/local> --fit-end-date 2026-10-21 --train-to-day 2026-10-22 --routes 02 --feature-routes 02 --export-features --workers 2",
+    "exit": 0,
+    "wall_seconds_total": 61.5,
+    "engines": ["cpp_native"],
+    "silver_rows": 20744,
+    "baseline_rows": 3468,
+    "feature_rows": 45028,
+    "python": "3.14.2",
+    "pyarrow": "26.0.0"
+  },
+  "docker": {
+    "project": "bus-ssot-test-r05-a",
+    "engine": "Docker 29.9.2, Linux WSL2",
+    "build_seconds_cached": 4.925,
+    "startup_seconds_healthy": 18.486,
+    "hdfs_upload_seconds": 95.602,
+    "spark_submit_wall_seconds": 208.392,
+    "stage_elapsed_seconds": {"silver": 170.789, "baseline": 10.598, "features": 16.136},
+    "exit": 0,
+    "engines": ["cpp_native"],
+    "silver_rows": 20744,
+    "baseline_rows": 3468,
+    "feature_rows": 45028,
+    "spark": "3.5.4",
+    "scala": "2.12.18",
+    "jvm": "OpenJDK 11.0.25",
+    "hadoop": "3.3.6",
+    "partitions": 2,
+    "driver_memory": "512m",
+    "executor_memory": "512m",
+    "total_executor_cores": 1
+  },
+  "parity": {
+    "silver": {"rows": 20744, "mismatch_rows": 0, "max_abs_delta": 0.0, "duplicate_keys_local": 0, "duplicate_keys_docker": 0},
+    "gold_baseline": {"rows": 3468, "mismatch_rows": 0, "max_abs_delta": 0.0, "duplicate_keys_local": 0, "duplicate_keys_docker": 0},
+    "causal_features": {"rows": 45028, "mismatch_rows": 0, "max_abs_delta": 0.0, "duplicate_keys_local": 0, "duplicate_keys_docker": 0},
+    "keys": {"silver": ["event_id"], "gold_baseline": ["route_code", "direction", "from_station_order", "to_station_order", "day_type", "hour_slot"], "causal_features": ["route", "vehicle", "journey", "target", "as_of", "direction_id"]}
+  },
+  "declared_resources": {
+    "namenode": "768 MB / 1.0 CPU", "datanode": "512 MB / 0.75 CPU each",
+    "spark_master": "1024 MB / 1.0 CPU", "spark_worker": "1152 MB / 1.5 CPU each",
+    "network": "hdfs-private internal=true; host loopback ports 9870/8080/7077"
+  },
+  "notes": [
+    "Local wall includes serving sync; Docker Spark wall covers silver+baseline+features only, so times are boundaries not like-for-like speedup.",
+    "One measured run per mode; no statistical P95.",
+    "HDFS empty dedicated namespace and unique project volumes; no existing deployment touched."
+  ]
+}

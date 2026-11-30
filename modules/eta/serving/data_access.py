@@ -17,8 +17,6 @@ from urllib.parse import quote
 
 from config.system_config import (
     CONFIG_FILE,
-    DAY_TYPE_SATURDAY,
-    DAY_TYPE_SUNDAY,
     DEFAULT_DB_PATH,
     DEFAULT_TIMBUS_DB_PATH,
     DEFAULT_URBAN_BUS_SPEED_KMPH,
@@ -29,7 +27,6 @@ from modules.eta.serving.dto import (
     RouteShapeResponse,
     RouteStationsResponse,
     StationItemDTO,
-    normalize_direction,
 )
 
 logger = logging.getLogger(__name__)

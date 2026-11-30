@@ -1,0 +1,44 @@
+[
+  {
+    "name": "bus-ssot-test-r05-a-namenode-1",
+    "image": "sha256:dae0be7e4e2319a9b4324e866adec65cc1a0964ae1677d679d7bc62ee2a01dda",
+    "status": "running",
+    "memory_bytes": 805306368,
+    "nano_cpus": 1000000000
+  },
+  {
+    "name": "bus-ssot-test-r05-a-datanode-1",
+    "image": null,
+    "status": null,
+    "memory_bytes": null,
+    "nano_cpus": null
+  },
+  {
+    "name": "bus-ssot-test-r05-a-datanode-2",
+    "image": null,
+    "status": null,
+    "memory_bytes": null,
+    "nano_cpus": null
+  },
+  {
+    "name": "bus-ssot-test-r05-a-spark-master-1",
+    "image": "sha256:d677fefac5f09adf10ec25765130512b9ad191f41240c66708a648b3747c6e7f",
+    "status": "running",
+    "memory_bytes": 1073741824,
+    "nano_cpus": 1000000000
+  },
+  {
+    "name": "bus-ssot-test-r05-a-spark-worker-1",
+    "image": null,
+    "status": null,
+    "memory_bytes": null,
+    "nano_cpus": null
+  },
+  {
+    "name": "bus-ssot-test-r05-a-spark-worker-2",
+    "image": null,
+    "status": null,
+    "memory_bytes": null,
+    "nano_cpus": null
+  }
+]

@@ -1,7 +1,7 @@
 """Executor-side raw validation and bounded, vehicle-independent projection."""
 
 from .hf_bronze import descriptor
-from modules.lakehouse.pipeline.silver import merge_bus, normalize_batch, project_vehicles
+from modules.lakehouse.pipeline.silver import merge_bus, normalize_batch, project_vehicles  # noqa: F401  (merge_bus/project_vehicles re-export cho tests/lakehouse)
 
 
 def read_batches(manifests, reference, max_batch_bytes):

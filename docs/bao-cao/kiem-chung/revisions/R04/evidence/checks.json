@@ -1,0 +1,24 @@
+{
+  "accuracy_test_rows": 8380786,
+  "group_plus_outside_equals_total": true,
+  "baseline_model_same_rows": true,
+  "threshold_monotonic": true,
+  "model_mae_better_all_groups": true,
+  "api_requests": 200,
+  "api_all_200": true,
+  "api_model_and_nonempty": true,
+  "api_p95_ge_p50": true,
+  "examples_selected": 2,
+  "examples_have_span": true,
+  "example_counts_sum": 96,
+  "figures": {
+    "fig_eta_examples.png": 188114
+  },
+  "report_has_fig8": true,
+  "report_has_accuracy_table": true,
+  "not_exact_reproduction_label": true,
+  "canonical_chapters": 7,
+  "canonical_separators": 3,
+  "replacement_chars": 0,
+  "all_ok": true
+}

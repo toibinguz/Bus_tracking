@@ -1,0 +1,16 @@
+{
+  "revision_id": "R07",
+  "status": "complete",
+  "changes": [
+    "6.1 split into data scale, Batch local/Spark measured execution, API latency, storage integrity/recovery",
+    "Removed duplicate local/Docker prose; retained one bounded-scope sentence and one timing-boundary explanation",
+    "6.2 split into evaluation setting, overall result, breakdowns, actual-time accuracy, chronological examples",
+    "Figures 5-8 placed adjacent to the tables/paragraphs they illustrate",
+    "Historical 8.306.167 three-bin MedAE detail kept separate from supplemental 8.380.786 Gold measurement",
+    "Wide eight-column supplemental table split into two five-column tables with same four groups/numbers",
+    "6.3 split into evaluation method, L1 bias meaning, far-horizon error, evidence scope",
+    "R06 result/meaning rows and all R02 L1/bias interpretation retained"
+  ],
+  "canonical_sha256": "94531a6846eb40b9658a50b67ffdc076687541427974b8e76f692e100a6526ed",
+  "canonical_hash_encoding": "UTF-8, LF line endings"
+}

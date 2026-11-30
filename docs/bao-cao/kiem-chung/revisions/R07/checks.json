@@ -1,0 +1,20 @@
+{
+  "chapter5_unchanged": true,
+  "chapter7_unchanged": true,
+  "new_numbers_all_present": true,
+  "missing_numbers": [],
+  "historical_and_supplemental_distinct": true,
+  "figures_5_to_8_present": true,
+  "wide_table_split": true,
+  "eight_col_header_removed": true,
+  "all_links_exist": true,
+  "missing_links": [],
+  "heading_blank_lines": true,
+  "blank_line_issues": [],
+  "canonical_chapters": 7,
+  "canonical_separators": 3,
+  "replacement_chars": 0,
+  "all_ok": true,
+  "canonical_sha256": "94531a6846eb40b9658a50b67ffdc076687541427974b8e76f692e100a6526ed",
+  "canonical_hash_encoding": "UTF-8, LF line endings"
+}

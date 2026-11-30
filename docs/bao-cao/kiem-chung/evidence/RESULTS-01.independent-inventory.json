@@ -1,0 +1,77 @@
+{
+  "checked_at": "2026-11-30T19:43:48.923313+07:00",
+  "method": "Orchestrator independent check: Parquet footers only; read-only SQLite transactions. No inference or pipeline run.",
+  "observed": {
+    "silver_telemetry": {
+      "path": "data/lakehouse/silver/route_projected_telemetry",
+      "parquet_files": 1882,
+      "bytes": 1133418025,
+      "rows": 10107944,
+      "metadata_stable": true,
+      "MiB": 1080.911660194397
+    },
+    "silver_incidents": {
+      "path": "data/lakehouse/silver/fact_route_tomtom_incidents",
+      "parquet_files": 46,
+      "bytes": 25071398,
+      "rows": 1414215,
+      "metadata_stable": true,
+      "MiB": 23.909948348999023
+    },
+    "gold_baseline": {
+      "path": "data/lakehouse/gold/agg_segment_travel_times",
+      "parquet_files": 1,
+      "bytes": 2402119,
+      "rows": 169830,
+      "metadata_stable": true,
+      "MiB": 2.290839195251465
+    },
+    "gold_causal_features": {
+      "path": "data/lakehouse/gold/causal_features/features",
+      "parquet_files": 48,
+      "bytes": 1568969030,
+      "rows": 23366292,
+      "metadata_stable": true,
+      "MiB": 1496.2854671478271
+    },
+    "total_parquet": {
+      "parquet_files": 1977,
+      "bytes": 2729860572,
+      "rows": 35058281,
+      "MiB": 2603.3979148864746
+    },
+    "serving_bus_system.db": {
+      "path": "data/serving_bus_system.db",
+      "bytes": 44244992,
+      "MiB": 42.1953125,
+      "tables": [
+        "agg_segment_travel_times",
+        "canonical_route_master",
+        "canonical_shape_master",
+        "canonical_station_master",
+        "eta_baseline_manifest"
+      ],
+      "counted_table": "agg_segment_travel_times",
+      "rows": 169830
+    },
+    "speed_view.db": {
+      "path": "data/speed_view.db",
+      "bytes": 25755648,
+      "MiB": 24.5625,
+      "tables": [
+        "live_incidents_snapshot",
+        "poller_health",
+        "recent_timbus_focus",
+        "speed_batches",
+        "store_meta"
+      ],
+      "counted_table": "speed_batches",
+      "rows": 9412
+    }
+  },
+  "limitations": [
+    "Counts aggregate different processing layers, not unique GPS observations.",
+    "SQLite counts describe a read transaction, not historical publication atomicity.",
+    "File sizes describe main SQLite files; WAL/SHM overhead is separate."
+  ]
+}

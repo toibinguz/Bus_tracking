@@ -1,0 +1,54 @@
+{
+  "check": "Full multiset equality across every column of Gold baseline Parquet and Serving SQLite table; duplicates retained",
+  "checked_at": "2026-11-30T19:35:26.864178+07:00",
+  "parquet_path": "data/lakehouse/gold/agg_segment_travel_times/part-00000.snappy.parquet",
+  "sqlite_path": "data/serving_bus_system.db",
+  "columns": [
+    "route_code",
+    "direction",
+    "from_station_order",
+    "to_station_order",
+    "from_station_id",
+    "to_station_id",
+    "from_station_name",
+    "to_station_name",
+    "segment_length_m",
+    "day_type",
+    "hour_slot",
+    "sample_count",
+    "quality_tier",
+    "tt_p10_sec",
+    "tt_p50_sec",
+    "tt_p90_sec",
+    "tt_mean_sec",
+    "tt_std_sec"
+  ],
+  "parquet_rows": 169830,
+  "sqlite_rows": 169830,
+  "all_rows_equal": true,
+  "parquet_only_rows": 0,
+  "sqlite_only_rows": 0,
+  "metadata_stable": true,
+  "input_metadata_before": {
+    "data\\lakehouse\\gold\\agg_segment_travel_times\\part-00000.snappy.parquet": {
+      "mtime_ns": 1795777727705112300,
+      "bytes": 2402119
+    },
+    "data\\serving_bus_system.db": {
+      "mtime_ns": 1795777779500587700,
+      "bytes": 44244992
+    }
+  },
+  "input_metadata_after": {
+    "data\\lakehouse\\gold\\agg_segment_travel_times\\part-00000.snappy.parquet": {
+      "mtime_ns": 1795777727705112300,
+      "bytes": 2402119
+    },
+    "data\\serving_bus_system.db": {
+      "mtime_ns": 1795777779500587700,
+      "bytes": 44244992
+    }
+  },
+  "parquet_sha256": "181d94f299ae997d2de44bc430b069cad85688249372e5dc8a631e775f5d260e",
+  "limitation": "Current content equality does not establish atomicity or identify the historical publication run. SQLite transaction opened read-only; raw records not exported."
+}
