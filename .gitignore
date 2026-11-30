@@ -56,3 +56,6 @@ experiments/**/*.json
 
 # Quarantined legacy local lakehouse / runtime / DB (never tracked)
 /_quarantine_legacy/
+
+# Local Serena MCP workspace state
+.serena/
