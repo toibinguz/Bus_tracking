@@ -1,11 +1,11 @@
 {
-  "timestamp": "2026-11-30 05:05:35",
-  "total_configured": 882,
-  "active_rolling": 475,
-  "depot_idle": 356,
-  "stale_frozen": 73,
+  "timestamp": "2026-12-01 05:03:05",
+  "total_configured": 893,
+  "active_rolling": 467,
+  "depot_idle": 371,
+  "stale_frozen": 44,
   "offline": 0,
   "reassigned_count": 0,
-  "newly_added_count": 27,
-  "pruned_zombies_count": 49
+  "newly_added_count": 30,
+  "pruned_zombies_count": 19
 }
