@@ -10,7 +10,7 @@
 
 ## 1.1. Mục tiêu và phạm vi ứng dụng
 
-Bài toán cốt lõi là dự báo thời gian xe buýt đến trạm (ETA — estimated time of arrival) theo thời gian thực. Một truy vấn được mô tả bằng bộ ba $(route, direction, station\_order)$ cùng thời điểm hỏi $t_q$; hệ thống phải trả về danh sách các xe đang trên hành trình tiến về trạm đích, mỗi xe kèm ETA tính bằng giây, khoảng cách còn lại tới trạm, hướng di chuyển và nguồn vị trí (BusMap hay TimBus). Kết quả được sắp xếp theo ETA tăng dần để người dùng thấy ngay xe gần nhất. Đầu vào không phải một ảnh chụp tĩnh mà là trạng thái vận hành tại thời điểm hỏi, nên mỗi lần gọi phải phản ánh vị trí mới nhất của đội xe trên tuyến đang xem.
+Bài toán cốt lõi là dự báo thời gian xe buýt đến trạm (ETA — estimated time of arrival) theo thời gian thực. Một truy vấn được mô tả bằng bộ ba `(route, direction, station_order)` cùng thời điểm hỏi `t_q`; hệ thống phải trả về danh sách các xe đang trên hành trình tiến về trạm đích, mỗi xe kèm ETA tính bằng giây, khoảng cách còn lại tới trạm, hướng di chuyển và nguồn vị trí (BusMap hay TimBus). Kết quả được sắp xếp theo ETA tăng dần để người dùng thấy ngay xe gần nhất. Đầu vào không phải một ảnh chụp tĩnh mà là trạng thái vận hành tại thời điểm hỏi, nên mỗi lần gọi phải phản ánh vị trí mới nhất của đội xe trên tuyến đang xem.
 
 Bài toán có các điều kiện biên rõ ràng. Tại trạm đầu bến (`station_order = 0`), chưa tồn tại chặng phía trước để nội suy; hệ thống trả trạng thái "đầu bến, xe xuất bến theo điều độ" thay vì một ETA động học sai lệch. Với các trạm mà xe đã vượt qua, xe đó bị loại khỏi danh sách ứng viên vì không còn "tiến về" trạm nữa; tương tự, xe không khớp chiều hoặc lệch khỏi hành lang tim tuyến quá ngưỡng cũng bị loại. Khi chưa có dữ liệu quan sát đủ để mô hình hóa, hệ thống phải trả về câu trả lời suy giảm có kiểm soát (không có xe, lỗi upstream, hoặc tuyến ngoài phạm vi dự báo) kèm lý do, thay vì bịa ra một con số. Các điều kiện biên này không phải chi tiết phụ mà quyết định tính đúng đắn của toàn bộ đường ống dữ liệu phía sau.
 
@@ -368,14 +368,14 @@ flowchart TB
   R1 --> R2["get_route_stations"]
   R2 --> R3["get_timbus_anchors → chọn poll_sec (5s/15s)"]
   R3 --> B0{"Trạm 0 hoặc ngoài phạm vi baseline?"}
-  B0 -->|"có" --> DEG["Phản hồi suy giảm có kiểm soát (không có xe / chưa hỗ trợ)"]
-  B0 -->|"không" --> L["fetch_live_vehicles_for_route"]
+  B0 -->|"có"| DEG["Phản hồi suy giảm có kiểm soát (không có xe / chưa hỗ trợ)"]
+  B0 -->|"không"| L["fetch_live_vehicles_for_route"]
   L --> B1{"Lỗi upstream hoặc không có xe?"}
-  B1 -->|"có" --> DEG
-  B1 -->|"không" --> SM["_get_shape_model"]
+  B1 -->|"có"| DEG
+  B1 -->|"không"| SM["_get_shape_model"]
   SM --> B2{"Có hỗ trợ TimBus?"}
-  B2 -->|"có" --> SYNC["_sync_route_both_directions"]
-  B2 -->|"không" --> PREP["_prepare_vehicle + update_observation + _observe_causal_snapshot + _filter_station_vehicles"]
+  B2 -->|"có"| SYNC["_sync_route_both_directions"]
+  B2 -->|"không"| PREP["_prepare_vehicle + update_observation + _observe_causal_snapshot + _filter_station_vehicles"]
   SYNC --> INC["get_live_incidents_for_route + _causal.observe_incidents"]
   PREP --> INC
   INC --> FEA["Mỗi xe: project_filter_extrapolate → _causal.features (40 đặc trưng)"]
@@ -386,7 +386,7 @@ flowchart TB
 
 **Các bước chính.** Luồng bắt đầu bằng việc phân giải tuyến và lấy danh sách trạm theo chiều; từ thông tin neo TimBus, hệ thống chọn nhịp truy vấn live (5 giây khi có TimBus, 15 giây khi chỉ có BusMap). Hai nhánh suy giảm được kiểm tra sớm: trạm đầu bến (`station_order = 0`) chưa có chặng trước để nội suy, và tuyến nằm ngoài phạm vi baseline khả dụng. Khi điều kiện hợp lệ, hệ thống lấy vị trí live của tuyến rồi lấy mô hình hình học để chiếu điểm. Nếu có TimBus, một nhánh đồng bộ hợp nhất hai nguồn và cập nhật trạng thái; nếu không, chỉ dùng BusMap nhưng vẫn cập nhật bộ trích đặc trưng và quan sát các xe.
 
-Tiếp theo, sự cố sự cố được nạp cho tuyến/chiều và nạp vào bộ trích đặc trưng dưới dạng các khoảng dọc tuyến còn hiệu lực. Với mỗi xe ứng viên, hệ thống lọc theo độ tươi, hành lang và hướng, rồi trích 40 đặc trưng. Từ đặc trưng đó, mô hình dự báo phần dư và ETA được dựng theo `max(5.0, baseline_p50 + delta)`; nếu mô hình không khả dụng, tuyến lạ, hoặc mẫu rơi vào cold-start, hệ thống tự rơi về baseline và ghi lý do. Cuối cùng, `compute_station_eta` tính khoảng an toàn P10/P50/P90, độ đệm và trạng thái giao thông, còn bước giới hạn theo khoảng cách bảo đảm ETA tăng đơn điệu theo khoảng cách; danh sách được sắp xếp theo ETA tăng dần để trả về.
+Tiếp theo, sự cố được nạp cho tuyến/chiều và nạp vào bộ trích đặc trưng dưới dạng các khoảng dọc tuyến còn hiệu lực. Với mỗi xe ứng viên, hệ thống lọc theo độ tươi, hành lang và hướng, rồi trích 40 đặc trưng. Từ đặc trưng đó, mô hình dự báo phần dư và ETA được dựng theo `max(5.0, baseline_p50 + delta)`; nếu mô hình không khả dụng, tuyến lạ, hoặc mẫu rơi vào cold-start, hệ thống tự rơi về baseline và ghi lý do. Cuối cùng, `compute_station_eta` tính khoảng an toàn P10/P50/P90, độ đệm và trạng thái giao thông, còn bước giới hạn theo khoảng cách bảo đảm ETA tăng đơn điệu theo khoảng cách; danh sách được sắp xếp theo ETA tăng dần để trả về.
 
 **Chính sách suy giảm có kiểm soát.** `eta_policy.py` định nghĩa chuỗi quyết định thay cho việc "đoán" khi dữ liệu không đủ tin cậy:
 
@@ -456,6 +456,10 @@ Mức cải thiện lớn hơn khi có sự cố cho thấy mô hình khai thác
 **Tính ổn định trên toàn bộ 48 tuyến.** Trên cả **48/48 tuyến**, `causal_eta_v3` đều giảm sai số so với Gold Baseline — không có tuyến nào bị tệ đi. Nhóm tuyến có sai số tuyệt đối thấp nhất gồm các tuyến ngắn hoặc mật độ trạm dày như `BRT01` (87,87 s → 70,50 s), `56B` (101,54 s → 77,20 s), `123` (111,00 s → 78,22 s). Nhóm cải thiện mạnh nhất là các tuyến dài, biến động lớn như `61` (231,98 s → 156,24 s, −75,74 s), `39` (266,51 s → 197,52 s, −68,99 s), `E03` (223,29 s → 154,77 s, −68,52 s) và `48` (279,91 s → 211,93 s, −67,98 s). Mẫu hình này nhất quán với vai trò của mô hình: đó là bộ hiệu chỉnh phần dư, nên giá trị của nó thể hiện rõ nhất ở những tuyến mà baseline lịch sử còn thô.
 
 ![Hình 6. MAE theo từng tuyến, Gold Baseline so với causal_eta_v3 (48/48 tuyến đều giảm sai số)](hinh/fig_eta_per_route_48.png)
+
+![Hình 7. Phổ hội tụ ETA trên toàn tập test và quỹ đạo 2 chuyến thực tế, Gold Baseline so với causal_eta_v3](hinh/fig_eta_convergence_test.png)
+
+Để kiểm chứng trực tiếp năng lực hội tụ của mô hình thay vì chỉ dựa vào các chỉ số tổng hợp, nhóm chạy lại inference của `causal_eta_v3` trên **4.201.498 mẫu** thuộc tập test có thời gian thực còn lại trong khoảng 0–1200 giây, gom theo bin rộng 30 giây (đủ 40 bin). Kết quả cho thấy phổ dự báo thu hẹp mượt và bám sát đường thực tế khi xe tiến gần trạm: tại mốc ~600 giây, dải P10–P90 của `causal_eta_v3` rộng 230,5 giây với sai số trung vị 57,4 giây (Gold Baseline 67,3 giây); tại ~300 giây, dải còn 158,5 giây với sai số trung vị 39,1 giây (baseline 53,1 giây); tại ~60 giây, dải chỉ còn 67,6 giây với sai số trung vị 15,6 giây (baseline 47,3 giây). Đáng chú ý, sai số trung vị của mô hình giảm nhanh hơn baseline khi về gần trạm — dấu hiệu mô hình khai thác tốt thông tin vị trí và vận tốc ngay trước trạm. Về tính đơn điệu, trung vị ETA dự báo giảm ở **39/39 bước chuyển bin liên tiếp** khi thời gian thực còn lại giảm từ 1200 giây về 0 giây, tức phổ hội tụ không có bước nhảy ngược bất thường. Panel B minh họa hai quỹ đạo thật được chọn tự động từ tập test: chuyến trên tuyến 99 (xe `29B18873`, hành trình 4132, 149 điểm, không có sự cố) và chuyến trên tuyến 27 (xe `29B40073`, hành trình 7368, 208 điểm, có sự cố); cả hai đều trải gần 1300 giây và cho thấy đường dự báo giảm liên tục, mượt, bám sát đường thực tế trong suốt hành trình.
 
 ## 6.3. Thảo luận hạn chế và hướng cải thiện
 
