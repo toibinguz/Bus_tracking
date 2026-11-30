@@ -1,4 +1,0 @@
-plan,filter,seconds,rows,bytes_hint,speedup_vs_full
-full_scan,,0.3141,10107944,1133418025.0,1.0
-route_partition,route_code=01,0.0091,169114,,34.516
-route_day_partition,route_code=01&dt=2026-11-19,0.0009,9477,,349.0
