@@ -1,0 +1,34 @@
+{
+  "source": "docs/bao-cao/kiem-chung/evidence/ETA-03.original-run-log.json",
+  "metric": "median_absolute_error_seconds",
+  "bin_width_s": 30,
+  "bins": [
+    {
+      "minutes_approx": 1,
+      "bin_start_s": 30,
+      "bin_end_s": 60,
+      "bin_center_s": 45,
+      "n": 123053,
+      "baseline_medae_s": 47.3,
+      "model_medae_s": 15.6
+    },
+    {
+      "minutes_approx": 5,
+      "bin_start_s": 270,
+      "bin_end_s": 300,
+      "bin_center_s": 285,
+      "n": 117358,
+      "baseline_medae_s": 53.1,
+      "model_medae_s": 39.1
+    },
+    {
+      "minutes_approx": 10,
+      "bin_start_s": 570,
+      "bin_end_s": 600,
+      "bin_center_s": 585,
+      "n": 108252,
+      "baseline_medae_s": 67.3,
+      "model_medae_s": 57.4
+    }
+  ]
+}

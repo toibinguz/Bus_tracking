@@ -1,0 +1,388 @@
+{
+  "silver": {
+    "rows_local": 20744,
+    "rows_docker": 20744,
+    "same_columns": true,
+    "duplicate_keys_local": 0,
+    "duplicate_keys_docker": 0,
+    "mismatch_rows": 0,
+    "columns": {
+      "plate": {
+        "mismatches": 0
+      },
+      "device_update_time": {
+        "mismatches": 0
+      },
+      "direction": {
+        "mismatches": 0
+      },
+      "provenance": {
+        "mismatches": 0
+      },
+      "legacy_ping_id": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "route_id": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "vehicle_id": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "device_epoch_s": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "device_epoch": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "lat": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "lon": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "s_bus_m": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-05
+      },
+      "cross_track_m": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-05
+      },
+      "derived_speed_kmh": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "route": {
+        "mismatches": 0
+      },
+      "dt": {
+        "mismatches": 0
+      }
+    },
+    "keys_equal": true
+  },
+  "gold_baseline": {
+    "rows_local": 3468,
+    "rows_docker": 3468,
+    "same_columns": true,
+    "duplicate_keys_local": 0,
+    "duplicate_keys_docker": 0,
+    "mismatch_rows": 0,
+    "columns": {
+      "from_station_id": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 0.05
+      },
+      "to_station_id": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 0.05
+      },
+      "from_station_name": {
+        "mismatches": 0
+      },
+      "to_station_name": {
+        "mismatches": 0
+      },
+      "segment_length_m": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 0.05
+      },
+      "sample_count": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 0.05
+      },
+      "quality_tier": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 0.05
+      },
+      "tt_p10_sec": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 0.05
+      },
+      "tt_p50_sec": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 0.05
+      },
+      "tt_p90_sec": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 0.05
+      },
+      "tt_mean_sec": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 0.05
+      },
+      "tt_std_sec": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 0.05
+      }
+    },
+    "keys_equal": true
+  },
+  "causal_features": {
+    "rows_local": 45028,
+    "rows_docker": 45028,
+    "same_columns": true,
+    "duplicate_keys_local": 0,
+    "duplicate_keys_docker": 0,
+    "mismatch_rows": 0,
+    "columns": {
+      "route_id_idx": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "current_station_order": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "target_station_order": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "day_type": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "day_of_week": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "hour_slot": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "sin_time": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "cos_time": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "s_bus_m": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "s_target_m": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "remaining_distance_m": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "n_stations_ahead": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "progress_ratio": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "target_progress_ratio": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "dist_to_next_station_m": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "ego_speed_avg_3min_kmh": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "ego_speed_avg_5min_kmh": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "baseline_eta_p50_sec": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "baseline_eta_mean_sec": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "baseline_eta_p10_sec": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "baseline_eta_p90_sec": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "baseline_eta_p90_minus_p10_sec": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "baseline_eta_rss_std_sec": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "baseline_eta_mean_minus_p50_sec": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "baseline_max_seg_p90_sec": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "baseline_tier0_frac": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "route_base_speed_kmh": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "route_station_spacing_m": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "lead_bus_dist_ahead_m": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "follow_bus_dist_behind_m": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "n_active_buses_on_route": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "n_buses_in_corridor_ahead": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "lead_bus_speed_kmh": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "follow_bus_speed_kmh": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "lead_bus_speed_ratio": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "inc_ahead_total_delay_sec": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "inc_dist_to_nearest_m": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "inc_ahead_jam_length_m": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "inc_info_age_sec": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "split": {
+        "mismatches": 0
+      },
+      "eta_seconds": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "bracket_before": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "bracket_after": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "crossing_epoch": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      },
+      "history_seconds": {
+        "max_abs_delta": 0.0,
+        "mismatches": 0,
+        "tolerance": 1e-06
+      }
+    },
+    "keys_equal": true
+  },
+  "local_engines": [
+    "cpp_native"
+  ],
+  "docker_engines": [
+    "cpp_native"
+  ]
+}

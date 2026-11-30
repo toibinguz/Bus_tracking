@@ -1,0 +1,41 @@
+{
+  "revision": "R05",
+  "full_corpus_run_performed": false,
+  "scope": {
+    "raw_capture": "all bus/incidents capture files for 2026-10-21 and 2026-10-22 (405 files; 361.912.319 bytes; 863.684 raw bus lines; 26.291 incidents)",
+    "processed_filter": "route 02 only; fit_end 2026-10-21; post-fit day 2026-10-22",
+    "stage_chain": [
+      "Silver",
+      "Gold baseline",
+      "Gold causal features"
+    ],
+    "local_extra": "Serving sync",
+    "not_scope": "43-day/48-route full corpus"
+  },
+  "run_counts": {
+    "local": 1,
+    "docker": 1
+  },
+  "results": {
+    "local_wall_s": 61.5,
+    "docker_spark_wall_s": 208.392,
+    "silver_rows": 20744,
+    "baseline_rows": 3468,
+    "feature_rows": 45028,
+    "parity_mismatch_rows": 0,
+    "max_numeric_delta": 0.0,
+    "native_engine_both": true
+  },
+  "completed_remaining_work": [
+    "local run",
+    "dedicated Docker Spark/HDFS run",
+    "stable-key output parity",
+    "report integration"
+  ],
+  "paths": {
+    "receipt": "docs/bao-cao/kiem-chung/revisions/R05/evidence/receipt.json",
+    "checks": "docs/bao-cao/kiem-chung/revisions/R05/evidence/checks.json",
+    "parity": "docs/bao-cao/kiem-chung/revisions/R05/evidence/parity.json"
+  },
+  "canonical_sha256": "679f234f7f86cddc233747c6ab03aa71fc9e6195dd8a404314c16947fcf67254"
+}
