@@ -1,26 +1,21 @@
 from __future__ import annotations
 
 from modules.lakehouse.pipeline.features import (
-    FEATURES,
     SPLIT_NAMES,
     GOLD_CAUSAL_FEATURE_COLUMNS,
-    RouteReferenceLookup,
     build_route_feature_metadata,
-    extract_route_causal_features_partition,
     compute_route_features,
     project_window_intervals, incident_window,
-    _date_epoch,
 )
 
 from datetime import datetime
-from config.system_config import TZ_HANOI
 
 
 from modules.lakehouse.pipeline.spec import (
-    FEATURE_START, FORECAST_SECONDS, MAX_SESSION_EVENTS, logic_version, run_pipeline, stage_manifest, validate_counts,
+    FEATURE_START, FORECAST_SECONDS, run_pipeline, stage_manifest, validate_counts,
 )
 from modules.lakehouse.hdfs.spark_adapter import SparkAdapter, cli_spec
-from config.system_config import BASELINE_FIT_END_DATE, TEST_SPLIT_START_DATE, TEST_SPLIT_END_DATE
+from config.system_config import TEST_SPLIT_START_DATE, TEST_SPLIT_END_DATE
 
 
 def main():
@@ -45,7 +40,7 @@ def main():
 
 def execute(spec, args, source, baseline_manifest):
     """PySpark entrypoint: HDFS Silver + Gold Baseline -> HDFS Gold Causal Features (C++17 + fallback)."""
-    from datetime import date, timedelta, timezone
+    from datetime import date, timezone
     import gc
     import json
     from pathlib import Path
@@ -66,12 +61,11 @@ def execute(spec, args, source, baseline_manifest):
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
 
-    from config.system_config import BASELINE_FIT_END_DATE, TEST_SPLIT_END_DATE, TEST_SPLIT_START_DATE
+    from config.system_config import BASELINE_FIT_END_DATE
     from modules.lakehouse.hdfs.hf_bronze import digest, encoded
     from modules.lakehouse.hdfs.gold_publication import publish_gold
 
     hdfs_root = "hdfs://namenode:8020/bus-eta/v1"
-    publications = hdfs_root + "/_published/history_snapshots"
     gold_baseline_root_prefix = hdfs_root + "/gold/agg_segment_travel_times"
     gold_features_root_prefix = hdfs_root + "/gold/causal_features"
 
@@ -170,8 +164,6 @@ def execute(spec, args, source, baseline_manifest):
         inc_obs_path = source["snapshot_path"].rstrip("/") + "/incident_observations"
         intervals = sc.emptyRDD()
         if source.get("incident_observations") and fs.exists(jpath(inc_obs_path)):
-            from modules.ingestion.projection.tomtom_incident_projector import DEFAULT_TTL_SEC, MAX_BATCH_GAP_SEC
-
             observations = spark.read.parquet(inc_obs_path).withColumn(
                 "incident_id", F.get_json_object("raw_json", "$.incident_id")
             )

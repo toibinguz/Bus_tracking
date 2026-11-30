@@ -16,8 +16,6 @@ and docs/04_TECHNICAL_DEBT_AND_OPEN_ISSUES_LEDGER.md:
 """
 
 import gc
-import json
-import math
 import os
 import sqlite3
 import sys
@@ -48,20 +46,11 @@ from config.system_config import (
     BASELINE_FIT_END_DATE,
     BASELINE_MAX_HOUR_SLOT,
     BASELINE_MIN_HOUR_SLOT,
-    BASELINE_SAT_SUN_KERNEL_MIN_DIRECT,
-    BASELINE_TIER0_MIN_SAMPLES,
-    BASELINE_TIER0_MIN_SAMPLES_WEEKEND,
-    BASELINE_TIER1_MIN_SAMPLES,
-    BRACKET_MAX_DS_M,
-    BRACKET_MAX_DT_SEC,
-    BRACKET_SEG_LEN_FACTOR,
     CANONICAL_START_DATE,
     DAY_TYPE_SATURDAY,
     DAY_TYPE_SUNDAY,
     DAY_TYPE_WEEKDAY,
     DEFAULT_DB_PATH,
-    DEFAULT_URBAN_BUS_SPEED_KMPH,
-    EXCLUDE_TERMINAL_BOUNDARY_STATIONS,
     SEGMENT_MAX_SPEED_KMPH,
     SEGMENT_MIN_SPEED_KMPH,
     TEST_SPLIT_START_DATE,
@@ -76,7 +65,6 @@ from modules.eta.baseline.baseline_core import (
     build_route_baseline_rows,
     extract_bracketed_station_arrivals,
     get_active_corridor_stations,
-    get_bus_terminal_or_corridor_status,
 )
 
 DB_PATH = os.path.join(BASE_DIR, DEFAULT_DB_PATH)

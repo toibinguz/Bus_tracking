@@ -10,7 +10,7 @@ ETA_core_p50 = ML (calibrated) nếu khả dụng, ngược lại baseline_p50. 
 import math
 from dataclasses import dataclass
 from datetime import datetime
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 from config.system_config import (
     BUFFER_ALPHA_SIGMA,

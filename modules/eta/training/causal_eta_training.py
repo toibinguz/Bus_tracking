@@ -18,7 +18,7 @@ from config.system_config import BASELINE_MAX_HOUR_SLOT, BASELINE_MIN_HOUR_SLOT,
 from modules.eta.features.causal_eta import CATEGORICAL, FEATURES
 
 
-from modules.eta.features.training_replay import Crossing, TrainingReplay, MAX_LABEL_BRACKET_SEC, MAX_LABEL_BRACKET_M
+from modules.eta.features.training_replay import TrainingReplay  # noqa: F401  (re-export cho training/__init__ và tests)
 
 BASE = 'baseline_eta_p50_sec'
 MONOTONE_SPEED_FEATURES = frozenset({

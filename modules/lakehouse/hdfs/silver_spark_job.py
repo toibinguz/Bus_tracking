@@ -1,5 +1,4 @@
 """U3: recompute an immutable, published observed Silver snapshot from received HF batches."""
-import argparse
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -18,7 +17,7 @@ PUBLICATIONS = HDFS + '/_published/history_snapshots'
 
 
 from modules.lakehouse.pipeline.spec import (
-    FEATURE_START, FORECAST_SECONDS, MAX_SESSION_EVENTS, logic_version, run_pipeline, stage_manifest, validate_counts,
+    FEATURE_START, FORECAST_SECONDS, MAX_SESSION_EVENTS, logic_version, run_pipeline, stage_manifest,
 )
 from modules.lakehouse.hdfs.spark_adapter import SparkAdapter, cli_spec
 from config.system_config import BASELINE_FIT_END_DATE, TEST_SPLIT_START_DATE, TEST_SPLIT_END_DATE
