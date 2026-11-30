@@ -4,10 +4,9 @@ Single Source of Truth: All parameters, thresholds, intervals, and credentials.
 """
 
 import os
-import sys
 import hashlib
 import random
-from datetime import datetime, timezone, timedelta, time as dtime
+from datetime import datetime, timezone, timedelta
 from typing import Any
 
 # -------------------------------------------------------------
@@ -15,7 +14,6 @@ from typing import Any
 # -------------------------------------------------------------
 CONFIG_FILE = "data/metadata/hust_cluster_config.json"
 BUS_OUTPUT_DIR = "data/raw/bus"
-TRAFFIC_OUTPUT_DIR = "data/raw/traffic"
 INCIDENT_OUTPUT_DIR = "data/raw/incidents"
 TOMTOM_QUOTA_FILE = "data/metadata/tomtom_quota_tracker.json"
 DAILY_HEALTH_FILE = "data/metadata/daily_catalog_health.json"
@@ -34,18 +32,13 @@ def get_database_path() -> str:
 # -------------------------------------------------------------
 # 2. TOMTOM FREEMIUM BUDGET & LIMITS
 # -------------------------------------------------------------
-# Đã loại bỏ hoàn toàn TomTom Flow để giải phóng hệ thống và tối đa hóa tính tổng quát hóa.
-ENABLE_TOMTOM_FLOW = False
-MAX_TOMTOM_FLOW_DAILY = 0
-MAX_TOMTOM_FLOW_MONTHLY = 0
-
 # Tối đa hóa TomTom Incident API: Sát mốc 80 requests/ngày (Hạn ngạch tháng: 2,500 req/tháng)
 MAX_TOMTOM_INCIDENT_DAILY = 80
 MAX_TOMTOM_INCIDENT_MONTHLY = 2500
 TOMTOM_INCIDENT_INTERVAL_SEC = 750        # ~12.5 phút/lần (17h x 60 / 12.5 ≈ 80 requests/ngày)
 
 # -------------------------------------------------------------
-# 3. GEOGRAPHIC BOUNDING BOXES & BOTTLENECK NODES
+# 3. GEOGRAPHIC BOUNDING BOXES
 # -------------------------------------------------------------
 # Khung tọa độ rộng vùng Bắc Bộ chống tọa độ rác (0,0) / đảo lat-lon, không cắt cứng tuyến liên tỉnh
 HANOI_BBOX = {
@@ -57,12 +50,6 @@ HANOI_BBOX = {
 
 # Quét sự cố trên toàn bộ vùng lõi đô thị mở rộng Hà Nội
 HUST_CORRIDOR_BBOX = "105.7000,20.9400,105.9200,21.0900"
-
-# Danh sách nút tĩnh đã được loại bỏ việc query Flow trực tiếp, bảo lưu cấu trúc phục vụ đánh giá nếu cần
-HUST_BOTTLENECK_NODES = []
-TOTAL_BOTTLENECK_NODES = 0
-MAX_DAILY_TOMTOM_BATCHES = 0
-MAX_MONTHLY_TOMTOM_BATCHES = 0
 
 # -------------------------------------------------------------
 # 3.1. KEYLESS & HEADERLESS MAP TILE SERVERS (TESTING & VISUALIZATION)
@@ -135,9 +122,6 @@ BUS_MICRO_BATCH_DELAY_SEC = 0.40           # 0.40s giữa các micro-batches (d�
 BUS_POLL_INTERVAL_SEC = 75                 # Chu kỳ quét chuẩn 75 giây toàn mạng lưới (30s cào + 45s nghỉ)
 SESSION_DURATION_SEC = 540                 # 9 phút cho mỗi phiên GitHub Actions runner
 HF_SYNC_INTERVAL_SEC = 600                 # 10 phút đồng bộ lên Hugging Face
-TOMTOM_FLOW_THROTTLE_SEC = 0.08            # Giữ tương thích ngược
-TOMTOM_PEAK_INTERVAL_SEC = 300             # 5 phút (tương thích ngược)
-TOMTOM_OFFPEAK_INTERVAL_SEC = 600          # 10 phút (tương thích ngược)
 
 # -------------------------------------------------------------
 # 5. DATA QUALITY, FRENET PROJECTION & KINEMATIC THRESHOLDS
@@ -286,7 +270,7 @@ def get_current_progressive_pool_size():
     size = BASE_POOL_SIZE + (days_elapsed * DAILY_GROWTH_RATE) + (operating_hours * HOURLY_GROWTH_RATE)
     return min(MAX_POOL_SIZE, max(BASE_POOL_SIZE, size))
 
-def get_busmap_device_id(v_id=None, bad_device_id=None, force_rotate=False):
+def get_busmap_device_id(bad_device_id=None, force_rotate=False):
     """
     Cấp phát Device-ID từ phân vùng active của Bể Tăng Trưởng Lũy Tiến:
     - Nếu có biến môi trường BUSMAP_DEVICE_ID và không force_rotate: dùng biến môi trường.

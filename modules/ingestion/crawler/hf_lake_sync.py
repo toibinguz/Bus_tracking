@@ -15,8 +15,6 @@ from config import (
     TOMTOM_QUOTA_FILE,
     CONFIG_FILE,
     DAILY_HEALTH_FILE,
-    MAX_TOMTOM_FLOW_DAILY,
-    MAX_TOMTOM_FLOW_MONTHLY,
     MAX_TOMTOM_INCIDENT_DAILY,
     MAX_TOMTOM_INCIDENT_MONTHLY,
     get_hanoi_time,
@@ -107,10 +105,6 @@ def get_hf_today_batch_count(date_tag, category, token, dataset_id=HF_DATASET_ID
         pass
     return 0
 
-def get_hf_today_traffic_batch_count(date_tag, token, dataset_id=HF_DATASET_ID):
-    """Wrapper tương thích ngược cho traffic flow."""
-    return get_hf_today_batch_count(date_tag, "traffic", token, dataset_id)
-
 def fetch_hf_tomtom_quota_state(token=None, dataset_id=HF_DATASET_ID):
     """
     Tải file metadata/tomtom_quota_tracker.json từ Hugging Face về làm phương án dự phòng
@@ -125,7 +119,7 @@ def fetch_hf_tomtom_quota_state(token=None, dataset_id=HF_DATASET_ID):
     try:
         with urllib.request.urlopen(req, context=ssl_context, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            if isinstance(data, dict) and "flow_used_today" in data:
+            if isinstance(data, dict) and "incident_used_today" in data:
                 return data
     except Exception:
         pass
@@ -135,13 +129,6 @@ def generate_hf_readme(quota_state=None):
     """Sinh nội dung README.md chuyên nghiệp cho Hugging Face Dataset Card với bảng số lượng request thời gian thực."""
     hn_time = get_hanoi_time()
     ts_str = hn_time.strftime("%Y-%m-%d %H:%M:%S")
-
-    flow_today = 0
-    flow_daily_budget = MAX_TOMTOM_FLOW_DAILY
-    flow_remaining_today = MAX_TOMTOM_FLOW_DAILY
-    flow_month = 0
-    flow_monthly_limit = MAX_TOMTOM_FLOW_MONTHLY
-    flow_remaining_month = MAX_TOMTOM_FLOW_MONTHLY
 
     inc_today = 0
     inc_daily_budget = MAX_TOMTOM_INCIDENT_DAILY
@@ -154,13 +141,6 @@ def generate_hf_readme(quota_state=None):
         try:
             with open(TOMTOM_QUOTA_FILE, "r", encoding="utf-8") as f:
                 q = json.load(f)
-                flow_today = q.get("flow_used_today", 0)
-                flow_daily_budget = q.get("flow_daily_budget", MAX_TOMTOM_FLOW_DAILY)
-                flow_remaining_today = q.get("flow_remaining_today", max(0, flow_daily_budget - flow_today))
-                flow_month = q.get("flow_used_month", 0)
-                flow_monthly_limit = q.get("flow_monthly_limit", MAX_TOMTOM_FLOW_MONTHLY)
-                flow_remaining_month = q.get("flow_remaining_month", max(0, flow_monthly_limit - flow_month))
-
                 inc_today = q.get("incident_used_today", 0)
                 inc_daily_budget = q.get("incident_daily_budget", MAX_TOMTOM_INCIDENT_DAILY)
                 inc_remaining_today = q.get("incident_remaining_today", max(0, inc_daily_budget - inc_today))
@@ -172,10 +152,6 @@ def generate_hf_readme(quota_state=None):
             pass
 
     if quota_state:
-        flow_today = quota_state.get("flow_today", flow_today)
-        flow_month = quota_state.get("flow_month", flow_month)
-        flow_remaining_today = max(0, flow_daily_budget - flow_today)
-        flow_remaining_month = max(0, flow_monthly_limit - flow_month)
         inc_today = quota_state.get("incident_today", inc_today)
         inc_month = quota_state.get("incident_month", inc_month)
         inc_remaining_today = max(0, inc_daily_budget - inc_today)
@@ -219,7 +195,6 @@ Dataset phục vụ nghiên cứu và phát triển hệ thống **Dự đoán t
 
 | Dịch vụ API | Đã dùng hôm nay | Ngân sách ngày | Còn lại hôm nay | Đã dùng trong tháng | Hạn mức tháng | Còn lại tháng | Tần suất crawl |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **TomTom Traffic Flow** (`flowSegmentData`) | **{flow_today:,}** | {flow_daily_budget:,} | **{flow_remaining_today:,}** | **{flow_month:,}** | {flow_monthly_limit:,} | **{flow_remaining_month:,}** | Cao điểm: 18p / Thấp điểm: 54p |
 | **TomTom Incident Details** (`incidentDetails`) | **{inc_today:,}** | {inc_daily_budget:,} | **{inc_remaining_today:,}** | **{inc_month:,}** | {inc_monthly_limit:,} | **{inc_remaining_month:,}** | Chu kỳ 18p toàn mạng lưới (BBox) |
 
 ---
@@ -354,7 +329,7 @@ def sync_hf_metadata(token=None, dataset_id=HF_DATASET_ID, quota_state=None):
         print(f"[WARN] Loi sync metadata len HF Dataset: {e}", flush=True)
         return False
 
-def upload_batches_to_hf_native(bus_chunk, traffic_chunk, incident_chunk, date_tag, time_tag, token, dataset_id=HF_DATASET_ID, quota_state=None):
+def upload_batches_to_hf_native(bus_chunk, incident_chunk, date_tag, time_tag, token, dataset_id=HF_DATASET_ID, quota_state=None):
     """
     Đẩy các file batch nén jsonl kèm metadata và bảng cập nhật số lượng request lên Hugging Face Dataset
     hoàn toàn bằng standard library qua Commit API.
@@ -375,19 +350,6 @@ def upload_batches_to_hf_native(bus_chunk, traffic_chunk, incident_chunk, date_t
                     "path": f"raw_data/{date_tag}/bus/batch_{time_tag}.jsonl",
                     "encoding": "base64",
                     "content": base64.b64encode(b_bytes).decode("ascii")
-                }
-            })
-
-    if traffic_chunk and os.path.exists(traffic_chunk):
-        with open(traffic_chunk, "rb") as f:
-            t_bytes = f.read()
-        if t_bytes:
-            operations.append({
-                "key": "file",
-                "value": {
-                    "path": f"raw_data/{date_tag}/traffic/batch_{time_tag}.jsonl",
-                    "encoding": "base64",
-                    "content": base64.b64encode(t_bytes).decode("ascii")
                 }
             })
 
@@ -432,13 +394,10 @@ def upload_batches_to_hf_native(bus_chunk, traffic_chunk, incident_chunk, date_t
     if not operations:
         return False
 
-    f_today = quota_state.get("flow_today", 0) if quota_state else 0
-    f_month = quota_state.get("flow_month", 0) if quota_state else 0
     i_today = quota_state.get("incident_today", 0) if quota_state else 0
-    i_month = quota_state.get("incident_month", 0) if quota_state else 0
 
     commit_url = f"https://huggingface.co/api/datasets/{dataset_id}/commit/main"
-    summary_str = f"Relay Batch ({date_tag} {time_tag}): {len(operations)} files | Flow: {f_today}/{MAX_TOMTOM_FLOW_DAILY} (M: {f_month}) | Inc: {i_today}/{MAX_TOMTOM_INCIDENT_DAILY}"
+    summary_str = f"Relay Batch ({date_tag} {time_tag}): {len(operations)} files | Inc: {i_today}/{MAX_TOMTOM_INCIDENT_DAILY}"
     ndjson_lines = [
         json.dumps({"key": "header", "value": {"summary": summary_str, "description": ""}}).encode("utf-8")
     ]
@@ -494,7 +453,7 @@ def sync_bus_telemetry_from_hf(
     print(f"[*] Downloading pattern: '{pattern}' ...")
 
     from huggingface_hub import snapshot_download
-    downloaded_repo_path = snapshot_download(
+    snapshot_download(
         repo_id=HF_DATASET_ID,
         repo_type="dataset",
         allow_patterns=[pattern],

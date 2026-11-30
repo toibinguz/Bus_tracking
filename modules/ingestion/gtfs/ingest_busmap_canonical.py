@@ -11,10 +11,9 @@ import json
 import sqlite3
 import math
 import sys
-import os
 import time
 from pathlib import Path
-from typing import List, Tuple, Dict, Any, Optional
+from typing import List, Tuple, Dict, Optional
 
 if sys.stdout.encoding != 'utf-8':
     try:

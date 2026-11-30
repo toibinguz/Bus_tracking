@@ -7,9 +7,7 @@ Modular architecture importing from core package.
 import os
 import sys
 import json
-import sqlite3
 import time
-from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 
 if sys.stdout.encoding != 'utf-8':
@@ -22,26 +20,23 @@ if sys.stdout.encoding != 'utf-8':
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import (
-    CONFIG_FILE, BUS_OUTPUT_DIR, TRAFFIC_OUTPUT_DIR, INCIDENT_OUTPUT_DIR,
-    MAX_TOMTOM_FLOW_DAILY, MAX_TOMTOM_FLOW_MONTHLY,
+    CONFIG_FILE, BUS_OUTPUT_DIR, INCIDENT_OUTPUT_DIR,
     MAX_TOMTOM_INCIDENT_DAILY, MAX_TOMTOM_INCIDENT_MONTHLY,
+    TOMTOM_INCIDENT_INTERVAL_SEC,
     BUS_POLL_INTERVAL_SEC, HF_SYNC_INTERVAL_SEC,
     BUS_MICRO_BATCH_SIZE, BUS_MICRO_BATCH_DELAY_SEC,
-    TOMTOM_PEAK_INTERVAL_SEC, TOMTOM_OFFPEAK_INTERVAL_SEC,
-    TOMTOM_FLOW_THROTTLE_SEC, WATCHDOG_MIN_RESPONSE_RATE,
-    HUST_BOTTLENECK_NODES,
-    is_operating_hours, is_peak_hours,
+    WATCHDOG_MIN_RESPONSE_RATE,
+    is_operating_hours,
     get_tomtom_api_key, get_hf_token, get_hanoi_time
 )
 from .socket_client import fetch_single_bus_raw
 from .catalog_manager import load_cluster_config
 from .incident_client import (
-    fetch_tomtom_flow, fetch_tomtom_incidents,
+    fetch_tomtom_incidents,
     load_tomtom_quota_state, save_tomtom_quota_state,
     render_tomtom_cli_bar, TOMTOM_CIRCUIT_OPEN
 )
 from .hf_lake_sync import upload_batches_to_hf_native
-from .hotspot_evaluator import evaluate_hotspot_congestion
 from ..sanitizer.telemetry_sanitizer import sanitize_and_validate_telemetry
 
 
@@ -50,7 +45,6 @@ def main():
     single_test = "--test" in sys.argv
 
     os.makedirs(BUS_OUTPUT_DIR, exist_ok=True)
-    os.makedirs(TRAFFIC_OUTPUT_DIR, exist_ok=True)
     os.makedirs(INCIDENT_OUTPUT_DIR, exist_ok=True)
     os.makedirs("data/metadata", exist_ok=True)
 
@@ -73,15 +67,12 @@ def main():
     last_hf_sync = time.time()
     kinematic_cache = {}
     round_no = 1
-    is_congested = False
-    recent_incidents = []
 
     print("=" * 75, flush=True)
     print("🚀 HỆ THỐNG CRAWLER 24/7 - MẠNG LƯỚI HÀNH LANG BÁCH KHOA (MODULAR CORE)", flush=True)
     print(f"📍 Quy mô theo dõi: {len(target_route_ids)} tuyến hành lang ({len(v_ids)} xe buýt probe)", flush=True)
     print(f"🌊 Cơ chế Pacing: Trải đều micro-batches (~4 req/s liên tục, phẳng tải CPU)", flush=True)
-    print(f"🚦 Điểm nghẽn TomTom: {len(HUST_BOTTLENECK_NODES)} nút giao + 1 Incident BBox hành lang", flush=True)
-    print(f"📊 Hạn mức TomTom: Flow {MAX_TOMTOM_FLOW_DAILY}/ngày (tháng 20k) | Incident {MAX_TOMTOM_INCIDENT_DAILY}/ngày (tháng 2.5k)", flush=True)
+    print(f"🚦 TomTom Incident BBox hành lang (Hạn mức: {MAX_TOMTOM_INCIDENT_DAILY}/ngày, tháng 2.5k)", flush=True)
     print(f"⏰ Khung giờ hoạt động: {'24/7 (Bắt buộc)' if run_24x7 else '05:00 - 22:00 (Tự động ngủ ban đêm)'}", flush=True)
     print(f"🔑 TomTom API Key: {'Đã nạp' if tomtom_key else 'Thiếu key'}", flush=True)
     print(f"☁️ Cloud Sync (Hugging Face): {'Đã kích hoạt (Mỗi 10 phút)' if hf_token else 'Tắt (Lưu 100% trong máy)'}", flush=True)
@@ -92,15 +83,12 @@ def main():
             now = get_hanoi_time()
             # Reset counter on new day or month
             if now.month != current_month:
-                quota_state["flow_month"] = 0
                 quota_state["incident_month"] = 0
-                quota_state["flow_today"] = 0
                 quota_state["incident_today"] = 0
                 current_month = now.month
                 current_day = now.day
                 save_tomtom_quota_state(quota_state)
             elif now.day != current_day:
-                quota_state["flow_today"] = 0
                 quota_state["incident_today"] = 0
                 current_day = now.day
                 save_tomtom_quota_state(quota_state)
@@ -115,7 +103,6 @@ def main():
             date_str = now.strftime("%Y-%m-%d")
             hour_str = now.strftime("%H")
             bus_out_file = os.path.join(BUS_OUTPUT_DIR, f"bus_telemetry_{date_str}_{hour_str}.jsonl")
-            traffic_out_file = os.path.join(TRAFFIC_OUTPUT_DIR, f"tomtom_flow_{date_str}.jsonl")
             incident_out_file = os.path.join(INCIDENT_OUTPUT_DIR, f"tomtom_incidents_{date_str}.jsonl")
 
             # 1. CRAWL BUSES VỚI PACING
@@ -155,52 +142,15 @@ def main():
             if resp_rate < WATCHDOG_MIN_RESPONSE_RATE:
                 print(f"   ⚠️ [WATCHDOG] Cảnh báo: Tỷ lệ xe phản hồi thấp ({len(bus_records)}/{total_vids} = {resp_rate*100:.1f}%).", flush=True)
 
-            # 2. ĐÁNH GIÁ ÙN TẮC & ĐIỀU CHỈNH CHU KỲ TOMTOM ĐỘNG
-            congestion_eval = evaluate_hotspot_congestion(bus_records, HUST_BOTTLENECK_NODES, recent_incidents=recent_incidents)
-            prev_congested = is_congested
-            is_congested = congestion_eval["is_congested"]
-
-            is_peak = is_peak_hours(now)
-            tomtom_interval = TOMTOM_PEAK_INTERVAL_SEC if (is_peak or is_congested) else TOMTOM_OFFPEAK_INTERVAL_SEC
+            # 2. ĐIỀU CHỈNH CHU KỲ TOMTOM INCIDENT
+            tomtom_interval = TOMTOM_INCIDENT_INTERVAL_SEC
             next_tomtom_in = max(0, tomtom_interval - (time.time() - last_tomtom_poll))
 
-            if is_congested and not prev_congested:
-                print(f"   🚨 [DYN-CONGESTION] Phát hiện ùn tắc tại {len(congestion_eval['congested_nodes'])} nút: {congestion_eval['congested_nodes']}. Rút ngắn chu kỳ TomTom xuống {TOMTOM_PEAK_INTERVAL_SEC//60} phút!", flush=True)
-
-            # 3. CRAWL TOMTOM
+            # 3. CRAWL TOMTOM INCIDENTS
             if tomtom_key and not TOMTOM_CIRCUIT_OPEN and (time.time() - last_tomtom_poll >= tomtom_interval or (single_test and round_no == 1)):
-                can_flow = (quota_state["flow_today"] + len(HUST_BOTTLENECK_NODES) <= MAX_TOMTOM_FLOW_DAILY) and (quota_state["flow_month"] + len(HUST_BOTTLENECK_NODES) <= MAX_TOMTOM_FLOW_MONTHLY)
                 can_incident = (quota_state["incident_today"] + 1 <= MAX_TOMTOM_INCIDENT_DAILY) and (quota_state["incident_month"] + 1 <= MAX_TOMTOM_INCIDENT_MONTHLY)
 
-                traffic_records = []
                 incident_records = []
-
-                if can_flow:
-                    for node in HUST_BOTTLENECK_NODES:
-                        flow_res = fetch_tomtom_flow(node["lat"], node["lon"], tomtom_key)
-                        quota_state["flow_today"] += 1
-                        quota_state["flow_month"] += 1
-                        if flow_res:
-                            raw_coords = flow_res.get("coordinates", {}).get("coordinate", [])
-                            seg_coords = [[round(c["longitude"], 6), round(c["latitude"], 6)] for c in raw_coords if "longitude" in c and "latitude" in c]
-                            traffic_records.append({
-                                "timestamp": now.isoformat(),
-                                "node_name": node["name"],
-                                "lat": node["lat"],
-                                "lon": node["lon"],
-                                "current_speed": flow_res.get("currentSpeed"),
-                                "free_flow_speed": flow_res.get("freeFlowSpeed"),
-                                "travel_time": flow_res.get("currentTravelTime"),
-                                "confidence": flow_res.get("confidence"),
-                                "road_closure": flow_res.get("roadClosure", False),
-                                "coordinates": seg_coords
-                            })
-                        time.sleep(TOMTOM_FLOW_THROTTLE_SEC)
-
-                    if traffic_records:
-                        with open(traffic_out_file, "a", encoding="utf-8") as f:
-                            for tr in traffic_records:
-                                f.write(json.dumps(tr, ensure_ascii=False) + "\n")
 
                 if can_incident:
                     raw_incidents = fetch_tomtom_incidents(tomtom_key)
@@ -223,7 +173,6 @@ def main():
                             "coordinates": geom.get("coordinates", [])
                         })
                     if incident_records:
-                        recent_incidents = incident_records
                         with open(incident_out_file, "a", encoding="utf-8") as f:
                             for ir in incident_records:
                                 f.write(json.dumps(ir, ensure_ascii=False) + "\n")
@@ -234,7 +183,7 @@ def main():
 
             # 4. DASHBOARD CLI
             elapsed = time.time() - round_start
-            tt_dashboard = render_tomtom_cli_bar(quota_state, next_tomtom_in, is_congested, TOMTOM_CIRCUIT_OPEN)
+            tt_dashboard = render_tomtom_cli_bar(quota_state, next_tomtom_in, circuit_open=TOMTOM_CIRCUIT_OPEN)
             
             print(f"[{now.strftime('%H:%M:%S')}] [Vòng {round_no:03d}] "
                   f"🚌 Xe buýt: {len(bus_records)}/{len(v_ids)} phản hồi "
@@ -246,7 +195,7 @@ def main():
             # 5. ĐỒNG BỘ ĐỊNH KỲ LÊN CLOUD
             if hf_token and not single_test and (time.time() - last_hf_sync >= HF_SYNC_INTERVAL_SEC):
                 time_tag = now.strftime("%H%M%S")
-                upload_batches_to_hf_native(bus_out_file, traffic_out_file, incident_out_file, date_str, time_tag, hf_token)
+                upload_batches_to_hf_native(bus_out_file, incident_out_file, date_str, time_tag, hf_token)
                 last_hf_sync = time.time()
 
             if single_test:
