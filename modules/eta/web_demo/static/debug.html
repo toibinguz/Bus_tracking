@@ -70,7 +70,7 @@
             Sự cố TomTom <span class="tab-count" id="cntIncidents">0</span>
           </button>
           <button type="button" role="tab" id="tabBtnSystem" aria-selected="false" tabindex="-1" data-panel="panelSystem">
-            Hệ thống &amp; Poller
+            Hệ thống
           </button>
         </div>
 
@@ -138,10 +138,13 @@
         <!-- Tab 3: TomTom Incidents -->
         <div role="tabpanel" id="panelIncidents" aria-labelledby="tabBtnIncidents" class="tab-panel" hidden>
           <div class="panel-inner">
-            <div class="eta-toolbar">
-              <span class="toolbar-label">Sự cố TomTom chiếu lên hành lang tuyến (click dòng hoặc LineString để xem chi tiết)</span>
-              <div class="status-chips" id="dbgIncidentsChips"></div>
+            <div class="incident-controls">
+              <label><input type="radio" name="dbgIncidentScope" value="route" checked> Tuyến đang chọn</label>
+              <label><input type="radio" name="dbgIncidentScope" value="global"> Toàn mạng</label>
+              <button type="button" class="btn-ctrl" id="dbgIncidentFit">Fit toàn mạng</button>
+              <span class="toolbar-label" id="dbgIncidentMeta"></span>
             </div>
+            <div class="status-chips" id="dbgIncidentsChips"></div>
             <div tabindex="0" role="region" aria-label="Bảng danh sách sự cố TomTom" class="table-wrapper">
               <table>
                 <thead>
@@ -151,7 +154,7 @@
                     <th scope="col">Mức độ</th>
                     <th scope="col">Trễ (s)</th>
                     <th scope="col">Dài (m)</th>
-                    <th scope="col">Lý trình (m)</th>
+                    <th scope="col">Vị trí / Lý trình</th>
                   </tr>
                 </thead>
                 <tbody id="dbgIncidentsTbody">
@@ -159,6 +162,7 @@
                 </tbody>
               </table>
             </div>
+            <pre id="dbgIncidentDetail" class="incident-detail" hidden></pre>
           </div>
         </div>
 

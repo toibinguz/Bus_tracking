@@ -223,6 +223,18 @@ class StationEtaResponse(BaseModel):
     incidents_fetched_at: Optional[str] = Field(default=None, description="Mốc thời gian TomTom snapshot gần nhất")
 
 
+class GlobalIncidentSnapshotDTO(BaseModel):
+    """Toàn bộ snapshot TomTom mới nhất, không lọc theo tuyến hay hình học."""
+
+    fetched_at: Optional[str] = Field(default=None, description="Mốc thời gian snapshot gần nhất")
+    observed_epoch: float = Field(default=0.0, description="Epoch quan sát snapshot; 0 nếu chưa có")
+    age_seconds: Optional[float] = Field(default=None, description="Tuổi snapshot tính bằng giây")
+    stale: bool = Field(default=False, description="Snapshot cũ hơn TTL live")
+    source_available: bool = Field(default=False, description="Đã từng có snapshot hay chưa")
+    count: int = Field(default=0, description="Số sự cố trong snapshot")
+    incidents: List[dict] = Field(default_factory=list, description="Bản sao sự cố gốc kèm polylines đã chuẩn hóa")
+
+
 def normalize_direction(direction_val: Union[int, str, None]) -> Tuple[int, str]:
     """
     Chuẩn hóa tham số direction thành cặp (dir_int, dir_str):

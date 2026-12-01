@@ -7,6 +7,7 @@ Ghép: data_access + live_feed + frenet + projection_tracker + model_runtime + e
 
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
+import copy
 import logging
 import math
 import threading
@@ -1126,6 +1127,32 @@ class BusMapServingService:
             self._live_incidents_gen = getattr(self, "_live_incidents_gen", 0) + 1
             self._live_incidents_by_route = {}
             return len(self._live_incidents_raw)
+
+    def get_live_incidents_snapshot(self, now_epoch: Optional[float] = None) -> dict:
+        """Bản sao toàn bộ snapshot sự cố, không lọc tuyến và không sửa cache."""
+        lock = getattr(self, "_incident_lock", None)
+        if lock is None:
+            return {"fetched_at": None, "observed_epoch": 0.0, "age_seconds": None,
+                    "stale": False, "source_available": False, "count": 0, "incidents": []}
+        now_ep = float(now_epoch) if now_epoch is not None else datetime.now(TZ_HANOI).timestamp()
+        with lock:
+            raw = copy.deepcopy([item for item in getattr(self, "_live_incidents_raw", []) if isinstance(item, dict)])
+            fetched_at = getattr(self, "_live_incidents_fetched_at", None)
+            epoch = float(getattr(self, "_live_incidents_epoch", 0.0) or 0.0)
+        available = epoch > 0.0
+        age = round(max(0.0, now_ep - epoch), 1) if available else None
+        for item in raw:
+            item["polylines"] = self._extract_incident_polylines(
+                item.get("geometry_type", ""), item.get("coordinates"))
+        return {
+            "fetched_at": fetched_at,
+            "observed_epoch": epoch,
+            "age_seconds": age,
+            "stale": bool(available and age is not None and age > float(TOMTOM_LIVE_TTL_SEC)),
+            "source_available": available,
+            "count": len(raw),
+            "incidents": raw,
+        }
 
     @staticmethod
     def _extract_incident_polylines(geometry_type: str, coords: Any) -> List[List[Tuple[float, float]]]:
