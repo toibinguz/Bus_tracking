@@ -7,6 +7,7 @@ FastAPI server combining BusMap/TimBus live GPS with local ETA serving data.
 
 from contextlib import asynccontextmanager
 from pathlib import Path
+import copy
 import os
 import time
 from uuid import uuid4
@@ -23,6 +24,7 @@ from modules.eta.serving import (
     RouteShapeResponse,
     RouteStationsResponse,
     StationEtaResponse,
+    GlobalIncidentSnapshotDTO,
     normalize_direction,
 )
 from modules.eta.serving.speed_poller import SpeedLayerPoller
@@ -179,6 +181,38 @@ def get_health():
         ),
     )
     return payload
+
+
+@app.get("/api/debug/incidents", response_model=GlobalIncidentSnapshotDTO)
+def get_debug_incidents():
+    """Toàn bộ snapshot sự cố mới nhất; không lọc tuyến, không gọi upstream."""
+    now_ep = time.time()
+    snap = service.get_live_incidents_snapshot(now_ep)
+    if not snap["source_available"] and speed_view_store is not None:
+        loaded = speed_view_store.load_incidents()
+        if loaded is not None:
+            payload, epoch = loaded
+            fetched_at = payload.get("fetched_at")
+            effective_epoch = float(epoch or 0.0)
+            if fetched_at:
+                from modules.eta.serving.live_feed import parse_ping_epoch
+                effective_epoch, _ = parse_ping_epoch(fetched_at, effective_epoch)
+            raw = [dict(item) for item in copy.deepcopy(payload.get("incidents", [])) if isinstance(item, dict)]
+            from modules.eta.serving.serving_service import TOMTOM_LIVE_TTL_SEC
+            age = round(max(0.0, now_ep - effective_epoch), 1) if effective_epoch else None
+            for item in raw:
+                item["polylines"] = service._extract_incident_polylines(
+                    item.get("geometry_type", ""), item.get("coordinates"))
+            snap = {
+                "fetched_at": fetched_at,
+                "observed_epoch": effective_epoch,
+                "age_seconds": age,
+                "stale": bool(age is not None and age > float(TOMTOM_LIVE_TTL_SEC)),
+                "source_available": bool(effective_epoch),
+                "count": len(raw),
+                "incidents": raw,
+            }
+    return GlobalIncidentSnapshotDTO(**snap)
 
 
 @app.get("/api/routes", response_model=List[RouteItemDTO])

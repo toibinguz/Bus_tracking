@@ -55,6 +55,11 @@
   let pinnedOrder = null;
   let latestVehicles = [];
   let leadingBusInfo = null;
+  let routeIncidents = [];
+  let routeIncidentFetchedAt = null;
+  let incidentScope = 'route';
+  let globalIncidentSnapshot = null;
+  let incidentToken = 0;
   let generation = 0;
 
   let activePollMs = DEFAULT_POLL_MS;
@@ -67,6 +72,29 @@
   let stationMarkers = new Map();
 
   // Accessible Tabs
+  const busPopups = C.createBusPopupController({
+    getVehicle: (id) => latestVehicles.find((v) => v.id === id),
+    getContext: (v) => {
+      let order = pinnedOrder;
+      let name = '';
+      if (order !== null && order !== undefined) {
+        const st = currentStations.find((s) => s.station_order === Number(order));
+        name = st ? st.station_name : '';
+      } else if (v.next_station_id !== null && v.next_station_id !== undefined) {
+        const st = currentStations.find((s) => s.station_id === v.next_station_id);
+        if (st) { order = st.station_order; name = st.station_name; }
+      }
+      return {
+        routeId: currentRouteId,
+        direction: currentDirection,
+        stationOrder: order,
+        stationName: name,
+        routeLabel: currentRouteMeta ? `${currentRouteMeta.route_no} — ${currentRouteMeta.name}` : '',
+      };
+    },
+    fetchJson: C.fetchJson,
+  });
+
   function activateTab(tab) {
     for (const t of tabs) {
       const selected = t === tab;
@@ -165,6 +193,7 @@
         ex.setZIndexOffset(isLead ? 800 : 100);
       } else {
         const m = L.marker([v.lat, v.lng], { icon, zIndexOffset: isLead ? 800 : 100 }).addTo(busLayer);
+        busPopups.attach(m, v.id);
         busMarkers.set(v.id, m);
       }
     }
@@ -174,6 +203,7 @@
         busMarkers.delete(id);
       }
     }
+    busPopups.refresh();
   }
 
   async function loadGeometry(gen, fitBounds) {
@@ -363,22 +393,57 @@
     }).join('');
   }
 
-  function renderIncidents(incidents, fetchedAt) {
+  function incidentPolylines(inc) {
+    if (Array.isArray(inc.polylines) && inc.polylines.length) return inc.polylines;
+    const coords = inc.coordinates;
+    const gtype = String(inc.geometry_type || '').toLowerCase();
+    const toPts = (seq) => (Array.isArray(seq) ? seq.filter((p) => Array.isArray(p) && p.length >= 2)
+      .map((p) => [Number(p[1]), Number(p[0])]).filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])) : []);
+    if (!Array.isArray(coords) || !coords.length) return [];
+    if (!Array.isArray(coords[0])) return toPts([coords]).length ? [toPts([coords])] : [];
+    if (gtype === 'multilinestring' || (Array.isArray(coords[0]) && Array.isArray(coords[0][0]))) {
+      return coords.map(toPts).filter((pts) => pts.length);
+    }
+    const pts = toPts(coords);
+    return pts.length ? [pts] : [];
+  }
+
+  function showIncidentDetail(inc) {
+    const detail = document.getElementById('dbgIncidentDetail');
+    if (!detail) return;
+    detail.textContent = JSON.stringify(inc, null, 2);
+    detail.hidden = false;
+  }
+
+  function renderIncidents(incidents, meta, isGlobal) {
     const list = Array.isArray(incidents) ? incidents : [];
-    const fetchedText = fetchedAt
-      ? (String(fetchedAt).length >= 19 ? String(fetchedAt).substring(11, 19) : String(fetchedAt))
+    const info = meta || {};
+    const fetchedText = info.fetched_at
+      ? (String(info.fetched_at).length >= 19 ? String(info.fetched_at).substring(11, 19) : String(info.fetched_at))
       : '--';
     cntIncidents.textContent = String(list.length);
+    const scopeText = isGlobal ? 'TOÀN MẠNG' : 'TUYẾN ĐANG CHỌN';
+    const stateText = info.source_available === false ? 'CHƯA CÓ SNAPSHOT'
+      : (info.stale ? 'STALE' : 'LIVE');
     incidentsChips.innerHTML = [
+      `<span class="chip">${scopeText}</span>`,
       `<span class="chip ${list.length ? 'warn' : ''}">SỰ CỐ: ${list.length}</span>`,
       `<span class="chip">FETCHED: ${C.escapeHtml(fetchedText)}</span>`,
+      `<span class="chip ${info.stale ? 'danger' : ''}">${stateText}${info.age_seconds != null ? ` · ${info.age_seconds}s` : ''}</span>`,
     ].join('');
+    const metaEl = document.getElementById('dbgIncidentMeta');
+    if (metaEl) metaEl.textContent = isGlobal ? 'Snapshot gốc, không lọc tuyến' : 'Sự cố chiếu lên tuyến/chiều đang chọn';
 
     incidentLayer.clearLayers();
     incidentLayersByKey.clear();
+    const detail = document.getElementById('dbgIncidentDetail');
+    if (detail) detail.hidden = true;
 
     if (!list.length) {
-      incidentsTbody.innerHTML = '<tr><td colspan="6" class="empty-cell">Không có sự cố TomTom nào trên tuyến/chiều này.</td></tr>';
+      const msg = info.source_available === false
+        ? 'Chưa có snapshot sự cố TomTom.'
+        : (isGlobal ? 'Snapshot hiện không có sự cố nào.' : 'Không có sự cố TomTom nào trên tuyến/chiều này.');
+      incidentsTbody.innerHTML = `<tr><td colspan="6" class="empty-cell">${msg}</td></tr>`;
       return;
     }
 
@@ -390,54 +455,80 @@
       const color = magColor(Number(inc.magnitude_of_delay || 0));
       const delaySec = Math.round(Number(inc.delay_seconds || 0));
       const lenM = Math.round(Number(inc.length_meters || 0));
-      const sRange = `${Math.round(Number(inc.s_min_m || 0))} – ${Math.round(Number(inc.s_max_m || 0))} m`;
-      const popupHtml = `
-        <div style="min-width:200px;font-size:12px;line-height:1.45">
+      const hasRange = inc.s_min_m !== null && inc.s_min_m !== undefined && inc.s_max_m !== null && inc.s_max_m !== undefined;
+      const locText = hasRange
+        ? `${Math.round(Number(inc.s_min_m))} – ${Math.round(Number(inc.s_max_m))} m`
+        : (Array.isArray(inc.coordinates) && inc.coordinates.length ? 'Ngoài tuyến / tọa độ gốc' : 'Không có hình học');
+      const popupHtml = `<div style="min-width:210px;font-size:12px;line-height:1.45">
           <strong>${C.escapeHtml(inc.description || 'Sự cố giao thông')}</strong><br>
           <span>ID: <code>${C.escapeHtml(inc.incident_id || '--')}</code> | Cat: <b>${Number(inc.icon_category || 0)}</b></span><br>
           <span>Mức độ: <b>${C.escapeHtml(magLabel(Number(inc.magnitude_of_delay || 0)))}</b></span><br>
           <span>Trễ: <b>${delaySec}s</b> | Dài: <b>${lenM}m</b></span><br>
-          <span>Lý trình tuyến: <b>${sRange}</b></span><br>
-          <span>Snapshot: ${C.escapeHtml(fetchedText)}</span>
-        </div>
-      `;
+          <span>Vị trí: <b>${C.escapeHtml(locText)}</b></span>
+        </div>`;
 
       let focusLayer = null;
-      const polys = Array.isArray(inc.polylines) ? inc.polylines : [];
-      for (const pts of polys) {
+      for (const pts of incidentPolylines(inc)) {
         if (!Array.isArray(pts) || !pts.length) continue;
         const layer = pts.length === 1
           ? L.circleMarker(pts[0], { radius: 8, color, fillColor: color, fillOpacity: 0.85, weight: 2 })
           : L.polyline(pts, { color, weight: 6, opacity: 0.9, lineCap: 'round' });
         layer.bindPopup(popupHtml);
+        layer.on('click', () => showIncidentDetail(inc));
         layer.addTo(incidentLayer);
         if (!focusLayer) focusLayer = layer;
       }
       if (focusLayer) incidentLayersByKey.set(key, focusLayer);
 
-      return `
-        <tr data-inc-key="${C.escapeHtml(key)}">
+      return `<tr data-inc-key="${C.escapeHtml(key)}" data-inc-idx="${idx}">
           <td class="mono">${C.escapeHtml(inc.incident_id || '--')}<br><span style="opacity:.7">cat:${Number(inc.icon_category || 0)}</span></td>
           <td>${C.escapeHtml(inc.description || 'Sự cố giao thông')}</td>
           <td><span class="chip ${Number(inc.magnitude_of_delay || 0) >= 3 ? 'danger' : 'warn'}">${C.escapeHtml(magLabel(Number(inc.magnitude_of_delay || 0)))}</span></td>
           <td class="mono">${delaySec}s</td>
           <td class="mono">${lenM}m</td>
-          <td class="mono">${sRange}</td>
-        </tr>
-      `;
+          <td class="mono">${C.escapeHtml(locText)}</td>
+        </tr>`;
     }).join('');
+    incidentsTbody._incidentList = list;
+  }
+
+  async function refreshGlobalIncidents() {
+    const token = ++incidentToken;
+    const res = await C.fetchJson('/api/debug/incidents');
+    if (token !== incidentToken || incidentScope !== 'global') return;
+    if (!res.ok) {
+      globalIncidentSnapshot = null;
+      cntIncidents.textContent = '0';
+      incidentsChips.innerHTML = `<span class="chip danger">LỖI: ${C.escapeHtml(res.error)}</span>`;
+      incidentsTbody.innerHTML = '<tr><td colspan="6" class="empty-cell">Không tải được snapshot sự cố.</td></tr>';
+      incidentLayer.clearLayers();
+      return;
+    }
+    globalIncidentSnapshot = res.data;
+    renderIncidents(res.data.incidents || [], res.data, true);
+  }
+
+  function fitIncidentLayers() {
+    const layers = incidentLayer.getLayers();
+    if (!layers.length) return;
+    const bounds = L.latLngBounds([]);
+    for (const layer of layers) {
+      if (typeof layer.getBounds === 'function') bounds.extend(layer.getBounds());
+      else if (typeof layer.getLatLng === 'function') bounds.extend(layer.getLatLng());
+    }
+    if (bounds.isValid()) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 });
   }
 
   incidentsTbody.addEventListener('click', (e) => {
     const tr = e.target.closest('tr[data-inc-key]');
     if (!tr) return;
+    const list = incidentsTbody._incidentList || [];
+    const idx = Number(tr.dataset.incIdx);
+    if (Number.isInteger(idx) && list[idx]) showIncidentDetail(list[idx]);
     const layer = incidentLayersByKey.get(tr.dataset.incKey);
     if (!layer) return;
-    if (typeof layer.getBounds === 'function') {
-      map.fitBounds(layer.getBounds(), { padding: [50, 50], maxZoom: 16 });
-    } else if (typeof layer.getLatLng === 'function') {
-      map.setView(layer.getLatLng(), Math.max(map.getZoom(), 15));
-    }
+    if (typeof layer.getBounds === 'function') map.fitBounds(layer.getBounds(), { padding: [50, 50], maxZoom: 16 });
+    else if (typeof layer.getLatLng === 'function') map.setView(layer.getLatLng(), Math.max(map.getZoom(), 15));
     layer.openPopup();
   });
 
@@ -449,90 +540,60 @@
       return;
     }
     const h = res.data;
-    const p = h.poller || {};
-    const counts = p.counts || {};
     const srv = h.serving || {};
     const model = srv.model || {};
-
-    const degraded = !h.healthy || p.circuit_state === 'OPEN';
+    const degraded = !h.healthy || !h.model_available;
     healthBadge.classList.toggle('is-degraded', degraded);
-    healthText.textContent = `${String(h.status || '').toUpperCase()} | CB:${p.circuit_state || 'N/A'} | Cycle #${p.cycle_count ?? 0}`;
-
-    const gapTop = p.gap_routes_top ? Object.entries(p.gap_routes_top).map(([k, v]) => `${k}(${v})`).join(', ') : '--';
+    healthText.textContent = `${String(h.status || '').toUpperCase()} | Model ${h.model_available ? 'OK' : 'OFF'}`;
     systemGrid.innerHTML = `
       <div class="sys-card">
-        <h3>SpeedLayerPoller</h3>
+        <h3>Dịch vụ Serving</h3>
         <div class="kv-grid">
-          <span class="kv-k">Trạng thái</span><span class="kv-v">${C.escapeHtml(p.status || 'unknown')}</span>
-          <span class="kv-k">Giờ vận hành (04:45–22:30)</span><span class="kv-v">${p.operating_hours ? 'YES' : 'CLOSED'}</span>
-          <span class="kv-k">Số chu kỳ</span><span class="kv-v">${p.cycle_count ?? 0}</span>
-          <span class="kv-k">Thời lượng vòng cuối</span><span class="kv-v">${p.last_cycle_duration_sec ?? '--'}s</span>
-          <span class="kv-k">Tuổi vòng cuối</span><span class="kv-v">${p.last_cycle_age_sec ?? '--'}s</span>
-          <span class="kv-k">Circuit Breaker</span><span class="kv-v">${C.escapeHtml(p.circuit_state || 'CLOSED')} (${p.circuit_remaining_sec ?? 0}s)</span>
-        </div>
-      </div>
-      <div class="sys-card">
-        <h3>Bộ đếm Phân loại 4 Trạng thái</h3>
-        <div class="kv-grid">
-          <span class="kv-k">busmap_ok / busmap_error</span><span class="kv-v">${counts.busmap_ok ?? 0} / ${counts.busmap_error ?? 0}</span>
-          <span class="kv-k">RECOVERED_LIVE</span><span class="kv-v">${counts.recovered_live ?? 0}</span>
-          <span class="kv-k">TERMINAL_OR_DEPOT_PARKED</span><span class="kv-v">${counts.parked_skip ?? 0}</span>
-          <span class="kv-k">ON_CORRIDOR_GAP</span><span class="kv-v">${counts.on_corridor_gap ?? 0}</span>
-          <span class="kv-k">UPSTREAM_ERROR</span><span class="kv-v">${counts.upstream_error ?? 0}</span>
-          <span class="kv-k">Top tuyến gap</span><span class="kv-v">${C.escapeHtml(gapTop || '--')}</span>
-        </div>
-      </div>
-      <div class="sys-card">
-        <h3>ModelRuntime &amp; Serving</h3>
-        <div class="kv-grid">
+          <span class="kv-k">Trạng thái</span><span class="kv-v">${C.escapeHtml(h.status || 'unknown')}</span>
           <span class="kv-k">Model khả dụng</span><span class="kv-v">${h.model_available ? 'TRUE' : 'FALSE'}</span>
           <span class="kv-k">Schema / Trees</span><span class="kv-v">${C.escapeHtml(model.schema || '--')} (${model.best_iteration ?? '--'})</span>
           <span class="kv-k">Baseline routes</span><span class="kv-v">${(srv.baseline_routes || []).length}</span>
           <span class="kv-k">Trace / Raw Capture</span><span class="kv-v">${h.capture?.backend_trace ? 'ON' : 'OFF'} / ${h.capture?.upstream_raw ? 'ON' : 'OFF'}</span>
-          <span class="kv-k">Last Poller Error</span><span class="kv-v">${C.escapeHtml(p.last_error || 'none')}</span>
         </div>
-      </div>
-      <div class="sys-card">
-        <h3>Live TomTom Incidents (HF Relay)</h3>
-        <div class="kv-grid">
-          <span class="kv-k">Số sự cố toàn mạng</span><span class="kv-v">${p.incidents?.count ?? 0}</span>
-          <span class="kv-k">Fetched At</span><span class="kv-v">${C.escapeHtml(p.incidents?.fetched_at || '--')}</span>
-          <span class="kv-k">Lỗi đồng bộ HF</span><span class="kv-v">${C.escapeHtml(p.incidents?.error || 'none')}</span>
-        </div>
-      </div>
-    `;
+      </div>`;
   }
 
   async function pollAll(force = false) {
-    if (!currentRouteId || (isPolling && !force) || isPaused) return;
+    if ((isPolling && !force) || isPaused) return;
     isPolling = true;
     const gen = generation;
     try {
-      const [liveRes] = await Promise.all([
-        C.fetchJson(`/api/live-vehicles?route_id=${currentRouteId}&direction=${currentDirection}`),
-        refreshHealth(),
-      ]);
-      if (gen !== generation) return;
-
-      if (!liveRes.ok) {
-        liveAlert.textContent = `Lỗi tải live-vehicles: ${liveRes.error}`;
-        liveAlert.hidden = false;
-      } else {
-        const d = liveRes.data;
-        syncPollInterval(Boolean(d.timbus_supported), d.poll_interval_sec);
-        latestVehicles = d.vehicles || [];
-        renderFleetTable(d);
-        renderIncidents(d.incidents || [], d.incidents_fetched_at);
-        renderBusMarkers(latestVehicles);
-        if (pinnedOrder !== null) {
-          refreshEta();
-        }
+      const tasks = [refreshHealth()];
+      if (currentRouteId) {
+        tasks.push(C.fetchJson(`/api/live-vehicles?route_id=${currentRouteId}&direction=${currentDirection}`));
       }
+      const results = await Promise.all(tasks);
+      if (gen !== generation) return;
+      const liveRes = currentRouteId ? results[1] : null;
+      if (liveRes) {
+        if (!liveRes.ok) {
+          liveAlert.textContent = `Lỗi tải live-vehicles: ${liveRes.error}`;
+          liveAlert.hidden = false;
+        } else {
+          const d = liveRes.data;
+          syncPollInterval(Boolean(d.timbus_supported), d.poll_interval_sec);
+          latestVehicles = d.vehicles || [];
+          routeIncidents = d.incidents || [];
+          routeIncidentFetchedAt = d.incidents_fetched_at || null;
+          renderFleetTable(d);
+          renderBusMarkers(latestVehicles);
+          if (incidentScope === 'route') {
+            renderIncidents(routeIncidents, { fetched_at: routeIncidentFetchedAt, source_available: true }, false);
+          }
+          if (pinnedOrder !== null) refreshEta();
+        }
+      } else if (incidentScope === 'route') {
+        renderIncidents([], { fetched_at: null, source_available: false }, false);
+      }
+      if (incidentScope === 'global') await refreshGlobalIncidents();
       resetCountdown();
     } finally {
-      if (gen === generation) {
-        isPolling = false;
-      }
+      if (gen === generation) isPolling = false;
     }
   }
 
@@ -567,6 +628,7 @@
   async function reloadRoute(fitBounds) {
     generation += 1;
     const gen = generation;
+    busPopups.close();
     busLayer.clearLayers();
     busMarkers.clear();
     latestVehicles = [];
@@ -605,6 +667,20 @@
     isPaused = false;
     pollAll().finally(() => { isPaused = wasPaused; });
   });
+  document.querySelectorAll('input[name="dbgIncidentScope"]').forEach((el) => {
+    el.addEventListener('change', () => {
+      if (!el.checked) return;
+      incidentScope = el.value;
+      incidentToken += 1;
+      if (incidentScope === 'global') {
+        refreshGlobalIncidents();
+      } else {
+        renderIncidents(routeIncidents, { fetched_at: routeIncidentFetchedAt, source_available: Boolean(currentRouteId) }, false);
+      }
+    });
+  });
+  const fitIncidentBtn = document.getElementById('dbgIncidentFit');
+  if (fitIncidentBtn) fitIncidentBtn.addEventListener('click', fitIncidentLayers);
   pauseBtn.addEventListener('click', () => {
     isPaused = !isPaused;
     pauseBtn.textContent = isPaused ? 'Tiếp tục' : 'Tạm dừng';

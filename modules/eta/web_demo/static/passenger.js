@@ -60,6 +60,28 @@
   let stationMarkers = new Map();
   let sheetStateIdx = 0;
   const SHEET_STATES = ['', 'sheet-full', 'sheet-peek'];
+  const busPopups = C.createBusPopupController({
+    getVehicle: (id) => latestVehicles.find((v) => v.id === id),
+    getContext: (v) => {
+      let order = null;
+      let name = '';
+      if (pinnedStation) {
+        order = pinnedStation.station_order;
+        name = pinnedStation.station_name;
+      } else if (v.next_station_id !== null && v.next_station_id !== undefined) {
+        const st = currentStations.find((s) => s.station_id === v.next_station_id);
+        if (st) { order = st.station_order; name = st.station_name; }
+      }
+      return {
+        routeId: currentRouteId,
+        direction: currentDirection,
+        stationOrder: order,
+        stationName: name,
+        routeLabel: currentRouteMeta ? `${currentRouteMeta.route_no} — ${currentRouteMeta.name}` : '',
+      };
+    },
+    fetchJson: C.fetchJson,
+  });
 
   function showAlert(msg, isDanger) {
     if (!msg) {
@@ -343,6 +365,7 @@
           icon,
           zIndexOffset: isLeading ? 800 : 100,
         }).addTo(busLayer);
+        busPopups.attach(marker, v.id);
         busMarkers.set(v.id, marker);
       }
     }
@@ -352,6 +375,7 @@
         busMarkers.delete(id);
       }
     }
+    busPopups.refresh();
   }
 
   async function loadRouteGeometry(gen, fitBounds) {
@@ -469,6 +493,7 @@
   async function reloadRouteContext(fitBounds) {
     generation += 1;
     const gen = generation;
+    busPopups.close();
     busLayer.clearLayers();
     busMarkers.clear();
     latestVehicles = [];

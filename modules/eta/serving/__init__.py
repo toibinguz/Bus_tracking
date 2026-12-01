@@ -14,6 +14,7 @@ from .dto import (
     SafeWindowDTO,
     StationEtaResponse,
     StationItemDTO,
+    GlobalIncidentSnapshotDTO,
     normalize_direction,
 )
 from .live_feed import fetch_live_vehicles_for_route
@@ -32,4 +33,5 @@ __all__ = [
     "StationEtaResponse",
     "SafeWindowDTO",
     "ApproachingBusDTO",
+    "GlobalIncidentSnapshotDTO",
 ]

@@ -885,3 +885,16 @@ a:focus-visible {
     height: 82dvh;
   }
 }
+
+.bus-pop { min-width: 220px; max-width: 300px; font-size: 12px; line-height: 1.45; }
+.bus-pop-title { font-weight: 700; font-size: 14px; }
+.bus-pop-sub { opacity: .75; margin-bottom: 6px; }
+.bus-pop-row { display: flex; justify-content: space-between; gap: 12px; padding: 1px 0; }
+.bus-pop-row span { opacity: .7; }
+.bus-pop-sep { height: 1px; background: rgba(148,163,184,.35); margin: 6px 0; }
+.bus-pop-eta { font-weight: 700; margin: 3px 0; }
+.bus-pop-note { opacity: .85; }
+.bus-pop-note.is-warn { color: #f59e0b; }
+.incident-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 8px; }
+.incident-controls label { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; }
+.incident-detail { max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 11px; margin-top: 10px; padding: 10px; border-radius: 8px; background: rgba(15,23,42,.55); }
