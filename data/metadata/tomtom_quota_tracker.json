@@ -3,9 +3,9 @@
   "month": "2026-12",
   "incident_daily_budget": 80,
   "incident_monthly_limit": 2500,
-  "incident_used_today": 36,
-  "incident_used_month": 304,
-  "incident_remaining_today": 44,
-  "incident_remaining_month": 2196,
-  "last_updated": "2026-12-05 12:41:32"
+  "incident_used_today": 37,
+  "incident_used_month": 305,
+  "incident_remaining_today": 43,
+  "incident_remaining_month": 2195,
+  "last_updated": "2026-12-05 12:50:22"
 }
