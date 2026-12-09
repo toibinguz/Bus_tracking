@@ -1,359 +1,619 @@
-# Kế hoạch triển khai SATA cho Speed và interface Serving
+# SATA-Speed R4 — kế hoạch triển khai và giao việc DeepSeek
 
-Ngày: 2026-12-09, Asia/Saigon. Trạng thái: **kế hoạch, chưa triển khai NATS**.
+Ngày: 2026-12-09, Asia/Saigon. **Kiến trúc đã chốt, chưa triển khai runtime.** Baseline đã đọc: `f10baa13`. Nguồn thiết kế duy nhất: [architect — speed-layer-sata.md](speed-layer-sata.md). Tài liệu này chỉ phân rã cùng thiết kế thành việc nhỏ, không bổ sung topology/cơ chế điều phối.
 
-Thiết kế đi kèm: [speed-layer-sata.md](speed-layer-sata.md). Mốc code đã sửa và push: `f10baa13`. Mọi dấu `[ ]` dưới đây là công việc tương lai, không phải kết quả đã nghiệm thu.
+## 1. Cách giao từng nhiệm vụ
 
-## 1. Kết quả cần đạt và giới hạn
+Gửi **prompt chung bên dưới + toàn bộ mục Txx tương ứng**; yêu cầu DeepSeek đọc hai file này từ repo. Giao tuần tự T01→T14, một phần mỗi lượt. Các phần nhỏ không đồng nghĩa phải tạo branch/commit/spec/test file riêng cho mỗi phần.
 
-Speed vẫn chỉ làm hai việc nghiệp vụ: thu lịch sử quan sát để giảm cold-start và trung chuyển incident từ HF. Serving tiếp tục tự lấy BusMap/TimBus, tính đặc trưng và ETA. NATS không nhận yêu cầu refresh từ Serving, không quyết định khi nào Serving gọi nguồn và không làm điều kiện bắt buộc để Serving khởi động.
-
-Mốc triển khai đầu gồm ba node NATS JetStream, một hoặc hai Speed worker, một Serving và hai reader kiểm thử interface. Demo chạy Docker trên một máy; có cấu hình triển khai cùng image trên nhiều máy có Docker. HDFS, core Serving, model, feature engine, policy, website HA và autoscaling nằm ngoài phạm vi.
-
-Tập tuyến lấy từ code/dữ liệu tĩnh hiện có, dự kiến 48 tuyến × hai chiều. Không dùng con số 48 làm giả định bắt buộc trong code. Lịch nền mục tiêu 45 giây, HF 120 giây trong 04:45–22:30; lịch sử 3600 giây; incident hiệu lực 2700 giây theo tuổi nguồn. Đây là các ý nghĩa hiện có cần giữ, không phải cam kết nguồn ngoài luôn trả đúng hạn.
-
-### 1.1. Những điều chỉnh sau khi đọc code đã sửa
-
-| Chi tiết code | Quyết định cho kế hoạch |
-|---|---|
-| `_speed_view_last_seq`, `_speed_view_db_id` và writer session đang là các khái niệm riêng | Cursor NATS theo stream sequence/generation chung; worker restart hoặc đổi chủ tuyến không reset lịch sử toàn Serving. |
-| `load_incidents()` trả payload cùng **thời gian nhận/ghi** | Giữ thời gian nguồn riêng; nội dung đổi dù hai timestamp bằng nhau vẫn phải tới reader. Không dùng timestamp làm revision duy nhất. |
-| Projection incident trả kèm epoch nhất quán; GPS lỗi đã được cô lập | Giữ cả hai bảo đảm; mở rộng test sang lỗi đọc mạng và backlog GPS của adapter mới. |
-| `_prev_active` phân biệt xe mất giữa hai lượt thành công; poller không ghi batch khi không có prepared vehicle | Cần `poll_result` nhỏ để phân biệt lượt thành công rỗng với lượt lỗi; đọc batch GPS cuối không đủ để khôi phục trạng thái này. |
-| Replay TimBus với `update_live_cache=False` không điền `_tb_last_valid` | Phục hồi worker dùng service/cache riêng và context time gốc; không lấy nguyên đường replay của Serving rồi mặc định recent TimBus đã hồi phục. |
-| Cooldown theo tuyến/chiều/biển số, circuit breaker theo toàn worker | Phục hồi cooldown còn hạn; chấp nhận reset circuit local khi đổi worker, không xây circuit/quota phân tán. |
-| Stop giữ thread còn sống; callback muộn đã bị chặn; lỗi ghi TimBus có `PERSIST_ERROR` | Lớp lease, adapter và event loop phải giữ các bảo đảm này, không tạo thread/kết nối thay thế khi instance cũ chưa dừng. |
-| Startup hiện bootstrap đồng bộ từ SQLite | Với mạng, initial connect/bootstrap phải có giới hạn và chạy nền; không chờ replay toàn bộ mới cho Serving phục vụ. |
-
-### 1.2. Cách dùng AC và DoD
-
-- **AC — Acceptance Criteria:** hành vi có thể kiểm chứng bằng input, thao tác và kết quả. Chỉ mô tả điều cần bảo đảm cho nhiệm vụ đó.
-- **DoD — Definition of Done:** thay đổi và bằng chứng tối thiểu để đóng nhiệm vụ: diff đúng phạm vi, test/phép đo phù hợp, lệnh chạy và kết quả lưu lại.
-- Một test có thể chứng minh nhiều AC; không viết một test cho mỗi câu nếu cùng một tình huống đã kiểm tra đủ. Không lặp toàn bộ suite ở từng bước.
-- Đúng đắn dữ liệu, cô lập lỗi và độc lập Serving là điều kiện bắt buộc. Các số latency/throughput là mục tiêu profile ở mục 5; chưa đo thì ghi chưa đo. Không nới tiêu chí sau chạy để biến thất bại thành đạt.
-
-## 2. Thiết kế tối thiểu được dùng để triển khai
-
-### 2.1. Công cụ và phần việc không xây
-
-Chỉ thêm NATS JetStream và client Python `nats-py`. SQLite hiện tại tiếp tục dùng được cho local dev. Dùng pytest đang có, Docker Compose, log JSON/CSV và script tổng hợp nhỏ. Không cần Kafka, Redis, SQL cluster, Kubernetes, service discovery, distributed permit, checkpoint toàn core, live journal, Prometheus/Grafana hay framework benchmark mới.
-
-Giữ tên `SpeedViewStore` cho SQLite. Thêm một adapter NATS và một helper sở hữu công việc; chỉ tạo module khác khi thực sự có trách nhiệm tách biệt. Không tạo một hệ plugin hoặc nhiều tầng Port/Repository/Service cho vài thao tác I/O.
-
-### 2.2. Kho và các loại dữ liệu
-
-| Thành phần | Quy tắc |
-|---|---|
-| Stream `SPEED` | File storage, R=3, Limits retention, `MaxAge=3600s`, giới hạn dung lượng, `DiscardNew`. Không dùng ACK của reader để xóa lịch sử. |
-| Subject `speed.route.<route_id>` | Cả hai chiều của một tuyến; tuần tự các message data và control trên cùng subject để dùng một CAS. |
-| Subject `speed.incidents` | Một job relay riêng; cũng có control và snapshot data, reader phải phân biệt. |
-| KV `SPEED_HEALTH` | Heartbeat từng worker session, TTL 60 giây; không lưu lease/quyền ghi trong KV này. |
-| Data | `busmap_route`, `timbus_hit`, `incidents`; giữ payload và source/context time hiện có. |
-| Control | `claim`, `renew`, `release`; không được đưa vào feature engine. |
-| Metadata phục hồi | `poll_result`, `gap_result`; chỉ worker dùng, Serving bỏ qua có chủ đích tại adapter. |
-
-Envelope chỉ cần schema version, kind, worker session, mã lần nhận việc, route/direction khi phù hợp, context time và payload. Dùng ID ổn định của cùng một lần publish để retry trong thời hạn ngắn; không tạo ID mới cho mỗi lần gửi lại. Không xây bảng receipt hoặc kiểm tra xung đột payload tổng quát.
-
-Giới hạn message/page/pending, `MaxBytes`, dedup window, connect/publish/fetch timeout và phiên bản server/client được chốt sau P1 bằng fixture thật. Điểm khởi đầu: một trang chưa xác nhận trên mỗi reader, deadline publish không vượt thời gian giữ quyền cục bộ; dung lượng đủ một giờ của profile tải lớn nhất cộng headroom đã công bố. Không lấy ước lượng MB/RAM từ tài liệu cũ làm số liệu.
-
-Limits retention và CAS là khả năng của broker; code ứng dụng chỉ sử dụng chúng. [Retention](https://docs.nats.io/learn/jetstream/retention-policies), [advanced publishing](https://docs.nats.io/learn/jetstream/advanced-publishing).
-
-### 2.3. Sở hữu tuyến và incident
-
-Hai worker ID ổn định trong cấu hình, mỗi worker có session mới khi chạy lại. Hash route ID xác định slot ưu tiên; slot kia nhận khi chủ vắng và lease cho phép. Job incident phân công tương tự. Heartbeat 5 giây, nghi ngờ worker vắng sau 15 giây; lease 30 giây, renew mục tiêu 10 giây. Đây là giá trị khởi đầu cần thử, không viết thành nhiều hệ cấu hình động.
-
-`claim`, data và renew đều publish có expected-last-subject-sequence. Đọc owner từ message cuối qua API của stream leader. Renew chạy độc lập với việc HTTP đang chặn nhưng tuần tự publish cùng tuyến bằng khóa cục bộ. Sau claim của chủ mới, chủ cũ không thể tạo record mới bằng sequence cũ. Callback giữ mã lần nhận việc lúc tạo; không được lấy quyền mới để ghi callback của lượt cũ. Mất quyền/không chắc quyền thì dừng việc mới của job đó.
-
-Hết lease mà chưa ai claim không được hiểu là quyền có thể tự kéo dài vô điều kiện; worker phải kiểm tra lại trước khi tiếp tục. Clock của host/broker cần được đồng bộ cho tính sống của lease; CAS quyết định thứ tự ghi khi hai bên tranh chấp. Thử pause vượt lease rồi resume trong P5/P8.
-
-Không hứa exactly-once cho HTTP bên ngoài. Request đã gửi có thể trùng khi chuyển chủ; kết quả không ACK có thể bị mất; quyết định cooldown/circuit có thể thiếu sau crash. Tại profile hai worker, mỗi worker có một luồng gap-fill TimBus. Không đổi chính sách live của Serving để giảm số request này.
-
-### 2.4. Interface và vòng đời reader
-
-Giữ các phương thức hiện có: append BusMap/TimBus, save/load incidents, save/load health, fetch sau cursor, prune và close. NATS prune không tự xóa message; retention thuộc broker. Lease và metadata worker là helper nội bộ, không thêm vào core ETA. Có thể dùng một `Protocol` nhỏ để type-check, không cần lớp abstract với logic rỗng.
-
-Tuple đọc hiện có vẫn được giữ; adapter chịu trách nhiệm ánh xạ:
-
-| Giá trị | Nghĩa với NATS |
-|---|---|
-| `seq`, `new_seq` | Stream sequence; không dùng consumer sequence, không yêu cầu số liền nhau. |
-| `session_id` | Định danh lịch sử ổn định của backend, không phải worker đang viết gần nhất. |
-| `db_id` | Generation stream do bước provision quản lý; chỉ đổi khi lịch sử thật sự được tạo lại. |
-| `session_reset` | Lịch sử thật sự đổi generation/reset sequence; không đặt chỉ vì đổi worker, mất consumer hoặc retention trong cùng generation. |
-| Incident `(payload, updated_epoch)` | Snapshot cùng thời gian nhận/ghi gốc; source time nằm trong payload và quyết định tuổi hiệu lực. |
-
-Mỗi Serving process mới tạo consumer riêng và bootstrap cửa sổ đang còn. Không tiếp tục offset durable của process đã chết khi RAM feature state của process mới đang rỗng. Reconnect/mất consumer trong cùng process tiếp tục từ cursor đã apply nếu còn trong retention; nếu không còn thì báo gap và đọc phần còn lại, không reset incident chỉ vì consumer được tạo lại. Hai reader không dùng chung queue group hoặc chia message lịch sử cho nhau.
-
-GPS giữ một trang chưa xác nhận; lần gọi kế tiếp mang `last_seq` đã apply để ACK phần thành công. Khi chỉ apply prefix, phần lỗi/chưa apply phải được trả lại trước dữ liệu mới; không ACK toàn trang, không để redelivery làm phình buffer. Control hợp lệ được loại ở adapter; unknown schema/data không được âm thầm skip. Crash sau apply trước ACK được kiểm tra bằng replay có thể lặp, không đòi transaction giữa broker và RAM feature engine.
-
-Payload lỗi giữ tiến độ GPS tại record đó và báo rõ sequence/lý do; incident và live vẫn chạy. Hướng dẫn vận hành chỉ cần cách tìm record, sửa producer/schema và khởi động lại reader khi cần. Nếu record đã hết retention thì xử lý như history gap; không xây DLQ/quarantine hoặc tự skip để che lỗi trong mốc đầu.
-
-Incident có consumer/buffer riêng, không đứng sau cursor GPS lỗi. Trong cùng source timestamp, snapshot tới sau với nội dung khác có hiệu lực, kể cả rỗng; source cũ hơn hoặc timestamp sai bị loại theo quy tắc đã sửa. Chủ job incident mới cũng đọc snapshot hợp lệ còn trong log trước khi nhận payload nguồn tiếp theo, để không mất mốc source time khi đổi chủ. `load_incidents` không lấy mù message cuối subject vì đó có thể là renew. Phân biệt không có snapshot, snapshot rỗng hợp lệ, snapshot stale và lỗi kênh đọc trong chẩn đoán; không cần bốn exception mới.
-
-### 2.5. Giới hạn sửa Serving
-
-Được sửa wiring adapter, cấu hình/lifecycle trong `app.py`/worker/syncer, mapping cursor và cô lập lỗi I/O trong `sync_from_speed_view`. Chỉ thêm health cần để biết backend unavailable, lag, history gap, batch lỗi và worker sống. Không thêm tiêu chí ép dùng/chờ model.
-
-Không viết lại `get_station_eta`, hợp nhất BusMap/TimBus, các tracker, feature engine, model hoặc policy. Replay của Serving tiếp tục `update_live_cache=False`; không xóa live cache, không thay source/context time bằng lúc replay. Mạng lỗi không được khóa luồng API live hoặc buộc Serving đợi Speed sẵn sàng.
-
-## 3. Thứ tự công việc
+AC là hành vi phải đạt; DoD là bằng chứng đủ đóng phần đó. Tái dùng helper/test hiện có, gộp các tình huống liên quan; không viết một test cho mỗi câu. Chỉ chạy lại nhóm rộng khi thay đổi hoặc lỗi mới khiến cần thiết.
 
 ```text
-P0 baseline → P1 thử lõi → P2 ghi/contract → P3 đọc/replay → P4 Serving
-                                      └→ P5 chia worker → P6 phục hồi
-P4 + P6 → P7 demo Docker → P8 thử lỗi → P9 đo tải → P10 chốt bằng chứng/đa máy
+Bạn chỉ triển khai nhiệm vụ Txx được giao trong kế hoạch này.
+
+Trước khi sửa:
+1. Đọc AGENTS.md, architect speed-layer-sata.md và mục Txx.
+2. Xem git status/diff để giữ nguyên thay đổi của người khác. Đọc đúng code
+   liên quan; baseline f10baa13 là mốc đối chiếu, không phải lệnh reset về đó.
+3. Nêu ngắn gọn các file dự định sửa và kiểm tra sẽ dùng.
+
+Thực hiện:
+4. Làm lần lượt các bước trong prompt Txx. Chỉ sửa phạm vi cần thiết.
+5. Giữ nguyên luật gap-fill/cooldown/timestamp/incident/model/features/ETA.
+   Circuit/sort cục bộ mỗi worker đã chốt; không quay lại điều phối chung.
+6. Tận dụng test/fixture sẵn có. Nguồn công cộng không dùng làm load test.
+   Broker integration phải có NATS thật; thiếu Docker/host thì ghi chưa chạy.
+7. Giữ SQLite/disabled/embedded hoạt động theo hợp đồng cũ. Không refactor
+   module ngoài scope, tạo framework mới, tự commit/push hoặc triển khai LAN
+   đang dùng khi chưa có chỉ dẫn chạy ở môi trường đó.
+
+Nếu gặp điều kiện dừng ở mục 9 architect: dừng phần phụ thuộc, báo bằng chứng
+và đề xuất nhỏ nhất. Không tự sửa thiết kế/nới AC/xóa dữ liệu/skip poison.
+
+Kết thúc:
+8. Báo file đã đổi, AC/DoD đạt/chưa đạt, lệnh và kết quả kiểm tra, việc còn mở.
+   Phân biệt mock, broker thật, container một máy và LAN thật.
+9. Dừng ở nhiệm vụ được giao, không tự làm Txx tiếp theo.
 ```
 
-Đây là thứ tự phụ thuộc, không yêu cầu thêm người/agent hoặc thực hiện song song. Mỗi bước nên tạo thay đổi đủ nhỏ để review và quay lại SQLite được.
+### Trình tự và phạm vi B1–B4
 
-### P0 — Chốt baseline và fixture
-
-**Việc làm:** dùng `f10baa13` làm baseline sửa lỗi; chọn tuyến/xe có dữ liệu projection hợp lệ, chuẩn bị fixture có thứ tự thời gian và upstream giả lập. Cùng fixture cho SQLite/NATS; giữ case nguồn rỗng/lỗi, BusMap stale, xe biến mất, TimBus hit bị loại và incident đổi cùng timestamp. Ghi digest fixture, cấu hình thời gian, tập tuyến và artifact tĩnh cần cho worker/Serving.
-
-**AC**
-
-- [ ] Không gọi nguồn công cộng khi chạy contract, lỗi dữ liệu, failover hoặc benchmark tải.
-- [ ] Fixture có đủ 180/300 giây cho case chứng minh giảm cold-start, và có case thiếu lịch sử để không suy ra luôn đầy đủ.
-- [ ] Kết quả tham chiếu có quyết định gọi BusMap/TimBus, GPS/context time, incident source time và đặc trưng đang được test; không chỉ so số message.
-- [ ] Liệt kê đúng giới hạn test hiện tại: nhóm đã chạy 131 passed; browser và bốn test CLI/process bị loại trừ chưa thành bằng chứng shutdown/HA.
-
-**DoD**
-
-- [ ] Fixture/lệnh chạy và kết quả baseline tái lập được từ repo; tái sử dụng fixture/test helper đang có nếu đủ.
-- [ ] `test_speed_serving_audit_fixes.py`, DoD-3/4/5/6 và test first-station ETA hiện có giữ xanh; không nhân bản chúng thành một bộ mới cùng nội dung.
-- [ ] Profile nghiệm thu ở mục 5 ghi rõ số tuyến, số xe, kích thước message, tài nguyên và mục tiêu đo trước khi chạy P9.
-
-### P1 — Thử lõi NATS trước khi nối vào ứng dụng
-
-**Việc làm:** Compose ba node/volume riêng; script nhỏ provision stream, health KV và generation. Pin version server/client cùng config. Thử CAS, dedup, reader độc lập và mất một node bằng client thật. Chưa sửa core ứng dụng ở bước này.
-
-**AC**
-
-- [ ] Xác nhận stream thực tế có file storage, R=3, retention một giờ và giới hạn tài nguyên đã đặt; restart container không mất volume.
-- [ ] Hai client cùng claim một sequence: chỉ một record được tạo. Claim mới đã ACK: publish cũ bị từ chối; retry message ID cũ không sinh record mới dù trả lại ACK cũ.
-- [ ] Mô phỏng không nhận PubAck sau khi broker đã lưu: retry cùng ID trong deadline không nhân record; timeout trước khi xác định kết quả được báo là chưa chắc, không báo thành công.
-- [ ] Hai consumer độc lập cùng nhận lịch sử; ACK của reader A không xóa dữ liệu mà reader B/reader mới còn cần trong retention.
-- [ ] Mất một node, kể cả node giữ stream leader: reconnect và ghi/đọc lại được; record đã ACK còn trong retention vẫn đọc được.
-- [ ] Quyết định file sync được kiểm tra ở phiên bản đã pin. Phân biệt mất một container/node với mất điện/toàn bộ host; không suy ra durability ngoài phép thử.
-
-**DoD**
-
-- [ ] Một bộ lệnh thử lõi với log sequence/ID/ACK, cấu hình thực tế và kết quả; không chỉ mock API NATS.
-- [ ] Có giới hạn message/page/pending, timeout, dedup và disk phù hợp fixture; lưu các giá trị đã chọn.
-- [ ] Nếu CAS/ACK không đạt, sửa thử lõi hoặc chọn lại cơ chế đơn giản trước P2/P5; không chữa bằng check KV rồi publish không có bảo vệ.
-
-### P2 — Contract và đường ghi NATS, một worker
-
-**Việc làm:** thêm `NatsSpeedView`, factory backend nhỏ, dependency tùy chọn và vòng kết nối/event loop dài hạn. Giữ SQLite class/schema/chữ ký đang dùng. Ánh xạ BusMap/TimBus sang payload tương đương; incident/health theo contract hiện tại. Ban đầu chỉ một worker để tách lỗi transport khỏi chia việc.
-
-**AC**
-
-- [ ] Backend mặc định vẫn SQLite; disabled/SQLite chạy không cần server hoặc import client NATS bắt buộc.
-- [ ] Timestamp GPS, context time, `bm_v` và `tb_rec` giữ đủ thông tin mà ingest thật dùng; không thay raw GPS bằng DTO dự báo ETA.
-- [ ] Append chỉ thành công khi có PubAck xác định; retry hữu hạn, giữ ID/payload; queue đầy/oversize/kho đầy báo lỗi rõ, không tăng bộ đếm recovered.
-- [ ] Incident có source time cũ/không hợp lệ không thay snapshot mới; snapshot hợp lệ rỗng và cùng timestamp đổi nội dung vẫn được chấp nhận. HF/ghi incident lỗi không dừng toàn lượt GPS.
-- [ ] `save_health` của hai worker không ghi đè khiến một worker được hiểu là toàn cụm. Health lưu theo session, tổng hợp bởi reader; health không cấp quyền ghi dữ liệu.
-- [ ] `close` đóng tài nguyên do adapter sở hữu; không tạo event loop/kết nối mới cho từng method call.
-
-**DoD**
-
-- [ ] Contract tests cùng input cho SQLite/NATS xác nhận payload và ý nghĩa kết quả, không ép hai backend có cùng internals/sequence số học.
-- [ ] Có test lỗi publish/thất lạc ACK và lỗi ghi incident/TimBus ở biên adapter; tái sử dụng F05/F06 và các test sửa bổ sung khi được.
-- [ ] Diff giới hạn adapter, wiring và dependency; không rename/refactor SQLite, không thêm service ngoài NATS.
-
-### P3 — Reader GPS và incident độc lập
-
-**Việc làm:** consumer theo reader process, bootstrap rồi tail; một trang pending; ACK theo cursor đã apply. Incident đọc riêng và duy trì snapshot mới nhất hợp lệ, có thể tiếp tục khi GPS lỗi/backlog. Adapter loại control/metadata, giữ chẩn đoán lỗi dữ liệu.
-
-**AC**
-
-- [ ] Hai reader đều nhận đủ dữ liệu ứng với cửa sổ fixture dù tốc độ đọc khác nhau; reader mới có RAM rỗng vẫn bootstrap dù process trước đã ACK.
-- [ ] Input `[A hợp lệ, B lỗi, C hợp lệ]`: A apply một lần trong lượt, cursor dừng trước B; lần tiếp trả lại B/C, không làm mất C hoặc ACK vượt B. Incident mới vẫn tới Serving.
-- [ ] Nhận lại message đã apply trong cùng process không nhân tác dụng; restart/process mới replay lại lịch sử theo contract mà không dùng offset cũ để bỏ lịch sử cần làm ấm.
-- [ ] Renew/claim/poll_result/gap_result không trở thành GPS/incident; sequence bị ngắt bởi control hoặc filter không tự bị báo là mất quan sát.
-- [ ] Cùng `fetched_at` và cùng `updated_epoch`, nội dung incident đổi từ có dữ liệu → rỗng → có dữ liệu đều được áp dụng đúng. Source time không được làm mới khi bootstrap/reconnect.
-- [ ] Rỗng thành công, backend lỗi và không đủ lịch sử phân biệt qua chẩn đoán; reader chậm vượt retention/mất consumer báo `history_gap` rồi bootstrap phần còn lại, không báo đã hồi phục đủ đặc trưng.
-- [ ] Buffer có giới hạn đã chốt ở P1, không tăng theo toàn bộ backlog; schema lỗi không tự tạo vòng retry nóng hoặc ACK bỏ qua.
-
-**DoD**
-
-- [ ] Test trên NATS thật cho fan-out, partial apply, redelivery, consumer mất và retention; retention ngắn chỉ trong fixture thử, không đổi config demo một giờ.
-- [ ] Có so sánh snapshot/đặc trưng SQLite–NATS với thời gian kiểm soát cho dữ liệu giống nhau, bao gồm BusMap và TimBus.
-- [ ] Có test GPS fetch lỗi và GPS payload lỗi, cả hai không chặn kênh incident còn khỏe; không chỉ test bộ decode JSON.
-
-### P4 — Nối vào Serving tại biên I/O
-
-**Việc làm:** cấu hình `SPEED_VIEW_BACKEND=sqlite|nats` bên cạnh mode embedded/external/disabled; NATS dùng external. Factory nhận seed URLs/auth; syncer khởi động kết nối/bootstrap nền, giới hạn thời gian chờ; health đọc chẩn đoán adapter có sẵn. Chỉ thay wiring và biên `sync_from_speed_view` khi cần cô lập I/O.
-
-**AC**
-
-- [ ] Serving khởi động khi NATS/Speed chưa chạy, endpoint ETA vẫn theo policy cũ với nguồn live fixture. Khôi phục backend không cần restart Serving.
-- [ ] NATS không truy cập được/đang reconnect không thêm một lần chờ mạng dài vào mỗi request ETA, health hoặc debug incident; dùng trạng thái/snapshot cục bộ đã nhận khi phù hợp.
-- [ ] DoD-3/4: quyết định gọi nguồn live độc lập; web focus không điều khiển Speed; replay giữ `update_live_cache=False`, không xóa cache hoặc ghi đè ping mới bằng ping cũ.
-- [ ] Đổi worker/session không reset cursor/incident. Chỉ đổi generation có reset tương ứng, vẫn bảo toàn cache live và báo khoảng thiếu.
-- [ ] Thiếu lịch sử/incident không bị biến thành yêu cầu bật/tắt model mới. TTL incident theo nguồn; snapshot–epoch nhất quán như bản sửa.
-- [ ] Stop timeout không tạo syncer thứ hai; không đóng resource đang còn dùng rồi giả báo dừng sạch. Invalid config báo lỗi cấu hình phân biệt với backend tạm vắng.
-
-**DoD**
-
-- [ ] DoD-3/4/5/6 và test cold-start chạy với backend tương ứng; kiểm tra source-call trace thực, không chỉ HTTP 200.
-- [ ] Test startup khi backend vắng rồi bật lại, và stop/start lúc sync đang chặn, có thread cleanup.
-- [ ] Review diff xác nhận core projection/features/model/policy và live merge không bị thay đổi; ghi rõ mọi thay đổi nằm trong integration section của Serving.
-
-### P5 — Chia tuyến và chuyển chủ giữa tối đa hai worker
-
-**Việc làm:** thêm cấu hình worker ID/slot, heartbeat và helper claim/renew; poller chỉ duyệt tuyến đang sở hữu. HF relay chỉ chạy trên chủ job incident. Giữ điều kiện stale/mất xe/gần bến/cooldown trong poller, không viết scheduler nguồn live mới.
-
-**AC**
-
-- [ ] Một worker phục vụ toàn tập tuyến; thêm worker thứ hai chia mỗi tuyến vào một chủ ổn định. Hai chiều cùng chủ; không nhân lịch mục tiêu mỗi tuyến khi worker tăng.
-- [ ] Hai slot cùng tranh tuyến/incident vẫn có thứ tự claim rõ; worker không được tự nhận quyền chỉ từ heartbeat, PID hoặc cache phân công.
-- [ ] Ngoài 04:45–22:30 không gọi BusMap/TimBus/HF nền; heartbeat/renew control có thể tiếp tục mà không thay lịch nghiệp vụ.
-- [ ] HTTP chậm không làm ngừng renew cho các tuyến còn giữ được quyền; không giữ global lock xuyên HTTP. Renew không chắc/lease hết thì ngừng phát request mới của job đó.
-- [ ] Kill/pause worker A, B claim xong, resume A: callback A giữ token cũ không tạo record mới. A không refresh sequence rồi publish bằng quyền cũ.
-- [ ] Mất ACK của claim/data không biến thành hai chủ hợp lệ hoặc publish callback sau lượt nhận việc mới. Owner phải được xác minh lại trước khi tiếp tục phần không chắc.
-- [ ] Hai worker bình thường có tối đa hai gap-fill TimBus song song với cấu hình mỗi worker một thread; số request đang bay lúc bàn giao được ghi riêng, không cam kết quota tuyệt đối của nguồn ngoài.
-- [ ] Stop khi còn queued request: không phát request mới từ hàng đợi, callback về muộn bị bỏ; không thể start poller mới khi thread cũ còn sống.
-
-**DoD**
-
-- [ ] Test hai process thực, có tranh quyền, long HTTP, pause/resume, kill và incident owner; lưu chủ/token/sequence để đối chiếu.
-- [ ] Xác minh tổng tập tuyến được phủ, giao của tập chủ ổn định là rỗng, không có tuyến bị bỏ vĩnh viễn sau thay worker.
-- [ ] Không thêm distributed semaphore, service registry hoặc bộ lập lịch fair; nếu fixture lộ vấn đề thì sửa cơ chế nhỏ nhất và thêm đúng test tái hiện.
-
-### P6 — Phục hồi trạng thái worker vừa đủ
-
-**Việc làm:** lưu `poll_result` sau lượt thành công/rỗng/lỗi, tham chiếu batch đã ACK nếu có; lưu `gap_result` với quyết định và thời gian cooldown. Chủ mới replay đúng tuyến, dựng lại service riêng, `_prev_active`, recent TimBus và cooldown còn hạn. Không dùng chung cursor với Serving.
-
-**AC**
-
-- [ ] Xe X có ở lượt thành công cuối, sau đổi chủ vắng ở lượt mới giữa tuyến: X vẫn vào nhánh gap-fill theo điều kiện cũ, nếu metadata/quan sát cần thiết còn trong log.
-- [ ] Lượt thành công rỗng xóa prev_active tương ứng; lượt nguồn lỗi không giả làm snapshot rỗng. Batch có thể không tồn tại khi prepared rỗng, metadata vẫn phân biệt được kết quả lượt.
-- [ ] TimBus mới nhận gần đây vẫn được nhận diện sau phục hồi worker theo thời gian nhận gốc; replay không gia hạn recent hit bằng thời gian restart.
-- [ ] Cooldown còn hạn được giữ, hết hạn thì bỏ; circuit/error streak toàn worker khởi tạo local như đã công bố, không giả phục hồi circuit theo tuyến.
-- [ ] Chết sau batch nhưng trước poll_result/gap_result chỉ phục hồi phần đã ACK; trường hợp không suy ra chắc chắn được báo thiếu trạng thái, không tạo GPS hoặc kết quả gap-fill giả.
-- [ ] Replay worker không publish lại lịch sử, không đọc/sửa RAM của Serving và không nhận cả tuyến chưa sở hữu. Chuyển chủ nhiều lần không tích lũy task replay/consumer cũ vô hạn.
-
-**DoD**
-
-- [ ] Test xe biến mất, poll rỗng/lỗi, recent TimBus, cooldown và crash giữa hai publish bằng fixture cố định.
-- [ ] Có phép đo thời gian làm ấm và độ phủ còn thiếu; không dùng câu “sau một nhịp 45 giây chắc chắn đủ 300 giây lịch sử”.
-- [ ] Metadata giới hạn trong hai loại nêu trên; không serialize HMM/tracker/model hoặc biến log GPS thành kho checkpoint toàn trạng thái.
-
-### P7 — Đóng gói Docker và cấu hình đa máy
-
-**Việc làm:** Compose riêng cho Speed/NATS, không bắt HDFS/Spark chạy kèm. Pin image/client; mount volume từng NATS và artifact tĩnh cần thiết; external worker và Serving dùng cùng revision/artifact. Thêm bảng địa chỉ/cổng và ví dụ per-host Docker cho LAN.
-
-**AC**
-
-- [ ] Một lệnh khởi động demo từ hướng dẫn tạo ba node lưu trữ, hai worker, Serving và reader kiểm thử; kiểm tra được replica/owner/backend thực đang dùng.
-- [ ] Restart một NATS giữ volume; worker/Serving không tự recreate stream khi broker vắng. Provision có thể chạy lại để kiểm tra config; không âm thầm purge/recreate lịch sử.
-- [ ] Client dùng seed list; multi-host dùng địa chỉ advertise truy cập được từ mọi host/client, không dựa vào Docker bridge DNS khác máy.
-- [ ] Cùng image chạy đa máy; chỉ thay inventory/network/volume/secret và artifact path, không sửa thuật toán/route để triển khai.
-- [ ] Credential truyền qua cấu hình/secret, không commit vào repo; Serving không có quyền publish dữ liệu/claim. Quyền tạo/ACK/xóa consumer riêng là quản lý kênh đọc, không phải ghi dữ liệu nghiệp vụ.
-- [ ] Có CPU/RAM/disk limits hoặc tài nguyên cấp rõ ràng; đo tổng peak gồm Python/WSL/container. Không khẳng định đủ RAM chỉ từ footprint của NATS.
-- [ ] SIGTERM/Ctrl+C dừng theo deadline đã cấu hình, không traceback/resource đóng sớm; nếu không dừng kịp thì báo đúng trạng thái và Docker xử lý theo timeout, không ghi là clean stop.
-
-**DoD**
-
-- [ ] Hướng dẫn compose up, kiểm tra, tiêm lỗi, stop và giữ volume đã được chạy thử; lệnh reset dữ liệu tách riêng, có mô tả mất lịch sử.
-- [ ] Smoke test worker + web thật và shutdown ở môi trường Docker mục tiêu; test Windows console nếu báo hỗ trợ launcher Windows. Những test trước đây bỏ qua phải được chạy ở môi trường phù hợp hoặc ghi chưa xác minh.
-- [ ] Lưu cấu hình multi-host và checklist kết nối hai chiều; chưa có máy thật thì đánh dấu bước kiểm chứng host ở P10 còn mở.
-
-### P8 — Thử lỗi tích hợp
-
-**Việc làm:** chạy các ca T01–T09 ở mục 4 với fixture, đo mốc tiêm lỗi/ACK/recovery; dùng kill/pause/ngắt kết nối có kiểm soát, không cần framework chaos mới.
-
-**AC**
-
-- [ ] Mất một NATS bất kỳ: không mất record đã ACK còn retention; reader và writer tự tiếp tục với quorum còn lại.
-- [ ] Mất hai NATS: kho báo unavailable/timeout hữu hạn; không ACK giả, không tạo cluster khác. Serving vẫn phục vụ đường live; phục hồi quorum thì đồng bộ lại theo cursor/cửa sổ còn lại.
-- [ ] Mất worker: tuyến/incident có chủ mới; callback cũ không ghi được sau claim mới. Lỗi mất worker và lỗi node storage được thử riêng trước, không bắt buộc chịu đồng thời nhiều lỗi độc lập.
-- [ ] Incident tiếp tục cập nhật khi GPS lỗi/chậm; HF lỗi giữ snapshot đã nhận đến đúng TTL, không xóa thành rỗng hoặc tự gia hạn tuổi nguồn.
-- [ ] Reader chậm/restart/mất consumer/generation đổi không làm hỏng live cache hoặc báo lịch sử đầy đủ khi thiếu.
-- [ ] Lỗi lưu TimBus vẫn có `PERSIST_ERROR`, recovered không tăng và health degraded; dừng giữa HF/TimBus không tái xuất hiện lỗi callback sau stop.
-
-**DoD**
-
-- [ ] Có evidence PASS/FAIL theo từng ca, không chỉ ảnh container đang chạy; có đối chiếu ID/sequence và kết quả Serving.
-- [ ] Mọi lỗi tính đúng đắn tái hiện được được sửa và chạy lại ca bị ảnh hưởng trước P9; không cần lặp toàn bộ chaos suite khi chỉ sửa tài liệu.
-- [ ] Thời gian phục hồi chỉ tính là đã đạt khi dữ liệu/đường đọc đã hoạt động, không tính từ lúc TCP reconnect hoặc health chuyển xanh.
-
-### P9 — Đo S và Accessibility dưới tải tăng
-
-**Việc làm:** so một/hai worker với upstream fixture và cùng cấu hình nghiệp vụ; một/hai reader độc lập; volume N và 5N bằng số xe/message tăng, giữ khoảng một giờ. Đo cả ghi và đọc đồng thời, bootstrap và tail riêng.
-
-**AC**
-
-- [ ] Công bố route-count, vehicle-count, message/byte rate, control overhead, thời gian fixture, tài nguyên từng worker và cụm lưu trữ. Tăng worker thực sự chia việc; không lấy việc tăng request nguồn mỗi tuyến làm tăng throughput hữu ích.
-- [ ] Ở fixture có nghẽn xử lý: throughput hoặc thời gian hoàn tất cùng công việc cải thiện khi tăng worker cùng tài nguyên; mục tiêu ban đầu ≥1,5×. Nếu bị upstream hoặc broker giới hạn thì báo đúng nút thắt, chưa kết luận S từ phép đo đó.
-- [ ] Tại profile volume 5N đã công bố, ghi và hai reader theo kịp steady-state, backlog không tăng không giới hạn; dữ liệu cần trong retention không bị xóa sớm vì dung lượng cấu hình thiếu.
-- [ ] Ghi P50/P95 publish, fetch, commit-to-apply, bootstrap, backlog, CPU/RAM/disk/network. Kết quả nguồn thật tách khỏi tải giả và không dùng để tạo áp lực API công cộng.
-- [ ] Đọc đồng thời không chia mất lịch sử; thiếu tài nguyên/thất bại latency được báo, không tự thêm sharding/cache/tool để che số liệu.
-
-**DoD**
-
-- [ ] Warm-up và ít nhất ba lượt cho các so sánh chính, lưu mẫu thô và script tính percentile; tổng mẫu/biên đo được ghi rõ.
-- [ ] Bảng một/hai worker, một/hai reader, N/5N kèm cấu hình tài nguyên; không cần mọi tổ hợp của một ma trận khổng lồ nếu không trả lời thêm câu hỏi nghiệm thu.
-- [ ] Kết luận riêng: scale worker/interface, xử lý volume tăng trong profile, availability kho. Không dùng R=3 làm bằng chứng tăng năng lực ghi/dung lượng bằng thêm storage node.
-
-### P10 — Chốt nghiệm thu và thử host thật khi có môi trường
-
-**Việc làm:** gom cấu hình/lệnh/log/số liệu trong `docs/bao-cao/kiem-chung/` theo revision; cập nhật bảng kết quả SATA. Dùng inventory P7 chạy ba node storage trên ba host có Docker khi có máy; thử mất trọn một host lưu trữ và tiếp tục ghi/đọc từ host còn sống.
-
-**AC**
-
-- [ ] Mỗi kết luận S/A/T/A có test/phép đo và phạm vi lỗi tương ứng; test chưa chạy/fail đều ghi rõ, không suy từ kế hoạch.
-- [ ] Docker một máy chỉ kết luận lỗi container/process. Chỉ sau thử host thật mới kết luận chịu mất một host lưu trữ; không tuyên bố HA toàn Serving.
-- [ ] Rollback backend về SQLite/disabled có hướng dẫn, không yêu cầu sửa core hoặc đổi model; không hứa tự di trú/copy dữ liệu NATS về SQLite.
-- [ ] Tài liệu nêu mất dữ liệu ngoài retention, mất quorum, thiếu artifact tĩnh/nguồn live và giới hạn tối đa hai worker là các điều kiện vận hành của mốc đầu.
-
-**DoD**
-
-- [ ] Có bảng AC hoàn tất/chưa đạt/chưa chạy, link evidence và commit code/config/fixture, tránh copy log dài vào nhiều tài liệu.
-- [ ] Lệnh dựng lại demo và tính lại số liệu dùng được; reviewer có thể xác minh mà không cần nhớ hội thoại.
-- [ ] Nếu chưa có ba host, đóng được phần demo Docker đã kiểm chứng và để riêng nghiệm thu host là **chưa chạy**; không đánh dấu toàn bộ mục tiêu đa máy đã hoàn tất.
-
-## 4. Bộ tình huống tích hợp tối thiểu
-
-Không tạo một hệ đánh số test thứ hai trong code; các ID này chỉ để map evidence và gộp AC.
-
-| ID | Chuẩn bị và thao tác | Kết quả quan sát cần có | Chứng minh |
-|---|---|---|---|
-| T01 | Cùng fixture qua SQLite/NATS; một/hai reader; restart reader với RAM rỗng | Payload/time/đặc trưng theo cùng contract, mỗi reader đủ lịch sử, cold-start giảm khi fixture đủ | T, A-I/O, P2–P4 |
-| T02 | Serving live có ping mới; replay cũ/trùng; đổi worker; đổi generation riêng | Không ghi đè/xóa live cache, source-call trace giữ DoD-3/4; chỉ generation thực làm reset | T, P3–P5 |
-| T03 | GPS valid-prefix rồi poison hoặc fetch lỗi/backlog; incident mới/rỗng/cùng timestamp | Cursor không vượt phần chưa apply; incident vẫn cập nhật; schema lỗi thấy được | A-I/O, T, P3–P4 |
-| T04 | GPS đang chạy, HF lỗi/incident persist lỗi; TimBus reject/persist lỗi | GPS tiếp tục; snapshot cũ không bị xóa; không đếm recovered giả, degraded đúng | A-availability, P2/P8 |
-| T05 | Dừng lúc HF/TimBus bị chặn và còn queued request; start lại trước thread thoát | Không thread trùng, không request queued/callback muộn sau stop; đóng tài nguyên đúng vòng đời | A-availability, P4/P5/P7 |
-| T06 | Kill/pause owner; xe biến mất; B tiếp quản; A resume; ACK bị thất lạc | Chủ cũ không tạo record mới; phục hồi trạng thái đủ theo log, phần thiếu được báo | S, A-availability, P5/P6 |
-| T07 | Publish có ID/ACK; kill từng NATS gồm leader; sau đó thử mất quorum riêng | ACKed record còn; phục hồi đọc/ghi; không quorum thì lỗi hữu hạn, live Serving còn chạy | A-availability, P1/P8 |
-| T08 | Reader dừng vượt retention, mất consumer; đầy stream/buffer; create generation mới có chủ đích | history gap/oversize/full/unavailable phân biệt; không bỏ dữ liệu rồi báo đầy đủ hoặc tạo cluster thay thế | A-I/O, A-availability, P3/P8 |
-| T09 | Upstream fixture N/5N, một/hai worker, một/hai reader | Chia việc, coverage, latency/backlog/tài nguyên đo được; volume tăng không làm I/O mất kiểm soát trong profile | S, A-I/O, P9 |
-
-Hai chữ A trong SATA được ghi rõ là I/O và availability để tránh nhầm. T05 trong Docker không thay thế test Windows console; T07 container không thay thế mất host thật.
-
-## 5. Profile và ngưỡng đo
-
-Đây là **mục tiêu khởi đầu**, cần chốt cấu hình sau P1 và trước P9. Chạy sai profile, timeout do harness hoặc máy thiếu tài nguyên thì ghi kết quả chưa hợp lệ/chưa đạt; không tuyên bố đạt bằng cảm giác UI mượt.
-
-| Đại lượng | Mục tiêu khởi đầu | Biên đo/giới hạn |
+| Phần gốc | Nhiệm vụ chi tiết | Kết quả |
 |---|---|---|
-| N → 5N | Volume tăng ở cùng cửa sổ một giờ, hai reader theo kịp | Ghi số xe/message/byte thực, không chỉ nhân route ID nhưng không tạo thêm payload. |
-| Một → hai worker | ≥1,5× throughput hữu ích khi fixture gây nghẽn xử lý | Tài nguyên worker tăng tương ứng; lịch mục tiêu mỗi tuyến giữ nguyên; cần đủ tuyến để chia. |
-| Publish P95 | ≤500 ms | Từ gọi append đến PubAck, gồm serialize/network; tách retry/failure khỏi success latency. |
-| Fetch P95 | ≤250 ms khi đã có backlog | Từ gọi fetch đến nhận batch, không gồm thời gian cố ý chờ lúc không có dữ liệu; không dùng cache hit rỗng làm mẫu. |
-| Commit-to-apply P95 | ≤5 giây trong steady-state | Từ PubAck/sequence được ghi nhận tới Serving đã apply; không đo từ lúc GPS được tạo ở upstream. |
-| Kho phục vụ lại khi mất một node | ≤30 giây | Từ tiêm lỗi đến read/write thành công và tiếp tục được; có thể vẫn phục vụ ngay. |
-| Tuyến có dữ liệu mới sau mất worker | ≤90 giây | Trong giờ hoạt động, nguồn fixture khỏe, còn worker đủ tải; gồm phát hiện/claim/phục hồi/poll. |
-| Bootstrap/đặc trưng hồi phục | Đo và báo riêng | Không hứa bằng TCP reconnect hoặc một poll; test thiếu lịch sử phải tiếp tục báo thiếu. |
-| Bộ nhớ/disk | Trong giới hạn công bố, backlog không tăng vô hạn | Ghi tổng và peak theo process/container/host; không hardcode giả định NATS chỉ tốn vài trăm MB. |
+| B1 — Kho/adapter | T01–T06 | Kho R=3, transport, GPS, incident, heartbeat/metadata. |
+| B2 — Chia việc | T07–T08, dùng T06 | Hai poller chia tuyến/HF, skip/retry, lifecycle. |
+| B3 — Interface Serving | T09–T10 | Bootstrap, health RAM, app wiring; core Serving giữ nghĩa. |
+| B4 — Chứng minh SATA | T11–T14 | Cross-process, Docker, LAN, thử lỗi/đo và evidence. |
 
-Nếu không đạt ngưỡng hiệu năng: xác định nút thắt, điều chỉnh cấu hình/implementation nhỏ rồi đo lại. Không đổi ý nghĩa timestamp, bỏ kiểm tra dữ liệu, tăng lịch gọi nguồn hoặc sửa policy ETA để đạt số. Nếu phải đổi mục tiêu theo phần cứng, lưu rõ profile mới và kết quả cũ; không gọi lượt cũ là đạt.
+Tất cả nhiệm vụ hiện **chưa triển khai/chưa nghiệm thu**. T01–T10 phải có kiểm tra tập trung ngay khi code được thêm; T11 không thay cho các kiểm tra này.
 
-## 6. Điều kiện chốt và những việc cố ý để sau
+### Các file mới dự kiến
 
-Mốc SATA-Speed demo được chốt khi P0–P9 có bằng chứng đúng đắn, tải đo được, và P10 công bố đúng phạm vi container. Tuyên bố đa máy/chịu mất host cần evidence host thật; cấu hình sẵn chỉ chứng minh khả năng chuẩn bị triển khai. Một stream R=3 có thể xử lý volume profile tăng và chịu mất một node, nhưng chưa chứng minh horizontal storage sharding.
+Đây là vị trí triển khai dự kiến, không phải file đã có. Có thể gộp helper nhỏ vào file liên quan, không tạo module chỉ để chứa một hàm.
 
-Chưa làm: nhiều hơn hai worker, quota toàn tài khoản upstream, HA API/Serving, scale-out dung lượng bằng chia stream, exactly-once HTTP, transaction nhiều event, phục hồi toàn core state, hồi phục lịch sử đã hết TTL, sửa batch/HDFS hay huấn luyện lại model. Chỉ đưa việc nào trở lại khi phép thử hoặc yêu cầu mới chỉ ra nó cần thiết.
+| Vị trí | Mục đích |
+|---|---|
+| `infra/speed/nats/`, `docker-compose.speed.yml` | Config ba broker, auth mẫu, volume, demo một máy; tách khỏi HDFS. |
+| `scripts/provision_speed_nats.py` | Provision/verify kho, chạy xong thoát; không nằm trong vòng app. |
+| `requirements-speed-nats.txt` | Pin client NATS tùy chọn; repo hiện chưa có manifest Python tổng. |
+| `modules/eta/serving/nats_speed_view.py` | Adapter/transport NATS cho contract hiện có. |
+| `modules/eta/serving/speed_view_backend.py` | Factory/config nhỏ nếu cần chia sẻ giữa worker và app. |
+| `tests/eta/test_speed_nats_*.py`, helper trong `tests/eta/` | Contract/integration theo nhóm; không một file cho mỗi task. |
+| `infra/speed/Dockerfile` và config LAN mẫu | Đóng gói cùng code/artifact; không sửa Dockerfile HDFS/Spark. |
 
-Các sửa lỗi đã có không bị mở lại thành một dự án refactor: giữ test hồi quy, sửa đúng biên khi thêm transport/đa worker. Không yêu cầu thêm bảng dữ liệu, dịch vụ hoặc telemetry framework chỉ để đánh dấu đủ AC/DoD.
+Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay trong **hai file này**. Raw log/config fixture có thể lưu theo hệ evidence hiện có; không sinh thêm một spec/plan/network Markdown thứ ba.
+
+## 2. Các nhiệm vụ triển khai
+
+### T01 — Cụm NATS thật và provision kho (B1)
+
+**Đầu vào:** architect mục 3–4. Chưa nối vào app.
+
+```text
+1. Xem infra/, docker-compose.hdfs.yml và .dockerignore để tránh ảnh hưởng HDFS.
+   Tạo infra/speed/nats/ và Compose riêng chỉ cho ba broker ở speed-net.
+2. Pin phiên bản nats-server và nats-py được chọn, ghi client tùy chọn vào
+   requirements-speed-nats.txt để script provision dùng ngay ở T01.
+   Tạo server_name riêng,
+   cluster.name chung, explicit routes tới cả hai peer, volume riêng mỗi node.
+   Profile một máy dùng DNS container, không publish NATS ra LAN.
+3. Cấu hình client auth/route auth tách biệt, secret mẫu không phải secret thật.
+   Chuẩn bị quyền provision, worker và reader theo architect; không dùng
+   quyền admin chung cho mọi app để né lỗi ACL.
+4. Tạo script provision/verify: SPEED_GPS File/R3/Limits/MaxAge3600/DiscardNew;
+   SPEED_INCIDENTS File/R3/history1/no TTL; SPEED_WORKERS File/R3/TTL20.
+5. Đo kích thước batch fixture hiện có, chọn rõ MaxMsgSize/MaxBytes và dung
+   lượng volume đủ cho profile 1N; ghi giá trị/lý do. Không đổi retention để né.
+6. Provision được chạy lại mà không purge/reset dữ liệu. Config đang có sai
+   quan trọng thì báo mismatch, không tự recreate stream/bucket.
+7. Khởi động cụm, kiểm tra replica/leader/config thực tế. Thử A không có từ
+   startup: B/C còn kết nối và có quorum. Không chỉ kiểm tra TCP port mở.
+```
+
+**AC**
+
+- [ ] Ba broker độc lập đúng config, storage thật; GPS và hai KV đều R=3; TTL/no-TTL đúng mục đích.
+- [ ] Provision lại không mất dữ liệu/generation; app user không có quyền purge/delete business data.
+- [ ] B/C giao tiếp khi A vắng; seed/advertise profile một máy dùng được trong network.
+
+**DoD**
+
+- [ ] Lưu lệnh compose/provision/inspect, config pin và kết quả smoke với broker thật.
+- [ ] Không có secret thật, port LAN ngoài profile hoặc thay đổi HDFS trong diff. Nếu Docker không có, ghi chưa chạy và chưa đóng T01.
+
+**T01 implementation notes (2026-12-09)**
+
+- Files: `docker-compose.speed.yml`, `infra/speed/nats/nats.conf`, `requirements-speed-nats.txt`, `scripts/provision_speed_nats.py`.
+- Compose pins `nats:2.11.0-alpine`, uses three independent named volumes and three explicit peer routes on the private `speed-net`; no NATS ports are published. Client/route/provision/worker/reader credentials are separate environment variables; use untracked `.env` values, never production secrets in Git.
+- Provisioning pins `nats-py==2.11.0`; run once with provision credentials, then `--verify-only`. Existing mismatched stores fail without update/purge/recreate. SPEED_GPS is File/Limits/R=3/MaxAge=3600s/DiscardNew, max message 1 MiB and max bytes 1 GiB. 1 MiB is a bounded ceiling (fixture payloads absent from repo); 1 GiB per replica bounds the demo volume at 2 GiB configured capacity per broker including the JetStream store ceiling. Revisit from measured production batch sizes before deployment.
+- Local checks: Docker Engine 29.9.2 and Compose v5.6.1 available. Initial real-container smoke exposed route URL interpolation errors (`nats-server` logged `missing port in address`, then `lookup for host "$PEER_A"`); these were configuration defects, not architecture blockers. They are being corrected and must be re-smoked before T01 acceptance. No secrets are included in this note.
+
+### T02 — Transport đồng bộ và chọn backend (B1)
+
+**Đầu vào:** T01; đọc chữ ký `SpeedViewStore`, worker và app trước khi tạo factory.
+
+```text
+1. Liệt kê chữ ký/return shape các method store hiện đang dùng:
+   append_busmap_batch, append_timbus_hit, save_incidents, save_health,
+   fetch_batches_since, load_incidents, load_health, close.
+2. Dùng dependency nats-py đã pin ở T01 trong requirements-speed-nats.txt,
+   chỉ cần cài khi dùng NATS. Không import bắt buộc ở đường SQLite/disabled.
+3. Tạo NatsSpeedView và transport tối thiểu: một event loop nền cho adapter,
+   client kết nối lâu dài; wrapper đồng bộ gửi coroutine và chờ hữu hạn.
+   Không asyncio.run/new connection ở mỗi method, không đổi core thành async.
+4. Config SPEED_VIEW_BACKEND mặc định sqlite; NATS dùng external. Đọc seed
+   list/auth đúng architect. Factory tạo adapter reader/writer đúng vai trò;
+   chưa chuyển app/worker sang NATS ở task này.
+5. Dial mỗi seed tối đa2s, reconnect nền cách1s, broker operation tối đa2s.
+   Lời gọi hết deadline phải kết thúc chờ, không để task lỗi xếp hàng vô hạn.
+6. Chỉ kiểm tra kho đã provision. Không tự tạo/xóa/recreate hoặc âm thầm
+   fallback sang SQLite khi NATS/auth/config lỗi.
+7. Close idempotent, ngừng task/loop do adapter sở hữu khi an toàn. Không
+   join chính thread event loop hoặc giữ lock khiến loop không thể hoàn tất.
+```
+
+**AC**
+
+- [ ] Sync API giữ hình dạng cũ; mất broker không treo lời gọi vô hạn.
+- [ ] SQLite/disabled dùng được khi chưa cài nats-py; NATS lỗi báo đúng nguyên nhân, không tạo kho khác.
+- [ ] Connect/reconnect/close không rò thread/task hoặc secret.
+
+**DoD**
+
+- [ ] Có smoke adapter với broker thật và kiểm tra backend selection/missing optional dependency.
+- [ ] Ghi version client/server đã dùng; chưa quảng bá các method dữ liệu chưa hoàn thành như đã chạy đủ.
+
+### T03 — GPS writer và PubAck (B1)
+
+**Đầu vào:** T02; đọc serialization hiện có trong store/poller.
+
+```text
+1. Cài hai method append bằng JSON contract hiện có, có writer_session_id,
+   kind, route_id, dir_int, observed_epoch và payload.
+2. Publish subject speed.gps.<route_id>, chờ PubAck; stream seq lấy từ ACK.
+   Không dùng consumer seq hoặc một bộ đếm riêng cho từng worker.
+3. Giữ nguyên thời gian nguồn/context, DTO và kind. Broker receive time chỉ
+   chẩn đoán, không thay observed_epoch hoặc timestamp trong payload.
+4. Publish lỗi/không ACK/quá size/full stream phải đi theo lỗi persistence
+   hiện có; không trả thành công hoặc tính TimBus recovered.
+5. Hai writer cùng publish vào một stream; không khóa phân tán hay buffer
+   lịch sử RAM vô hạn. Không thêm receipt/dedup protocol.
+6. Kiểm tra payload ACKed bằng đọc stream thật, gồm busmap_route và timbus_hit,
+   hai direction và writer session khác nhau.
+```
+
+**AC**
+
+- [ ] Hai writer tạo được log chung; payload/time đúng, PubAck seq tăng theo stream.
+- [ ] Lỗi lưu không bị che thành success/recovered; không tạo GPS giả cho empty/error.
+
+**DoD**
+
+- [ ] Contract writer chạy với broker thật; test persist-error liên quan vẫn đạt.
+- [ ] Trace test phân biệt input, ACK và lỗi; không cần tracing framework.
+
+### T04 — Reader riêng, cursor và một page (B1)
+
+**Đầu vào:** T03; đọc `sync_from_speed_view()` và test F03 trước khi sửa reader.
+
+```text
+1. Cài fetch_batches_since giữ return tuple hiện có. Mỗi adapter Serving có
+   ephemeral pull consumer riêng, AckNone, đọc toàn GPS stream. Không durable
+   chung/queue group/filter producer làm hai reader mất một phần history.
+2. db_id = stream name + stream_info.created; seq là metadata stream seq.
+   Writer session mới không gây reset. Chỉ generation thực sự đổi mới reset.
+3. Giới hạn một page chờ apply; dùng page 200 batch làm giá trị khởi điểm,
+   cùng giới hạn kích thước broker để bộ nhớ hữu hạn, ghi rõ cấu hình thực tế.
+4. Caller truyền cursor an toàn đã apply/scan. Chỉ bỏ prefix đã được caller xác nhận;
+   giữ phần chưa apply. Khi reconnect/consumer không chắc, dựng lại từ
+   cursor an toàn, không tiếp tục mù theo delivery cursor AckNone.
+5. Decode lỗi phải trả record lỗi ở đúng seq cho service dừng tại đó, không
+   lọc bỏ record. new_seq không được đẩy service qua poison.
+6. Record hợp lệ bị min_epoch lọc vẫn tính tiến độ scan. Lưu metadata nội bộ
+   tối thiểu đủ phân biệt target, scanned progress và verified exhaustion.
+   Không đổi return replayed của service thành trạng thái hoàn tất.
+7. Với sequence gaps/retention, dùng metadata broker để chứng minh hết phần
+   log tới target. Fetch timeout/lỗi không tự nghĩa là hết dữ liệu.
+8. Kiểm tra hai reader cùng nhận toàn log; partial prefix + poison + retry;
+   lọc hết một page; restart writer/broker; stream recreate trong kho test.
+```
+
+**AC**
+
+- [ ] Reader không chia log; payload thứ tự stream đúng; buffer tối đa một page chưa apply.
+- [ ] Prefix được giữ, cursor không vượt poison; scan có thể tiến dù replayed=0.
+- [ ] Generation ổn định qua writer restart; recreate test mới đổi; timeout không thành empty-success.
+
+**DoD**
+
+- [ ] Contract với broker thật có hai writer/hai reader và partial page/reconnect.
+- [ ] Metadata để T09 drain bootstrap đã có, không thêm API public hoặc journal.
+
+### T05 — Incident CAS và snapshot RAM (B1)
+
+**Đầu vào:** T04; đọc source-time guard của SQLite và Serving, gồm test cùng timestamp đổi nội dung.
+
+```text
+1. Lưu snapshot ở SPEED_INCIDENTS key latest, giữ payload và receive epoch
+   gốc. Không TTL bucket/key hoặc làm mới epoch mỗi lần đọc.
+2. Tái hiện đúng kiểm tra parse_strict_incident_epoch và monotonic hiện có:
+   source cũ/sai bị từ chối; thiếu timestamp không thay bản có timestamp;
+   equal timestamp + nội dung khác/rỗng được chấp nhận.
+3. Đọc value/revision, kiểm tra guard, CAS update. Khi key chưa tồn tại dùng
+   create; conflict thì đọc lại và kiểm tra lại trong deadline, không put mù.
+4. Refresh snapshot RAM ở background độc lập với GPS fetch/apply. Public
+   load_incidents chỉ lấy bản sao RAM, không gọi NATS trên HTTP thread.
+5. Refresh lỗi giữ snapshot cũ cùng tuổi nguồn, báo backend error; snapshot
+   rỗng hợp lệ khác với chưa đọc được. Không thay lỗi bằng incidents=[].
+6. Kiểm tra hai writer có callback đảo thứ tự, fresh reader mới, equal-time
+   clear và missing/invalid source time. GPS poison/mất đọc GPS không làm
+   vòng refresh incident dừng.
+```
+
+**AC**
+
+- [ ] Kho chung và reader mới đều không nhận bản source cũ ghi lùi; equal-time content/clear vẫn truyền.
+- [ ] Incident stale giữ tuổi gốc; load_incidents RAM-only, không phụ thuộc cursor GPS.
+
+**DoD**
+
+- [ ] Test CAS conflict thật với broker và hồi quy F01/F04/codex1 liên quan.
+- [ ] HF/persist lỗi vẫn không được làm dừng nghiệp vụ GPS khi nối vào poller ở T07.
+
+### T06 — Heartbeat, membership và ghi health an toàn (B1/B2)
+
+**Đầu vào:** T05; đây là nơi xử lý góp ý khóa ghi của agy.
+
+```text
+1. Writer có worker ID cấu hình và process session. Chạy heartbeat nền5s,
+   put key worker ID trong bucket TTL20s của broker; không tính TTL bằng
+   đồng hồ host hoặc per-key create-only TTL.
+2. Tạo một local lock cho record của writer. Cả heartbeat và save_health đi
+   qua cùng đường serialize: cập nhật/đọc last_business_health, dựng record,
+   put và chờ ACK theo thứ tự. Không thả lock trước put để bản cũ vượt bản mới.
+3. Heartbeat chỉ đổi pulse, gắn health nghiệp vụ mới nhất; không làm mới
+   last_cycle_epoch/cycle_count/heartbeat nghiệp vụ. Nếu save_health publish
+   lỗi vẫn giữ bản business mới nhất để heartbeat sau thử lại.
+4. Không giữ poller._state_lock khi chờ NATS; event-loop callback không được
+   chờ local lock đang bị thread caller giữ để chờ chính callback.
+5. Thêm đường lấy frame trước lượt: ACK heartbeat của mình, đọc các key ID
+   đã cấu hình; get thành công not-found/expired=vắng; error=frame lỗi.
+   Self phải tồn tại. Lỗi một key không biến thành danh sách peer vắng.
+6. Từ frame hợp lệ và full route_ids, tạo assignment sort/modulo cùng cờ HF
+   cho ID nhỏ nhất. Không sửa full catalog của service.
+7. Khi shutdown bắt đầu, chặn heartbeat/final-health put mới; tác vụ đã gửi
+   được kết thúc/chờ hữu hạn. Không cần delete key hoặc fencing; chờ TTL.
+8. Reader cache có thể giữ health cuối cho chẩn đoán, nhưng key expired không
+   thuộc membership. Việc tổng hợp schema API để T10 làm.
+```
+
+**AC**
+
+- [ ] Heartbeat/save_health không ghi lùi snapshot do race; pulse không giả progress.
+- [ ] Membership không phụ thuộc clock worker; not-found khác lỗi; self thiếu thì không có assignment hợp lệ.
+- [ ] Heartbeat chạy ngoài giờ và dừng khi worker dừng, không gia hạn sau final health.
+
+**DoD**
+
+- [ ] Test race có barrier/event ép heartbeat và save_health xen nhau, không chỉ sleep hy vọng gặp race.
+- [ ] Test TTL với broker thật và client clock offset; lỗi membership đọc/ghi, stop/final-health được kiểm tra. Không thay giờ OS.
+
+### T07 — Gắn phân công vào poller, HF và skip 5s (B2)
+
+**Đầu vào:** T06; đọc `run_once()`, `_run_loop()` và các stop/persist guard hiện có.
+
+```text
+1. Chỉ trong chế độ NATS phân tán, lấy frame hợp lệ trước mọi nghiệp vụ
+   run_once, đặc biệt trước _maybe_sync_incidents. SQLite/embedded giữ đường cũ.
+2. Freeze route assignment và HF role cho một lượt. Duyệt assigned route_ids,
+   hai direction cùng worker; không thay provider catalog của Serving.
+3. Chỉ ID nhỏ nhất trong frame chạy _maybe_sync_incidents theo interval/
+   operating hours cũ. Worker khác bỏ HF, GPS không đợi HF worker khác.
+4. Membership ghi/đọc lỗi hoặc self thiếu: trả kết quả skip rõ ràng, không
+   gọi BusMap/TimBus/HF, không append empty, không tăng cycle/progress.
+   Giữ RAM và cập nhật chẩn đoán lỗi.
+5. _run_loop nhận biết skip: _stop_event.wait(5.0) rồi continue, không rơi vào
+   max(1.0,45-elapsed). Lượt bình thường giữ nhịp cũ, off_hours giữ sleep30s.
+6. Giữ nguyên điều kiện stale/cooldown/parked/recent TimBus/candidate sort/
+   circuit và persist-error trong từng worker. Không copy state giữa worker.
+7. TimBus vẫn2 thread/worker, stagger mặc định0.15; env tùy chọn chỉ cấu hình
+   stagger. Không thêm global limit/circuit hoặc retry nguồn kiểu mới.
+8. Kiểm tra một worker nhận tất cả; hai worker chia đủ; peer hết TTL thì
+   survivor nhận cả tuyến/HF, peer trở lại tự chia lại ở frame sau.
+```
+
+**AC**
+
+- [ ] Assignment/HF được gate trước nguồn; không có chu kỳ nghiệp vụ giả khi KV lỗi.
+- [ ] Skip chờ đúng nhánh5s interruptible, không45s; ngoài giờ không gọi nguồn, heartbeat vẫn5s.
+- [ ] Luật nghiệp vụ/persist-error/stop guard cũ còn nguyên trong mỗi poller.
+
+**DoD**
+
+- [ ] Test dùng callback route_fetcher/timbus/incident/now_fn đang có để kiểm
+  source-call count và chờ loop; test không phải đợi thật45s.
+- [ ] Nhóm test poller/audit liên quan đạt; diff không refactor core hoặc thêm shared state.
+
+### T08 — Entry worker và lifecycle nhiều process (B2/B3)
+
+**Đầu vào:** T07; đọc `speed_worker.py`, `scripts/run_speed_layer.py` và launcher.
+
+```text
+1. Dùng factory T02 trong worker; SQLite CLI/options cũ vẫn dùng được.
+   NATS đọc worker ID/list/seeds/auth, tạo service load_model=False.
+2. Truyền cùng session/context vào heartbeat và poller. Start transport/
+   heartbeat trước vòng nghiệp vụ nhưng membership gate vẫn bắt buộc.
+3. Giữ Speed không import FastAPI/Uvicorn hoặc load model. Không sửa file
+   batch/PowerShell nếu env đã đủ dùng; chỉ sửa launcher khi thực sự cần.
+4. NATS shutdown: stop flag chặn việc/callback và heartbeat/final-health put mới
+   dù poller.join hết timeout. Put đã gửi có thể hoàn tất trong deadline;
+   không dựng fencing để cấm mọi commit muộn.
+5. Giữ tham chiếu poller thread nếu còn chạy; không spawn thread trùng khi
+   start lại và không close store đang bị in-flight callback dùng.
+   Mọi network wait hữu hạn; transport/heartbeat được đóng khi an toàn.
+6. Chạy hai worker process với ID khác nhau; kiểm startup/stop/SIGTERM hoặc
+   Ctrl+C theo nền tảng. Không dựa Docker restart để thay failover.
+```
+
+**Ghi chú SQLite:** Chỉ `NatsSpeedView` chặn `save_health()` put mới sau stop guard để không gia hạn TTL 20s. Giữ `SpeedViewStore` SQLite ghi health cuối trong `finally:` như cũ (`status="stopped"` khi worker đã dừng); không chặn chung `save_health()`, để giữ `test_dod7_real_two_process_worker_smoke_and_clean_stop`.
+
+**AC**
+
+- [ ] Hai process cùng thu với session riêng, không load model/web; đường SQLite cũ còn dùng được.
+- [ ] Với NATS, stop chặn heartbeat/final-health put mới; tác vụ đã gửi kết thúc/chờ hữu hạn, không heartbeat vô hạn, thread trùng hoặc close sớm.
+
+**DoD**
+
+- [ ] Smoke process thật với broker, kiểm thread/lifecycle và DoD-1/F02/codex2.
+- [ ] Ghi lệnh worker NATS/SQLite và env cần thiết vào phần vận hành cuối file này.
+
+### T09 — Drain bootstrap và các ca rỗng/filter/poison (B3)
+
+**Đầu vào:** T08; dùng metadata reader T04, đọc `SpeedViewSyncer.start()` và `sync_from_speed_view()`.
+
+```text
+1. SQLite giữ một lần sync bootstrap như hiện tại. NATS thêm vòng drain trong
+   SpeedViewSyncer.start, không trong HTTP handler.
+2. Chốt generation, target_seq và now_epoch/min_epoch đầu bootstrap.
+   Budget tổng ban đầu30s gồm connect/refresh/drain, kiểm tra deadline giữa
+   các page/network operation hữu hạn; không đuổi target theo producer mới.
+3. Mỗi vòng gọi sync_from_speed_view với bootstrap time cố định, đọc cursor/
+   metadata/error. replayed chỉ là số batch apply, không điều kiện complete.
+4. target_seq==0 sau metadata thành công: GPS complete; vẫn refresh/sync
+   incident và health ít nhất một lượt. Metadata lỗi không được giả target0.
+5. Nếu replayed==0 nhưng scan/cursor tiến do min_epoch: tiếp tục hoặc complete
+   khi tới target. Retention/gaps chỉ coi hết khi có bằng chứng từ broker,
+   không dùng fetch timeout như EOF. Complete không nghĩa history đủ180/300s.
+6. Poison/ingest error: giữ prefix cursor, báo incomplete; không skip record.
+   Backend error/no-progress chưa có exhaustion/deadline cũng incomplete.
+   Không gom các page thành list lớn hoặc lặp vô hạn.
+7. Sau bootstrap complete hoặc incomplete đều start sync nền đúng lifecycle;
+   incomplete vẫn phục vụ live/fallback cũ, incident refresh không bị poison
+   GPS chặn. Đừng đổi replay/update_live_cache=False hoặc policy ETA.
+8. Test: nhiều page đủ history; target0+có incident; toàn page bị min_epoch
+   lọc; gaps/retention; valid-prefix+poison; metadata/fetch timeout; producer
+   append trong drain; hết deadline rồi background phục hồi.
+```
+
+**AC**
+
+- [ ] Drain tới target khi khỏe; phân biệt complete rỗng/filter với incomplete lỗi.
+- [ ] Buffer/time hữu hạn; incident vẫn cập nhật; first request dùng history khi đủ.
+- [ ] Incomplete không chặn Serving độc lập; replay không sửa live cache/time nguồn.
+
+**DoD**
+
+- [ ] Dùng fixture/helper cold-start và F03 hiện có, bổ sung case thiếu; có multi-page với broker thật.
+- [ ] Báo rõ metadata chứng minh exhaustion và trạng thái bootstrap, không chỉ test replayed>0.
+
+### T10 — App wiring và health RAM tương thích (B3)
+
+**Đầu vào:** T09; đọc startup/shutdown và `/api/health`, shared incident path của app.
+
+```text
+1. External mode dùng factory để chọn SQLite/NATS; Serving không nhận worker
+   ID/list/endpoint. Embedded/disabled không khởi chạy NATS producer mới.
+2. Nối startup/bootstrap/background/close theo lifecycle. Không chạy refresh
+   NATS ngay trong API request hoặc import app rồi chờ broker vô hạn.
+3. load_health/load_incidents chỉ trả bản sao snapshot RAM. Background đọc
+   worker keys/stream operation để phát hiện lỗi backend, không chỉ TCP status.
+4. Giữ field/kiểu schema cũ; thêm workers/backend_status/bootstrap nếu cần.
+   Session đang sống mới được tính counters; circuit OPEN tổng chỉ chẩn đoán.
+   Scalar writer_session_id/worker_pid giữ kiểu cũ, có thể chọn worker sống
+   ID nhỏ nhất làm đại diện và ghi chi tiết trong workers. Không lấy snapshot
+   worker không nhận HF để ghi đè incidents.count thành0; dùng snapshot
+   incident chung và chẩn đoán relay phù hợp.
+5. Tính progress theo worker chậm nhất đang phủ tuyến; chưa có cycle không
+   coi khỏe. Heartbeat không làm mới business progress. Expired worker chỉ
+   còn diagnostics, không làm sống membership.
+6. Lỗi operation/quorum => degraded sau timeout, không chờ120s. Chưa hội tụ
+   coverage => degraded; survivor đã nhận đủ và thu khỏe thì có thể running.
+   Backend khỏe+có worker+ngoài giờ => off_hours, không che lỗi hạ tầng thật.
+7. Giữ incident/source epoch qua lỗi; Serving vẫn dùng live/fallback như cũ.
+   Không đổi policy model hoặc response ETA để che thiếu history.
+8. Kiểm tra bằng instrument/mock boundary rằng hai load method không gọi
+   network từ HTTP thread; thêm integration mất quorum khi TCP còn mở.
+```
+
+**AC**
+
+- [ ] Transparency đúng: Serving chỉ biết interface/seeds, không cần biết producer.
+- [ ] API schema cũ dùng được; health không khỏe giả do pulse hoặc TCP-only.
+- [ ] HTTP đọc snapshot RAM, fallback/replay/live priority giữ đúng.
+
+**DoD**
+
+- [ ] DoD-3/4/5/6, first-station ETA và test audit liên quan đạt cho đường backend tương ứng.
+- [ ] Mất quorum báo degraded có bằng chứng; SQLite thiếu kho/startup lỗi vẫn khởi động/phục hồi theo hợp đồng cũ.
+
+### T11 — Kiểm chứng nhiều process và logic xuyên lớp (B4)
+
+**Đầu vào:** T01–T10 đạt kiểm tra tập trung. Chưa cần host LAN để đóng phần cross-process.
+
+```text
+1. Dùng broker thật và fixture cố định. Tạo harness nhỏ trong tests/, dùng
+   callback injection poller đã có; không thêm fake-source mode vào production
+   hoặc dựng thêm service fixture để vận hành hệ thống.
+2. Chạy hai writer process thực và hai Serving reader độc lập. Ghi route/
+   direction/source-or-observed time/session/input-ACK-applied cần cho đối chiếu.
+3. Chứng minh cả worker làm pipeline trên tuyến riêng, phủ đủ toàn tuyến;
+   mỗi reader nhận toàn log đã ACK còn cửa sổ, không mỗi reader một nửa.
+4. Cho cùng ordered log fixture qua SQLite và NATS, so payload/time và đầu ra
+   feature/ETA liên quan cold-start. Không yêu cầu hai lần thu nguồn độc lập
+   hoặc circuit hai worker phải giống từng bit một poller.
+5. Giết từng worker, chờ TTL/tự nhận việc, khởi động lại. Kiểm data mới của
+   chính tuyến bị ảnh hưởng từ survivor và HF takeover; duplicate/trễ không
+   phá live mới hoặc source incident monotonic.
+6. Kiểm KV unavailable skip toàn lượt, off_hours heartbeat, GPS poison vẫn có
+   incident, partial page/reconnect. Tái dùng test T04–T10, không nhân bản.
+7. Chạy nhóm regression liên quan. Trên Windows có thể bắt đầu bằng:
+   .venv\Scripts\python.exe -m pytest --basetemp="$env:TEMP\bus_tracking_pytest_tmp" tests/eta/test_speed_layer_decoupling.py tests/eta/test_speed_serving_audit_fixes.py tests/eta/test_speed_view_acceptance.py
+   Dùng basetemp này trên máy Windows hiện tại để tránh WinError 5 ở temp mặc định.
+   Tách test CLI/console/browser theo môi trường thực tế và báo phần chưa chạy,
+   không lặng lẽ deselect hoặc đổi assertion để suite xanh.
+```
+
+**AC**
+
+- [ ] Multi-process/reader đúng hợp đồng; Speed mới sau lỗi được xác nhận độc lập với Serving live fetch.
+- [ ] Core logic quan trọng, source time, replay/live priority và incident giữ đúng qua log/chuyển việc.
+
+**DoD**
+
+- [ ] Có output test thật, fixture identity và ACK/applied đối chiếu; mock không thay broker.
+- [ ] Mọi regression/failure mới được giải thích và khép trong scope hoặc ghi blocker đúng điều kiện dừng.
+
+### T12 — Đóng gói demo Docker một máy (B4)
+
+**Đầu vào:** T11; dùng storage Compose T01, không tạo topology khác.
+
+```text
+1. Tạo Dockerfile app ở infra/speed/. Dùng cùng code revision cho hai Speed
+   và Serving, command riêng; Uvicorn bind0.0.0.0:8000.
+2. Ưu tiên ignore riêng infra/speed/Dockerfile.dockerignore với BuildKit;
+   giữ nguyên .dockerignore gốc để không ảnh hưởng build context HDFS.
+   Chỉ đưa đúng code/dependency cần vào context; vẫn loại token, .git,
+   dữ liệu thô và model không cần, không COPY toàn repo.
+3. Pin dependency runtime cần cho serving/poller; worker load_model=False.
+   Mount artifact local cần dùng read-only, cùng revision/digest; nếu serving
+   DB cần ghi theo hành vi hiện có thì cấp bản writable riêng, không ép
+   read-only rồi sửa core để chạy.
+4. Bổ sung speed-0, speed-1, Serving vào Compose cùng speed-net. ID/list đúng,
+   seeds/advertise là DNS container; secrets qua env/file ngoài Git.
+5. Startup app lỗi/kho chậm dùng retry hữu hạn đã cài, không chỉ trông chờ
+   depends_on. Khởi động từ volume có sẵn không tự reset log/generation.
+6. Publish chỉ Serving8000 trong profile một máy. Test client ở trong network,
+   không hướng dẫn host native dùng DNS nats-a.
+7. Chạy demo, stop cặp speed-0+nats-a rồi nhóm B/C riêng từng lần, rejoin và
+   kiểm quan sát mới. Ghi rõ đây là mô phỏng host, chưa phải tắt host thật.
+```
+
+**Ghi chú ignore:** File ignore riêng có ưu tiên hơn `.dockerignore` gốc, nên phải tự chứa đủ quy tắc loại secret/dữ liệu thừa; không giả định các quy tắc gốc được gộp vào. Xem [Docker Docs](https://docs.docker.com/build/concepts/context/#filename-and-location).
+
+**AC**
+
+- [ ] Một lệnh theo hướng dẫn dựng được demo đúng topology; hai Speed thực sự thu.
+- [ ] Dừng/rejoin nhóm container không đổi config Serving hoặc reset kho; secret/artifact đúng.
+- [ ] SQLite/native/HDFS hiện có không bị phá do Dockerignore/launcher thay đổi.
+
+**DoD**
+
+- [ ] Compose config/build/start/stop/restart được kiểm tra; image/config pin và mount list được ghi.
+- [ ] Có smoke HTTP + dữ liệu Speed mới, không chỉ container running/HTTP200.
+
+### T13 — Cấu hình LAN và hướng dẫn nhiều máy (B4)
+
+**Đầu vào:** T12; inventory ví dụ trong architect, cần địa chỉ/thư mục thật trước deploy LAN.
+
+```text
+1. Tạo config/env mẫu theo host A/B/C và D. A=nats-a+speed-0,
+   B=nats-b+speed-1, C=nats-c, D=Serving/reader. D không phải coordinator.
+2. Đổi client_advertise/cluster.advertise và explicit routes sang IP/DNS LAN.
+   Mỗi node trỏ cả hai peer, cùng cluster name, unique server name/volume.
+3. Publish4222/6222 trên LAN, ghi chính xác firewall flows và cách kiểm từ
+   mỗi host ứng dụng tới cả3 seeds. Không advertise loopback/bridge/Docker DNS.
+   Không tự sửa firewall ngoài danh sách đã được cấp cho lab.
+4. Dùng cùng image/artifact/digest, danh sách worker ID và seeds; secret client
+   và route auth tách biệt. Không commit env thật hoặc in secret trong lệnh/log.
+5. Viết lệnh per-host start/provision/verify/app-start/stop/restart vào phần
+   vận hành cuối file này. Provision một lần với đủ quorum, không tự recreate.
+6. Kiểm B/C startup khi A vắng; kiểm reconnect của client khi broker đang nối
+   mất. Không thêm overlay/VPN/orchestration để thay IP/port cấu hình sai.
+7. Nếu có host thật và quyền chạy, deploy rồi ghi kết quả. Nếu chưa có,
+   hoàn thành config/hướng dẫn có thể review và ghi LAN chưa chạy; không
+   đánh dấu AC kết nối/thử tắt host thật đã đạt.
+```
+
+**AC**
+
+- [ ] Có cấu hình đa máy cụ thể, không phụ thuộc DNS bridge xuyên engine hoặc một seed duy nhất.
+- [ ] Tất cả advertised endpoint cần thiết truy cập được trong LAN khi chạy thật.
+- [ ] Serving không cấu hình worker; worker/host đổi không sửa core/interface.
+
+**DoD**
+
+- [ ] Có inventory mẫu và lệnh vận hành/rollback đầy đủ trong hai tài liệu.
+- [ ] Kết quả config review, kiểm mạng thật và chưa chạy được tách rõ; không đóng nghiệm thu LAN bằng container.
+
+### T14 — Thử lỗi, đo SATA và kết luận (B4)
+
+**Đầu vào:** T11–T13. Chốt profile 1N/fixture/phần cứng/version trước đo, không tự nới budget.
+
+```text
+1. Lập bảng evidence sáu ca ở mục3, điền revision/artifact/fixture/replica/
+   page/size/disk/timeout và tải. Đo fixture khỏe trong giờ hoạt động;
+   tách thử nguồn thật, không stress BusMap/TimBus công cộng.
+2. Chạy một worker gánh1N để xác nhận capacity <=45s/cycle; sau đó hai worker
+   cùng chạy, hai reader toàn log. Ghi cycle/backlog/CPU/RAM/network.
+3. Đo P95 commit-to-apply <=10s bằng clock/observer phù hợp: hai mốc phải
+   so sánh được, không trừ wall clock chưa kiểm lệch giữa host.
+   Ghi cách đo và số mẫu; không dùng HTTP latency thay sync latency.
+4. Mất một NATS: đo đọc/ghi lại<=30s, kiểm ACKed data còn retention.
+   Mất từng Speed: đo affected-route observation mới tới Serving<=150s.
+5. Tắt host A/B/C thật riêng từng lần khi có môi trường: A/B mất cả Speed
+   và storage. Không thao tác tay đổi assignment/config/restart Serving.
+   Đo từ thời điểm lỗi, chứng minh data mới do survivor, không Serving live.
+6. Theo dõi HF takeover riêng theo nhịp120s đủ điều kiện; source stale/clear/
+   equal-time đúng. Rejoin kiểm generation/cursor không reset vì session.
+7. Mỗi phép đo thời gian chính lặp ít nhất3 lần. Cycle/RTO đối chiếu max theo
+   ca, sync đối chiếu P95 trên số mẫu công bố; ghi FAIL nếu chỉ số tương ứng
+   vượt budget, không dùng trung bình để che lượt quá hạn.
+8. Kết luận riêng bốn SATA và môi trường đã thử. Thiếu host thật => phần đó
+   chưa nghiệm thu, dù Docker demo đạt. Nếu fail, chẩn đoán trong thiết kế;
+   cần đổi kiến trúc/core/budget thì dừng xin quyết định.
+9. Cập nhật hướng dẫn start/stop/restart/rollback và bảng kết quả trong file
+   này. Không tạo framework chaos/benchmark hoặc Markdown thiết kế thứ ba.
+```
+
+**AC**
+
+- [ ] Bốn SATA được đối chiếu với evidence thực; budget45/10/30/150s giữ đúng điều kiện.
+- [ ] Một process/host mất vẫn có Speed mới, không chỉ kho còn history/API còn trả lời.
+- [ ] Lỗi mất quorum, mọi Speed chết, nguồn ngoài hoặc host Serving chết được báo đúng, không tuyên bố nằm trong bảo đảm một lỗi đã chốt.
+
+**DoD**
+
+- [ ] Bảng PASS/FAIL/chưa chạy, lệnh/log/fixture/version và giới hạn bằng chứng đầy đủ.
+- [ ] Chỉ đánh dấu hoàn tất mục tiêu khi các AC cần thiết đã được kiểm chứng; không đóng vì đã viết đủ code/docs.
+
+## 3. Ma trận nghiệm thu chung, không nhân bản test
+
+| Ca | Bằng chứng cần có | Phần chịu trách nhiệm |
+|---|---|---|
+| Hai writer/hai reader | Writer đều làm pipeline; reader đều nhận toàn record ACKed còn cửa sổ. | T03–T04, T11 |
+| Cold-start và độc lập | Multi-page/empty/filter/poison đúng; first request dùng đủ history; kho lỗi vẫn live/fallback. | T09–T11 |
+| Incident/cursor | Source không lùi, equal-time clear, fresh reader, partial page/poison không mất prefix hay chặn incident. | T04–T05, T09 |
+| Kill worker/rejoin | TTL/tự nhận tuyến-HF, quan sát Speed mới, không timestamp giả hoặc reset generation. | T06–T08, T11 |
+| Mất host A/B/C | Quorum và survivor còn chạy; không sửa Serving; data mới của tuyến bị ảnh hưởng. | T12–T14 |
+| Tải/backend error | Một worker đủ1N, sync/recovery đạt budget, health không khỏe giả, tài nguyên hữu hạn. | T10, T14 |
+
+Không kiểm mọi interleaving/exact-once hoặc phục hồi toàn state. Không bắt toàn bộ HMM/model có một bộ chứng minh mới. Những hành vi baseline ngoài phạm vi không tự trở thành feature cần viết lại để nâng môi trường.
+
+## 4. Vận hành và evidence sau triển khai
+
+Phần này là **khung cần điền ở T08/T12/T13/T14**, chưa phải lệnh cấu hình runtime đã tồn tại. Không chạy lệnh NATS app trước khi các phần tương ứng đã làm xong.
+
+### 4.1. Thứ tự vận hành phải được ghi thành lệnh cụ thể
+
+1. Chuẩn bị image/artifact local, inventory/env/secret và volume riêng; kiểm ID không trùng.
+2. Dựng ba NATS, kiểm routes/quorum/advertise và config; provision/verify kho bằng quyền riêng.
+3. Start hai worker, kiểm heartbeat/membership/assigned routes/HF và record GPS ACKed.
+4. Start Serving, kiểm bootstrap/cursor/health và dữ liệu mới; browser vào HTTP8000.
+5. Stop/restart một worker hoặc nhóm host theo ca đã chọn; giữ Serving/reader observer sống.
+6. Rejoin không purge/reset kho; kiểm chia lại tuyến và generation ổn định.
+7. Rollback code/image/config có giữ volume và artifact tương thích; nếu cần thao tác mất dữ liệu thì dừng hỏi. SQLite local là chế độ riêng, không tự copy/migrate log từ NATS để che rollback.
+
+### 4.2. Bảng kết quả cần điền
+
+| Hạng mục | Môi trường | Kết quả hiện tại | Evidence cần bổ sung |
+|---|---|---|---|
+| Review kiến trúc | Tài liệu/code baseline | Đã review độc lập, không thấy blocker kiến trúc | Architect mục10 |
+| Contract SQLite/logic giữ nguyên sau sửa | Runtime mới | Chưa triển khai/chưa chạy | Nhóm test liên quan, lỗi/deselection rõ |
+| NATS R=3, hai writer/hai reader | Broker thật | Chưa chạy | Config/ACK/applied/cursor |
+| Hai process chia tuyến/HF | Process + broker thật | Chưa chạy | Membership, source calls, data mới |
+| Bootstrap/health/interface | App + broker thật | Chưa chạy | Multi-page, empty/filter/poison, backend outage |
+| Demo một máy | Docker | Chưa chạy | Build/config/stop nhóm/rejoin |
+| Chạy và tắt host A/B/C | LAN nhiều máy | Chưa chạy | Inventory/mạng, lỗi/tự tiếp quản/data mới |
+| Budget45/10/30/150s | Profile1N công bố | Chưa đo | Thời điểm/số mẫu/ít nhất3 lượt chính |
+
+Review và diagram không thay bằng chứng runtime. Đã chốt thiết kế không đồng nghĩa đã đạt SATA hoặc đã có quyền tự triển khai các máy thật.
