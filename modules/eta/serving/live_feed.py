@@ -6,10 +6,11 @@ Client fetch tọa độ xe buýt trực tiếp từ TimBus/BusMap (dùng đúng
 (`min_lat/max_lat/min_lon/max_lon`) thay vì `lat_min/...` gây KeyError.
 """
 
+import math
 import threading
 import time
 from datetime import datetime
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from config.system_config import HANOI_BBOX, LIVE_CACHE_TTL_SEC, TZ_HANOI
 from modules.eta.serving.dto import (
@@ -68,6 +69,42 @@ def parse_ping_epoch(ts_val: Any, default_epoch: float) -> Tuple[float, str]:
 
     dt = datetime.fromtimestamp(default_epoch, tz=TZ_HANOI)
     return default_epoch, dt.isoformat()
+
+
+def parse_strict_incident_epoch(ts_val: Any) -> Optional[float]:
+    """Parse nghiêm ngặt timestamp snapshot sự cố (ISO 8601 hoặc Unix epoch hữu hạn); trả None nếu lỗi."""
+    if ts_val is None or isinstance(ts_val, bool):
+        return None
+    if isinstance(ts_val, (int, float)):
+        val = float(ts_val)
+        if not math.isfinite(val):
+            return None
+        if val > 1e11:
+            val /= 1000.0
+        try:
+            datetime.fromtimestamp(val, tz=TZ_HANOI)
+            return val
+        except (ValueError, OverflowError, OSError):
+            return None
+    s = str(ts_val).strip()
+    if not s:
+        return None
+    try:
+        val = float(s)
+        if math.isfinite(val):
+            if val > 1e11:
+                val /= 1000.0
+            datetime.fromtimestamp(val, tz=TZ_HANOI)
+            return val
+    except (ValueError, OverflowError, OSError):
+        pass
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=TZ_HANOI)
+        return dt.timestamp()
+    except Exception:
+        return None
 
 
 # Cache RAM ngắn hạn (TTL = LIVE_CACHE_TTL_SEC) bảo đảm SLA < 20ms và bảo vệ upstream BusMap.

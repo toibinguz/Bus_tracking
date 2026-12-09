@@ -8,6 +8,7 @@ Ghép: data_access + live_feed + frenet + projection_tracker + model_runtime + e
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 import copy
+import json
 import logging
 import math
 import threading
@@ -62,6 +63,7 @@ from modules.eta.serving.live_feed import (
     fetch_live_vehicles_for_route,
     now_hanoi_iso,
     parse_ping_epoch,
+    parse_strict_incident_epoch,
 )
 from modules.eta.features.causal_eta import (
     CausalFeatures,
@@ -318,6 +320,8 @@ class BusMapServingService:
         self._speed_view_session_id: Optional[str] = None
         self._speed_view_db_id: Optional[str] = None
         self._speed_view_incidents_epoch = 0.0
+        self._speed_view_incidents_sig: Optional[Tuple[float, str]] = None
+        self._speed_view_batch_error: Optional[Dict[str, Any]] = None
         self._speed_view_sync_lock = threading.Lock()
 
     def _prepare_vehicle(self,route_id,dir_int,vehicle,now_epoch,reset_live_cache=True):
@@ -969,8 +973,7 @@ class BusMapServingService:
         candidates = []
         speeds: List[float] = []
 
-        inc_list, inc_at = self.get_live_incidents_for_route(route_id, dir_int, now_epoch)
-        inc_epoch = self._get_live_incidents_epoch()
+        inc_list, inc_at, inc_epoch = self._get_live_incidents_for_route_with_epoch(route_id, dir_int, now_epoch)
         if inc_list and inc_epoch > 0.0:
             inc_exp = inc_epoch + float(TOMTOM_LIVE_TTL_SEC)
             inc_intervals = []
@@ -1107,22 +1110,46 @@ class BusMapServingService:
             incidents_fetched_at=inc_at,
         )
 
-    def ingest_live_incidents(self, payload: Optional[dict], now_epoch: Optional[float] = None) -> int:
-        """Nạp snapshot TomTom Incidents mới nhất từ Speed Layer (đồng bộ qua Hugging Face)."""
+    def ingest_live_incidents(
+        self,
+        payload: Optional[dict],
+        now_epoch: Optional[float] = None,
+        allow_older: bool = False,
+    ) -> int:
+        """Nạp snapshot TomTom Incidents mới nhất từ Speed Layer (chặn snapshot cũ hơn hoặc timestamp lỗi)."""
         if not isinstance(payload, dict) or not isinstance(payload.get("incidents"), list):
             return 0
         raw_list = payload["incidents"]
         fetched_at = payload.get("fetched_at")
-        ep = float(now_epoch) if now_epoch is not None else datetime.now(TZ_HANOI).timestamp()
-        if fetched_at:
-            parsed_ep, _ = parse_ping_epoch(fetched_at, ep)
+        has_fetched_at = fetched_at is not None and str(fetched_at).strip() != ""
+        fallback_ep = float(now_epoch) if now_epoch is not None else datetime.now(TZ_HANOI).timestamp()
+        if has_fetched_at:
+            parsed_ep = parse_strict_incident_epoch(fetched_at)
+            if parsed_ep is None:
+                logger.warning("Bỏ qua snapshot incidents có fetched_at không hợp lệ: %r", fetched_at)
+                lock = getattr(self, "_incident_lock", None)
+                if lock is None:
+                    return len(getattr(self, "_live_incidents_raw", []))
+                with lock:
+                    return len(getattr(self, "_live_incidents_raw", []))
             ep = parsed_ep
+            fetched_at_str: Optional[str] = str(fetched_at).strip()
+        else:
+            ep = fallback_ep
+            fetched_at_str = None
         lock = getattr(self, "_incident_lock", None)
         if lock is None:
             lock = self._incident_lock = threading.Lock()
         with lock:
+            cur_epoch = float(getattr(self, "_live_incidents_epoch", 0.0) or 0.0)
+            cur_fetched_at = getattr(self, "_live_incidents_fetched_at", None)
+            if not allow_older:
+                if cur_fetched_at and not has_fetched_at:
+                    return len(getattr(self, "_live_incidents_raw", []))
+                if cur_epoch > 0.0 and ep < cur_epoch:
+                    return len(getattr(self, "_live_incidents_raw", []))
             self._live_incidents_raw = [item for item in raw_list if isinstance(item, dict)]
-            self._live_incidents_fetched_at = str(fetched_at) if fetched_at else None
+            self._live_incidents_fetched_at = fetched_at_str
             self._live_incidents_epoch = ep
             self._live_incidents_gen = getattr(self, "_live_incidents_gen", 0) + 1
             self._live_incidents_by_route = {}
@@ -1182,96 +1209,117 @@ class BusMapServingService:
         pts = _to_lat_lon_pts(coords)
         return [pts] if pts else []
 
+    def _get_live_incidents_for_route_with_epoch(
+        self, route_id: int, dir_int: int, now_epoch: Optional[float] = None
+    ) -> Tuple[List[RouteIncidentDTO], Optional[str], float]:
+        """Chiếu sự cố TomTom live kèm đúng `(fetched_at, inc_epoch)` từ cùng 1 snapshot nhất quán."""
+        lock = getattr(self, "_incident_lock", None)
+        if lock is None:
+            return [], None, 0.0
+        now_ep = float(now_epoch) if now_epoch is not None else datetime.now(TZ_HANOI).timestamp()
+        dir_str = "go" if dir_int == 0 else "re"
+        shape_model = None
+        shape_loaded = False
+
+        for attempt in range(2):
+            with lock:
+                fetched_at = getattr(self, "_live_incidents_fetched_at", None)
+                inc_epoch = float(getattr(self, "_live_incidents_epoch", 0.0) or 0.0)
+                gen = getattr(self, "_live_incidents_gen", 0)
+                raw_list = list(getattr(self, "_live_incidents_raw", []))
+                if not raw_list or (now_ep - inc_epoch) > float(TOMTOM_LIVE_TTL_SEC):
+                    return [], None, 0.0
+                by_route = getattr(self, "_live_incidents_by_route", None)
+                cached = by_route.get((route_id, dir_int)) if by_route is not None else None
+                if cached is not None:
+                    return list(cached), fetched_at, inc_epoch
+
+            if not shape_loaded:
+                shape_model = self._get_shape_model(route_id, dir_str)
+                shape_loaded = True
+            if shape_model is None:
+                return [], fetched_at, inc_epoch
+
+            has_batch_proj = hasattr(shape_model, "project_directed_points_batch")
+            matched: List[RouteIncidentDTO] = []
+            for inc in raw_list:
+                polylines = self._extract_incident_polylines(inc.get("geometry_type", ""), inc.get("coordinates"))
+                inc_len_m = float(inc.get("length_meters") or 0.0)
+                inc_runs: List[Tuple[float, float]] = []
+                matched_polylines: List[List[List[float]]] = []
+                for pts in polylines:
+                    if len(pts) == 1:
+                        s_val, ct_val, _ = shape_model.project_point(pts[0][0], pts[0][1])
+                        if ct_val <= MAX_CORRIDOR_CROSS_TRACK_M:
+                            inc_runs.append((s_val, s_val))
+                            matched_polylines.append([[round(pts[0][0], 6), round(pts[0][1], 6)]])
+                        continue
+                    if len(pts) < 2:
+                        continue
+                    coords = [(lon, lat) for lat, lon in pts]
+                    pt_unit_vecs, pt_step_dists = compute_linestring_kinematics(coords)
+                    if has_batch_proj:
+                        matched_vertices = shape_model.project_directed_points_batch(
+                            [p[0] for p in pts],
+                            [p[1] for p in pts],
+                            [v[0] for v in pt_unit_vecs],
+                            [v[1] for v in pt_unit_vecs],
+                            min_cos_theta=TOMTOM_MIN_COS_THETA,
+                            max_d_perp_m=MAX_CORRIDOR_CROSS_TRACK_M,
+                        )
+                    else:
+                        matched_vertices = []
+                        for idx, (lat, lon) in enumerate(pts):
+                            ux, uy = pt_unit_vecs[idx]
+                            if ux == 0.0 and uy == 0.0:
+                                continue
+                            proj = shape_model.project_directed_point(
+                                lat, lon, ux, uy, min_cos_theta=TOMTOM_MIN_COS_THETA, max_d_perp_m=MAX_CORRIDOR_CROSS_TRACK_M
+                            )
+                            if proj is not None:
+                                s_val, ct_val, _ = proj
+                                matched_vertices.append((idx, s_val, ct_val))
+                    runs = split_matched_vertices_into_runs(matched_vertices, pt_step_dists, inc_len_m)
+                    if runs:
+                        matched_polylines.append([[round(lat, 6), round(lon, 6)] for lat, lon in pts])
+                        for s_min, s_max, _ in runs:
+                            inc_runs.append((s_min, s_max))
+
+                if inc_runs:
+                    for s_min_r, s_max_r in inc_runs:
+                        matched.append(
+                            RouteIncidentDTO(
+                                incident_id=str(inc.get("incident_id") or ""),
+                                description=str(inc.get("description") or "Sự cố giao thông"),
+                                icon_category=int(inc.get("icon_category") or 0),
+                                magnitude_of_delay=int(inc.get("magnitude_of_delay") or 0),
+                                delay_seconds=float(inc.get("delay_seconds") or 0.0),
+                                length_meters=inc_len_m,
+                                s_min_m=round(s_min_r, 1),
+                                s_max_m=round(s_max_r, 1),
+                                polylines=matched_polylines,
+                            )
+                        )
+
+            matched.sort(key=lambda item: (-item.delay_seconds, -item.magnitude_of_delay))
+            with lock:
+                if getattr(self, "_live_incidents_gen", 0) == gen:
+                    by_route = getattr(self, "_live_incidents_by_route", None)
+                    if by_route is None:
+                        by_route = self._live_incidents_by_route = {}
+                    by_route[(route_id, dir_int)] = matched
+                    return list(matched), fetched_at, inc_epoch
+            if attempt == 0:
+                continue
+            return list(matched), fetched_at, inc_epoch
+        return [], None, 0.0
+
     def get_live_incidents_for_route(
         self, route_id: int, dir_int: int, now_epoch: Optional[float] = None
     ) -> Tuple[List[RouteIncidentDTO], Optional[str]]:
         """Chiếu sự cố TomTom live lên hành lang tuyến/chiều (lọc hướng cos_theta >= 0.5, TTL 45 phút)."""
-        lock = getattr(self, "_incident_lock", None)
-        if lock is None:
-            return [], None
-        now_ep = float(now_epoch) if now_epoch is not None else datetime.now(TZ_HANOI).timestamp()
-        with lock:
-            fetched_at = getattr(self, "_live_incidents_fetched_at", None)
-            inc_epoch = getattr(self, "_live_incidents_epoch", 0.0)
-            gen = getattr(self, "_live_incidents_gen", 0)
-            raw_list = list(getattr(self, "_live_incidents_raw", []))
-            if not raw_list or (now_ep - inc_epoch) > float(TOMTOM_LIVE_TTL_SEC):
-                return [], None
-            cached = self._live_incidents_by_route.get((route_id, dir_int))
-            if cached is not None:
-                return list(cached), fetched_at
-
-        dir_str = "go" if dir_int == 0 else "re"
-        shape_model = self._get_shape_model(route_id, dir_str)
-        if shape_model is None:
-            return [], fetched_at
-
-        has_batch_proj = hasattr(shape_model, "project_directed_points_batch")
-        matched: List[RouteIncidentDTO] = []
-        for inc in raw_list:
-            polylines = self._extract_incident_polylines(inc.get("geometry_type", ""), inc.get("coordinates"))
-            inc_len_m = float(inc.get("length_meters") or 0.0)
-            inc_runs: List[Tuple[float, float]] = []
-            matched_polylines: List[List[List[float]]] = []
-            for pts in polylines:
-                if len(pts) == 1:
-                    s_val, ct_val, _ = shape_model.project_point(pts[0][0], pts[0][1])
-                    if ct_val <= MAX_CORRIDOR_CROSS_TRACK_M:
-                        inc_runs.append((s_val, s_val))
-                        matched_polylines.append([[round(pts[0][0], 6), round(pts[0][1], 6)]])
-                    continue
-                if len(pts) < 2:
-                    continue
-                coords = [(lon, lat) for lat, lon in pts]
-                pt_unit_vecs, pt_step_dists = compute_linestring_kinematics(coords)
-                if has_batch_proj:
-                    matched_vertices = shape_model.project_directed_points_batch(
-                        [p[0] for p in pts],
-                        [p[1] for p in pts],
-                        [v[0] for v in pt_unit_vecs],
-                        [v[1] for v in pt_unit_vecs],
-                        min_cos_theta=TOMTOM_MIN_COS_THETA,
-                        max_d_perp_m=MAX_CORRIDOR_CROSS_TRACK_M,
-                    )
-                else:
-                    matched_vertices = []
-                    for idx, (lat, lon) in enumerate(pts):
-                        ux, uy = pt_unit_vecs[idx]
-                        if ux == 0.0 and uy == 0.0:
-                            continue
-                        proj = shape_model.project_directed_point(
-                            lat, lon, ux, uy, min_cos_theta=TOMTOM_MIN_COS_THETA, max_d_perp_m=MAX_CORRIDOR_CROSS_TRACK_M
-                        )
-                        if proj is not None:
-                            s_val, ct_val, _ = proj
-                            matched_vertices.append((idx, s_val, ct_val))
-                runs = split_matched_vertices_into_runs(matched_vertices, pt_step_dists, inc_len_m)
-                if runs:
-                    matched_polylines.append([[round(lat, 6), round(lon, 6)] for lat, lon in pts])
-                    for s_min, s_max, _ in runs:
-                        inc_runs.append((s_min, s_max))
-
-            if inc_runs:
-                for s_min_r, s_max_r in inc_runs:
-                    matched.append(
-                        RouteIncidentDTO(
-                            incident_id=str(inc.get("incident_id") or ""),
-                            description=str(inc.get("description") or "Sự cố giao thông"),
-                            icon_category=int(inc.get("icon_category") or 0),
-                            magnitude_of_delay=int(inc.get("magnitude_of_delay") or 0),
-                            delay_seconds=float(inc.get("delay_seconds") or 0.0),
-                            length_meters=inc_len_m,
-                            s_min_m=round(s_min_r, 1),
-                            s_max_m=round(s_max_r, 1),
-                            polylines=matched_polylines,
-                        )
-                    )
-
-        matched.sort(key=lambda item: (-item.delay_seconds, -item.magnitude_of_delay))
-        with lock:
-            if getattr(self, "_live_incidents_gen", 0) == gen:
-                self._live_incidents_by_route[(route_id, dir_int)] = matched
-        return list(matched), fetched_at
+        matched, fetched_at, _ = self._get_live_incidents_for_route_with_epoch(route_id, dir_int, now_epoch)
+        return matched, fetched_at
 
     # ------------------------------------------------- Speed-Layer Integration
     def get_poller_route_ids(self) -> List[int]:
@@ -1413,7 +1461,10 @@ class BusMapServingService:
             return 0
         now_ts = time.time() if now_epoch is None else float(now_epoch)
         replayed = 0
-        with self._speed_view_sync_lock:
+        sync_lock = getattr(self, "_speed_view_sync_lock", None)
+        if sync_lock is None:
+            sync_lock = self._speed_view_sync_lock = threading.Lock()
+        with sync_lock:
             batches, new_seq, sess_id, db_id, session_reset = store.fetch_batches_since(
                 self._speed_view_last_seq,
                 self._speed_view_session_id,
@@ -1423,26 +1474,61 @@ class BusMapServingService:
             if session_reset:
                 self._speed_view_last_seq = 0
                 self._speed_view_incidents_epoch = 0.0
+                self._speed_view_incidents_sig = None
+            batch_error: Optional[Dict[str, Any]] = None
             for batch in batches:
+                seq = int(batch["seq"])
                 kind = batch["kind"]
                 route_id = batch["route_id"]
                 dir_int = batch["dir_int"]
                 obs_epoch = batch["observed_epoch"]
                 payload = batch["payload"]
-                if kind == "busmap_route":
-                    vehicles = [BusVehicleDTO.model_validate(item) for item in payload]
-                    self.ingest_speed_layer_vehicles(
-                        route_id, dir_int, vehicles, obs_epoch, update_live_cache=False
+                decode_error = batch.get("decode_error")
+                if decode_error is not None:
+                    batch_error = {"seq": seq, "kind": kind, "error": str(decode_error)}
+                    logger.error(
+                        "SpeedView batch seq=%s (%s) decode lỗi, giữ cursor tại seq=%s: %s",
+                        seq,
+                        kind,
+                        self._speed_view_last_seq,
+                        decode_error,
                     )
-                    replayed += 1
-                elif kind == "timbus_hit":
-                    bm_v = BusVehicleDTO.model_validate(payload["bm_v"])
-                    tb_rec = SimpleNamespace(**payload["tb_rec"])
-                    self.ingest_speed_layer_timbus_hit(
-                        route_id, dir_int, bm_v, tb_rec, obs_epoch, update_live_cache=False
+                    break
+                try:
+                    if kind == "busmap_route":
+                        if not isinstance(payload, list):
+                            raise TypeError(f"busmap_route payload must be list, got {type(payload).__name__}")
+                        vehicles = [BusVehicleDTO.model_validate(item) for item in payload]
+                        self.ingest_speed_layer_vehicles(
+                            route_id, dir_int, vehicles, obs_epoch, update_live_cache=False
+                        )
+                        replayed += 1
+                    elif kind == "timbus_hit":
+                        if not isinstance(payload, dict) or "bm_v" not in payload or "tb_rec" not in payload:
+                            raise ValueError("timbus_hit payload missing bm_v/tb_rec")
+                        if not isinstance(payload["tb_rec"], dict):
+                            raise TypeError("timbus_hit tb_rec must be dict")
+                        bm_v = BusVehicleDTO.model_validate(payload["bm_v"])
+                        tb_rec = SimpleNamespace(**payload["tb_rec"])
+                        self.ingest_speed_layer_timbus_hit(
+                            route_id, dir_int, bm_v, tb_rec, obs_epoch, update_live_cache=False
+                        )
+                        replayed += 1
+                    else:
+                        raise ValueError(f"Unknown speed_batches kind: {kind!r}")
+                except Exception as exc:
+                    batch_error = {"seq": seq, "kind": kind, "error": f"{type(exc).__name__}: {exc}"}
+                    logger.error(
+                        "SpeedView batch seq=%s (%s) lỗi payload/ingest, giữ cursor tại seq=%s: %s",
+                        seq,
+                        kind,
+                        self._speed_view_last_seq,
+                        exc,
                     )
-                    replayed += 1
-            if new_seq > self._speed_view_last_seq or session_reset:
+                    break
+                self._speed_view_last_seq = seq
+            self._speed_view_batch_error = batch_error
+            if batch_error is None and (new_seq > self._speed_view_last_seq or session_reset):
                 self._speed_view_last_seq = new_seq
             if sess_id is not None:
                 self._speed_view_session_id = sess_id
@@ -1452,10 +1538,17 @@ class BusMapServingService:
             inc_snapshot = store.load_incidents()
             if inc_snapshot is not None:
                 inc_payload, inc_epoch = inc_snapshot
-                if session_reset or inc_epoch > self._speed_view_incidents_epoch:
-                    self.ingest_live_incidents(inc_payload, now_epoch=inc_epoch)
+                inc_sig = (
+                    float(inc_epoch),
+                    json.dumps(inc_payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")),
+                )
+                prev_sig = getattr(self, "_speed_view_incidents_sig", None)
+                if session_reset or inc_sig != prev_sig:
+                    self.ingest_live_incidents(inc_payload, now_epoch=inc_epoch, allow_older=session_reset)
                     self._speed_view_incidents_epoch = inc_epoch
+                    self._speed_view_incidents_sig = inc_sig
             elif session_reset:
+                self._speed_view_incidents_sig = None
                 lock = getattr(self, "_incident_lock", None)
                 if lock is None:
                     lock = self._incident_lock = threading.Lock()

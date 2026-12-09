@@ -12,6 +12,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 from uuid import uuid4
 
 from config.system_config import DEFAULT_DB_PATH
+from modules.eta.serving.live_feed import parse_strict_incident_epoch
 from modules.eta.serving.speed_poller import is_operating_hours
 
 logger = logging.getLogger(__name__)
@@ -254,12 +255,34 @@ class SpeedViewStore:
             )
             return int(cur.lastrowid or 0)
 
-    def save_incidents(self, payload: dict, updated_epoch: float) -> None:
+    def save_incidents(self, payload: dict, updated_epoch: float) -> bool:
         if not isinstance(payload, dict):
-            return
-        payload_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+            return False
         fetched_at = payload.get("fetched_at")
+        has_fetched_at = fetched_at is not None and str(fetched_at).strip() != ""
+        if has_fetched_at:
+            source_epoch = parse_strict_incident_epoch(fetched_at)
+            if source_epoch is None:
+                logger.warning("Bỏ qua snapshot incidents có fetched_at không hợp lệ: %r", fetched_at)
+                return False
+            fetched_at_str: Optional[str] = str(fetched_at).strip()
+        else:
+            source_epoch = float(updated_epoch)
+            fetched_at_str = None
+        payload_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         with self._write_tx() as conn:
+            existing = conn.execute(
+                "SELECT fetched_at, updated_epoch FROM live_incidents_snapshot WHERE singleton_id = 1"
+            ).fetchone()
+            if existing is not None:
+                cur_fetched_at, cur_updated = existing
+                if cur_fetched_at and not has_fetched_at:
+                    return False
+                cur_epoch = parse_strict_incident_epoch(cur_fetched_at) if cur_fetched_at else None
+                if cur_epoch is None:
+                    cur_epoch = float(cur_updated)
+                if source_epoch < cur_epoch:
+                    return False
             conn.execute(
                 """
                 INSERT INTO live_incidents_snapshot (singleton_id, payload_json, fetched_at, updated_epoch)
@@ -269,8 +292,9 @@ class SpeedViewStore:
                     fetched_at = excluded.fetched_at,
                     updated_epoch = excluded.updated_epoch
                 """,
-                (payload_json, str(fetched_at) if fetched_at else None, float(updated_epoch)),
+                (payload_json, fetched_at_str, float(updated_epoch)),
             )
+        return True
 
     def save_health(
         self,
@@ -370,17 +394,24 @@ class SpeedViewStore:
         for seq, sess_id, kind, route_id, dir_int, obs_epoch, payload_json in rows:
             if known_session_id is None and current_session is None:
                 current_session = str(sess_id)
-            batches.append(
-                {
-                    "seq": int(seq),
-                    "writer_session_id": str(sess_id),
-                    "kind": str(kind),
-                    "route_id": int(route_id),
-                    "dir_int": int(dir_int),
-                    "observed_epoch": float(obs_epoch),
-                    "payload": json.loads(payload_json),
-                }
-            )
+            decode_error: Optional[str] = None
+            try:
+                parsed_payload = json.loads(payload_json)
+            except (json.JSONDecodeError, TypeError) as exc:
+                parsed_payload = None
+                decode_error = f"{type(exc).__name__}: {exc}"
+            item: Dict[str, Any] = {
+                "seq": int(seq),
+                "writer_session_id": str(sess_id),
+                "kind": str(kind),
+                "route_id": int(route_id),
+                "dir_int": int(dir_int),
+                "observed_epoch": float(obs_epoch),
+                "payload": parsed_payload,
+            }
+            if decode_error is not None:
+                item["decode_error"] = decode_error
+            batches.append(item)
             new_last_seq = int(seq)
 
         return batches, new_last_seq, current_session, current_db_id, session_reset
@@ -397,7 +428,14 @@ class SpeedViewStore:
             return None
         if not row:
             return None
-        return json.loads(row[0]), float(row[1])
+        try:
+            payload = json.loads(row[0])
+        except (json.JSONDecodeError, TypeError) as exc:
+            logger.warning("Không parse được live_incidents_snapshot từ %s: %s", self.db_path, exc)
+            return None
+        if not isinstance(payload, dict):
+            return None
+        return payload, float(row[1])
 
     def load_health(
         self,
@@ -476,6 +514,9 @@ class SpeedViewSyncer:
 
     def start(self) -> int:
         """Bootstrap dữ liệu hiện có từ `speed_view.db` rồi chạy thread đồng bộ 2s."""
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return 0
         try:
             replayed = self._service.sync_from_speed_view()
         except Exception as exc:
@@ -492,23 +533,31 @@ class SpeedViewSyncer:
 
     def stop(self, timeout: float = 0.5) -> None:
         self._stop_event.set()
-        thread = self._thread
+        with self._lock:
+            thread = self._thread
         if thread is not None and thread.is_alive():
             thread.join(timeout=timeout)
-        with self._lock:
-            self._thread = None
+        if thread is None or not thread.is_alive():
+            with self._lock:
+                if self._thread is thread:
+                    self._thread = None
 
     def _run_loop(self) -> None:
-        while not self._stop_event.is_set():
-            if self._stop_event.wait(self.poll_interval_sec):
-                break
-            try:
-                self._service.sync_from_speed_view()
-                now_mono = time.monotonic()
-                if (now_mono - self._last_sweep_mono) >= self.sweep_interval_sec:
-                    sweeper = getattr(self._service, "sweep_stale_state", None)
-                    if callable(sweeper):
-                        sweeper(time.time())
-                    self._last_sweep_mono = now_mono
-            except Exception as exc:
-                logger.warning("SpeedViewSyncer sync failed: %s", exc)
+        try:
+            while not self._stop_event.is_set():
+                if self._stop_event.wait(self.poll_interval_sec):
+                    break
+                try:
+                    self._service.sync_from_speed_view()
+                    now_mono = time.monotonic()
+                    if (now_mono - self._last_sweep_mono) >= self.sweep_interval_sec:
+                        sweeper = getattr(self._service, "sweep_stale_state", None)
+                        if callable(sweeper):
+                            sweeper(time.time())
+                        self._last_sweep_mono = now_mono
+                except Exception as exc:
+                    logger.warning("SpeedViewSyncer sync failed: %s", exc)
+        finally:
+            with self._lock:
+                if self._thread is threading.current_thread():
+                    self._thread = None

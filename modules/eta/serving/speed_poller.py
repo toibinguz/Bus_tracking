@@ -11,7 +11,7 @@ Nhiệm vụ:
      kèm Circuit Breaker (90s) và đóng hoàn toàn ngoài giờ hoạt động (22:30 - 04:45).
 """
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 from datetime import datetime
 import logging
 import os
@@ -34,6 +34,7 @@ from modules.eta.serving.dto import BusVehicleDTO
 from modules.eta.serving.live_feed import (
     fetch_live_vehicles_for_route,
     parse_ping_epoch,
+    parse_strict_incident_epoch,
 )
 
 logger = logging.getLogger(__name__)
@@ -116,6 +117,7 @@ class SpeedLayerPoller:
             "parked_skip": 0,
             "on_corridor_gap": 0,
             "upstream_error": 0,
+            "persist_error": 0,
         }
         self._gap_routes: Dict[int, int] = {}
         self._last_incident_sync_epoch: float = 0.0
@@ -151,16 +153,22 @@ class SpeedLayerPoller:
         )
 
     def stop(self, timeout: float = 5.0) -> None:
-        """Dừng thread nền sạch sẽ."""
+        """Dừng thread nền sạch sẽ; chỉ gỡ tham chiếu thread khi thread đã thực sự thoát."""
         self._stop_event.set()
-        thread = self._thread
-        was_running = thread is not None
+        with self._state_lock:
+            thread = self._thread
+            was_running = thread is not None
         if thread is not None and thread.is_alive():
             thread.join(timeout=timeout)
+        still_alive = thread is not None and thread.is_alive()
         with self._state_lock:
-            self._status = "stopped"
-            self._thread = None
-        if was_running:
+            if still_alive:
+                self._status = "stopping"
+            else:
+                if self._thread is thread:
+                    self._thread = None
+                self._status = "stopped"
+        if was_running and not still_alive:
             now_str = datetime.fromtimestamp(self._now_fn(), tz=TZ_HANOI).strftime("%H:%M:%S")
             print(f"[SpeedLayer {now_str}] Stopped.", flush=True)
 
@@ -195,43 +203,50 @@ class SpeedLayerPoller:
             }
 
     def _run_loop(self) -> None:
-        while not self._stop_event.is_set():
-            now_epoch = self._now_fn()
-            if not is_operating_hours(now_epoch):
-                with self._state_lock:
-                    became_off_hours = self._status != "off_hours"
-                    self._status = "off_hours"
-                    self._prev_active.clear()
-                    expired = [k for k, exp in self._cooldowns.items() if exp <= now_epoch]
-                    for k in expired:
-                        self._cooldowns.pop(k, None)
-                if became_off_hours:
-                    now_str = datetime.fromtimestamp(now_epoch, tz=TZ_HANOI).strftime("%H:%M:%S")
-                    print(f"[SpeedLayer {now_str}] Off-hours (sleep mode)", flush=True)
-                if self._view_store is not None:
-                    try:
-                        self._view_store.save_health(
-                            self._writer_session_id,
-                            os.getpid(),
-                            self.get_health_snapshot(),
-                            now_epoch,
-                        )
-                    except Exception as exc:
-                        logger.warning("Không cập nhật được off-hours health xuống speed_view: %s", exc)
-                self._stop_event.wait(OFF_HOURS_SLEEP_SEC)
-                continue
+        try:
+            while not self._stop_event.is_set():
+                now_epoch = self._now_fn()
+                if not is_operating_hours(now_epoch):
+                    with self._state_lock:
+                        became_off_hours = self._status != "off_hours"
+                        self._status = "off_hours"
+                        self._prev_active.clear()
+                        expired = [k for k, exp in self._cooldowns.items() if exp <= now_epoch]
+                        for k in expired:
+                            self._cooldowns.pop(k, None)
+                    if became_off_hours:
+                        now_str = datetime.fromtimestamp(now_epoch, tz=TZ_HANOI).strftime("%H:%M:%S")
+                        print(f"[SpeedLayer {now_str}] Off-hours (sleep mode)", flush=True)
+                    if self._view_store is not None:
+                        try:
+                            self._view_store.save_health(
+                                self._writer_session_id,
+                                os.getpid(),
+                                self.get_health_snapshot(),
+                                now_epoch,
+                            )
+                        except Exception as exc:
+                            logger.warning("Không cập nhật được off-hours health xuống speed_view: %s", exc)
+                    self._stop_event.wait(OFF_HOURS_SLEEP_SEC)
+                    continue
 
-            t0 = time.monotonic()
-            try:
-                self.run_once(now_epoch=now_epoch)
-            except Exception as exc:
-                logger.exception("SpeedLayerPoller cycle failed: %s", exc)
-                with self._state_lock:
-                    self._status = "degraded"
-                    self._last_error = f"{type(exc).__name__}: {exc}"
-            elapsed = time.monotonic() - t0
-            wait_sec = max(1.0, self.poll_interval_sec - elapsed)
-            self._stop_event.wait(wait_sec)
+                t0 = time.monotonic()
+                try:
+                    self.run_once(now_epoch=now_epoch)
+                except Exception as exc:
+                    logger.exception("SpeedLayerPoller cycle failed: %s", exc)
+                    with self._state_lock:
+                        self._status = "degraded"
+                        self._last_error = f"{type(exc).__name__}: {exc}"
+                elapsed = time.monotonic() - t0
+                wait_sec = max(1.0, self.poll_interval_sec - elapsed)
+                self._stop_event.wait(wait_sec)
+        finally:
+            with self._state_lock:
+                if self._thread is threading.current_thread():
+                    self._thread = None
+                    if self._stop_event.is_set():
+                        self._status = "stopped"
 
     def run_once(self, now_epoch: Optional[float] = None) -> Dict[str, Any]:
         """Chạy 1 chu kỳ đồng bộ Speed Layer (48 tuyến BusMap + TimBus gap-fill)."""
@@ -248,7 +263,11 @@ class SpeedLayerPoller:
             if self._stop_event.is_set():
                 break
             for dir_int in (0, 1):
+                if self._stop_event.is_set():
+                    break
                 resp = self._route_fetcher(route_id, dir_int)
+                if self._stop_event.is_set():
+                    break
                 if getattr(resp, "upstream_status", "ok") == "upstream_error":
                     busmap_err += 1
                     with self._state_lock:
@@ -258,7 +277,7 @@ class SpeedLayerPoller:
                 prepared = self._service.ingest_speed_layer_vehicles(
                     route_id, dir_int, list(getattr(resp, "vehicles", []) or []), now_ts
                 )
-                if prepared and self._view_store is not None:
+                if prepared and self._view_store is not None and not self._stop_event.is_set():
                     self._view_store.append_busmap_batch(
                         self._writer_session_id, route_id, dir_int, now_ts, prepared
                     )
@@ -315,12 +334,18 @@ class SpeedLayerPoller:
             self._counts["busmap_ok"] += busmap_ok
             self._counts["busmap_error"] += busmap_err
             circuit_open = self._circuit_open_until > now_ts
-            self._status = "degraded" if (circuit_open or (busmap_err > 0 and busmap_ok == 0)) else "running"
+            persist_err = int(tb_stats.get("PERSIST_ERROR", 0))
+            if not self._stop_event.is_set():
+                self._status = (
+                    "degraded"
+                    if (circuit_open or persist_err > 0 or (busmap_err > 0 and busmap_ok == 0))
+                    else "running"
+                )
             cycle_num = self._cycle_count
             status_val = self._status
             inc_display = "ERR" if self._incident_error else str(self._incident_count)
 
-        if self._view_store is not None:
+        if self._view_store is not None and not self._stop_event.is_set():
             self._view_store.save_health(
                 self._writer_session_id,
                 os.getpid(),
@@ -349,26 +374,48 @@ class SpeedLayerPoller:
 
     def _maybe_sync_incidents(self, now_ts: float) -> None:
         """Đồng bộ TomTom live incidents từ Hugging Face (0 TomTom API call); retry ở vòng sau nếu lỗi."""
+        if self._stop_event.is_set():
+            return
         with self._state_lock:
             if (now_ts - self._last_incident_sync_epoch) < self.incident_sync_interval_sec:
                 return
         try:
             payload, err = self._incident_fetcher()
         except Exception as exc:
+            if self._stop_event.is_set():
+                return
             with self._state_lock:
                 self._incident_error = f"{type(exc).__name__}: {exc}"
+            return
+        if self._stop_event.is_set():
             return
         if err is not None or not isinstance(payload, dict) or not isinstance(payload.get("incidents"), list):
             with self._state_lock:
                 self._incident_error = err or "invalid_incident_payload"
             return
-        ingester = getattr(self._service, "ingest_live_incidents", None)
-        cnt = ingester(payload, now_ts) if callable(ingester) else len(payload.get("incidents") or [])
-        if self._view_store is not None:
-            self._view_store.save_incidents(payload, now_ts)
+        fetched_at = payload.get("fetched_at")
+        has_fetched_at = fetched_at is not None and str(fetched_at).strip() != ""
+        if has_fetched_at and parse_strict_incident_epoch(fetched_at) is None:
+            with self._state_lock:
+                self._incident_error = "invalid_incident_fetched_at"
+            return
+        try:
+            saved = True
+            if self._view_store is not None:
+                if self._view_store.save_incidents(payload, now_ts) is False:
+                    saved = False
+            ingester = getattr(self._service, "ingest_live_incidents", None)
+            cnt = ingester(payload, now_ts) if callable(ingester) else len(payload.get("incidents") or [])
+        except Exception as exc:
+            logger.warning("Không lưu được TomTom live incidents: %s", exc)
+            with self._state_lock:
+                self._incident_error = f"{type(exc).__name__}: {exc}"
+            return
         with self._state_lock:
             self._last_incident_sync_epoch = now_ts
-            self._incident_fetched_at = payload.get("fetched_at")
+            if saved:
+                svc_fetched = getattr(self._service, "_live_incidents_fetched_at", None)
+                self._incident_fetched_at = svc_fetched if svc_fetched is not None else fetched_at
             self._incident_count = cnt
             self._incident_error = None
 
@@ -404,15 +451,23 @@ class SpeedLayerPoller:
 
         if tb_rec is not None:
             tb_dto = self._service.ingest_speed_layer_timbus_hit(route_id, dir_int, bm_v, tb_rec, now_ts)
-            if tb_dto is not None and self._view_store is not None:
-                self._view_store.append_timbus_hit(
-                    self._writer_session_id, route_id, dir_int, bm_v, tb_rec, now_ts
-                )
-            with self._state_lock:
-                self._cooldowns.pop(key, None)
-                self._error_streak = 0
-                self._counts["recovered_live"] += 1
-            return "RECOVERED_LIVE"
+            if tb_dto is not None:
+                if self._view_store is not None:
+                    try:
+                        self._view_store.append_timbus_hit(
+                            self._writer_session_id, route_id, dir_int, bm_v, tb_rec, now_ts
+                        )
+                    except Exception as exc:
+                        logger.warning("Không ghi được timbus_hit xuống speed_view: %s", exc)
+                        with self._state_lock:
+                            self._last_error = f"{type(exc).__name__}: {exc}"
+                            self._counts["persist_error"] = self._counts.get("persist_error", 0) + 1
+                        return "PERSIST_ERROR"
+                with self._state_lock:
+                    self._cooldowns.pop(key, None)
+                    self._error_streak = 0
+                    self._counts["recovered_live"] += 1
+                return "RECOVERED_LIVE"
 
         if err_cnt > 0:
             with self._state_lock:
@@ -448,9 +503,10 @@ class SpeedLayerPoller:
             "TERMINAL_OR_DEPOT_PARKED": 0,
             "ON_CORRIDOR_GAP": 0,
             "UPSTREAM_ERROR": 0,
+            "PERSIST_ERROR": 0,
             "skipped_circuit": 0,
         }
-        if not candidates:
+        if not candidates or self._stop_event.is_set():
             return stats
 
         with self._state_lock:
@@ -459,9 +515,13 @@ class SpeedLayerPoller:
                 return stats
 
         def _query_one(item: Tuple[int, int, int, BusVehicleDTO, float, float]) -> str:
+            if self._stop_event.is_set():
+                return "STOPPED"
             route_id, dir_int, anchor_sid, bm_v, _, ct_m = item
-            if self.stagger_delay_sec > 0:
-                time.sleep(self.stagger_delay_sec)
+            if self.stagger_delay_sec > 0 and self._stop_event.wait(self.stagger_delay_sec):
+                return "STOPPED"
+            if self._stop_event.is_set():
+                return "STOPPED"
             with self._state_lock:
                 if self._circuit_open_until > now_ts:
                     return "SKIPPED_CIRCUIT"
@@ -472,15 +532,26 @@ class SpeedLayerPoller:
                 direction=dir_int,
                 timeout=3,
             )
+            if self._stop_event.is_set():
+                return "STOPPED"
             tb_rec = tb_map.get(p_norm)
             return self._classify_and_record(route_id, dir_int, bm_v, ct_m, tb_rec, err_cnt, last_err, now_ts)
 
-        with ThreadPoolExecutor(max_workers=self.timbus_workers) as pool:
+        pool = ThreadPoolExecutor(max_workers=self.timbus_workers)
+        try:
             futs = [pool.submit(_query_one, item) for item in candidates]
             for fut in as_completed(futs):
-                label = fut.result()
+                if self._stop_event.is_set():
+                    for pending in futs:
+                        pending.cancel()
+                try:
+                    label = fut.result()
+                except CancelledError:
+                    continue
                 if label == "SKIPPED_CIRCUIT":
                     stats["skipped_circuit"] += 1
                 elif label in stats:
                     stats[label] += 1
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
         return stats
