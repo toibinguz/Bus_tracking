@@ -16,7 +16,7 @@ from modules.eta.serving.speed_view_store import SpeedViewStore, default_speed_v
 
 
 def create_worker_speed_view(
-    db_path: Optional[str], view_db_path: Optional[str]
+    db_path: Optional[str], view_db_path: Optional[str], process_session: Optional[str] = None
 ) -> Tuple[Any, Optional[Any], Optional[Path]]:
     """Tạo store writer theo `SPEED_VIEW_BACKEND`; trả `(store, membership, view_db)`.
 
@@ -29,7 +29,7 @@ def create_worker_speed_view(
         )
         return SpeedViewStore(resolved, read_only=False), None, resolved
 
-    store = create_speed_view(role="writer", serving_db_path=db_path)
+    store = create_speed_view(role="writer", serving_db_path=db_path, process_session=process_session)
     return store, store, None
 
 
@@ -40,8 +40,8 @@ def run_worker(
     writer_session_id: Optional[str] = None,
 ) -> int:
     """Khởi chạy vòng lặp Speed Layer độc lập cho tới khi nhận SIGINT/SIGTERM."""
-    store, membership, resolved_view_db = create_worker_speed_view(db_path, view_db_path)
     session = writer_session_id or uuid4().hex
+    store, membership, resolved_view_db = create_worker_speed_view(db_path, view_db_path, session)
     service = BusMapServingService(db_path=db_path, load_model=False)
     poller = SpeedLayerPoller(
         service,
@@ -79,8 +79,10 @@ def run_worker(
         stop_event.set()
     finally:
         worker_thread = poller._thread
+        # Bật stop guard trước mọi bước chờ: poller ngừng nhận việc mới ngay, rồi mới chặn
+        # heartbeat/final-health put mới (NATS) và join các thread hữu hạn.
+        poller.request_stop()
         if membership is not None:
-            # NATS: chặn heartbeat/final-health put mới trước khi ghi health cuối (không gia hạn TTL 20s).
             store.begin_shutdown()
         poller.stop(timeout=0.5)
         try:

@@ -562,31 +562,39 @@ class SpeedViewSyncer:
         fixed_now = time.time()
         target: Optional[int] = None
         replayed_total = 0
-        while True:
-            before_cursor = int(getattr(self._service, "_speed_view_last_seq", 0) or 0)
-            try:
-                replayed_total += int(self._service.sync_from_speed_view(now_epoch=fixed_now) or 0)
-            except Exception as exc:
-                logger.warning("Bootstrap drain page lỗi (incomplete, giữ cursor an toàn): %s", exc)
-                break
-            if getattr(self._service, "_speed_view_batch_error", None) is not None:
-                logger.warning("Bootstrap drain incomplete do batch lỗi; giữ prefix cursor.")
-                break
-            if target is None:
-                # Chốt target ở lần đọc metadata đầu tiên; không đuổi theo producer mới.
-                target = int(getattr(self._store, "_reader_target_seq", 0) or 0)
-            after_cursor = int(getattr(self._service, "_speed_view_last_seq", 0) or 0)
-            if after_cursor >= target and getattr(self._store, "_reader_exhausted", False):
-                break
-            if time.monotonic() >= deadline:
-                logger.warning(
-                    "Bootstrap drain hết budget %.1fs (incomplete, background tiếp tục).",
-                    self.bootstrap_budget_sec,
-                )
-                break
-            if after_cursor == before_cursor:
-                logger.warning("Bootstrap drain không tiến (incomplete, background thử lại).")
-                break
+        set_deadline = getattr(self._store, "set_operation_deadline", None)
+        try:
+            while True:
+                if time.monotonic() >= deadline:
+                    logger.warning(
+                        "Bootstrap drain hết budget %.1fs (incomplete, background tiếp tục).",
+                        self.bootstrap_budget_sec,
+                    )
+                    break
+                if callable(set_deadline):
+                    # I/O của lượt này phải dùng phần thời gian còn lại, không nhận timeout riêng.
+                    set_deadline(deadline)
+                before_cursor = int(getattr(self._service, "_speed_view_last_seq", 0) or 0)
+                try:
+                    replayed_total += int(self._service.sync_from_speed_view(now_epoch=fixed_now) or 0)
+                except Exception as exc:
+                    logger.warning("Bootstrap drain page lỗi (incomplete, giữ cursor an toàn): %s", exc)
+                    break
+                if getattr(self._service, "_speed_view_batch_error", None) is not None:
+                    logger.warning("Bootstrap drain incomplete do batch lỗi; giữ prefix cursor.")
+                    break
+                if target is None:
+                    # Chốt target ở lần đọc metadata đầu tiên; không đuổi theo producer mới.
+                    target = int(getattr(self._store, "_reader_target_seq", 0) or 0)
+                after_cursor = int(getattr(self._service, "_speed_view_last_seq", 0) or 0)
+                if after_cursor >= target and getattr(self._store, "_reader_exhausted", False):
+                    break  # complete theo target ban đầu + cursor an toàn đã xử lý
+                if after_cursor == before_cursor:
+                    logger.warning("Bootstrap drain không tiến (incomplete, background thử lại).")
+                    break
+        finally:
+            if callable(set_deadline):
+                set_deadline(None)
         return replayed_total
 
     def stop(self, timeout: float = 0.5) -> None:

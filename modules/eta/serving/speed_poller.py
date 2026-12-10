@@ -168,6 +168,10 @@ class SpeedLayerPoller:
             flush=True,
         )
 
+    def request_stop(self) -> None:
+        """Bật stop guard ngay (không join) để ngừng nhận việc mới trước các bước chờ shutdown."""
+        self._stop_event.set()
+
     def stop(self, timeout: float = 5.0) -> None:
         """Dừng thread nền sạch sẽ; chỉ gỡ tham chiếu thread khi thread đã thực sự thoát."""
         self._stop_event.set()

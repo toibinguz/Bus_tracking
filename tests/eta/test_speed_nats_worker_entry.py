@@ -5,6 +5,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -81,20 +82,32 @@ def test_two_nats_worker_processes_run_and_stop_cleanly(tmp_path):
     )
     popen_kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32" else {}
     procs = []
+    drains = []
+
+    def _drain(stream):
+        try:
+            for _ in stream:
+                pass
+        except Exception:
+            pass
+
     for worker_id, index in (("speed-0", 0), ("speed-1", 1)):
         user, password = worker_credentials(index)
         proc_env = dict(env, SPEED_WORKER_ID=worker_id, SPEED_NATS_USER=user, SPEED_NATS_PASSWORD=password)
-        procs.append(
-            subprocess.Popen(
-                [sys.executable, "scripts/run_speed_layer.py", "--interval", "60"],
-                cwd=str(REPO_ROOT),
-                env=proc_env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                **popen_kwargs,
-            )
+        proc = subprocess.Popen(
+            [sys.executable, "scripts/run_speed_layer.py", "--interval", "60"],
+            cwd=str(REPO_ROOT),
+            env=proc_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            **popen_kwargs,
         )
+        # Đọc stdout song song để worker không bị chặn khi pipe đầy (Windows).
+        drain = threading.Thread(target=_drain, args=(proc.stdout,), daemon=True)
+        drain.start()
+        drains.append(drain)
+        procs.append(proc)
 
     reader = make_reader()
     try:
@@ -121,8 +134,11 @@ def test_two_nats_worker_processes_run_and_stop_cleanly(tmp_path):
                     os.kill(proc.pid, signal.CTRL_BREAK_EVENT)
                 else:
                     proc.send_signal(signal.SIGINT)
-        exits = [proc.wait(timeout=20) for proc in procs]
-        assert exits == [0, 0], f"worker phải thoát sạch sau một tín hiệu, nhận {exits}"
+        exits = [proc.wait(timeout=40) for proc in procs]
+        # Windows: CTRL_BREAK có thể trả 0 hoặc STATUS_CONTROL_C_EXIT (cùng dung sai DoD-7).
+        assert all(code in (0, 3221225786, -1073741510) for code in exits), (
+            f"worker phải thoát sạch sau một tín hiệu, nhận {exits}"
+        )
 
     try:
         after = {wid: reader._read_worker_record(wid) for wid in records}

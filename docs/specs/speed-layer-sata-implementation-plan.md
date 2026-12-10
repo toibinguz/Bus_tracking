@@ -737,6 +737,16 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
   - Hồi quy tổng hợp 13 file speed ⇒ **94 passed, 2 deselected** (gồm DoD-1/DoD-3/4/5/6/DoD-7, first-station ETA, F01–F06, codex1/2, T02–T10).
 - Chưa làm ở T10: chứng minh hai worker chia tuyến theo dữ liệu mới, cross-check log SQLite↔NATS và các phép đo budget thuộc T11/T14; app chạy LAN thật thuộc T13.
 
+**G1 review fixes (2026-12-10)**
+
+- T10 health: phản ánh **worker tự báo degraded**, **tiến độ nghiệp vụ stale** (`progress_stale` theo tuổi `last_cycle_epoch`, không dùng tuổi pulse) và **chưa xác nhận tiếp quản** (`takeover_pending`: peer vừa vắng thì survivor phải có cycle sau mốc vắng mới được coi khỏe); peer hết TTL chỉ còn `live=false`.
+- T09 drain: hoàn tất theo **target chốt ban đầu + cursor an toàn** (bỏ điều kiện `_reader_exhausted` của live head), kiểm deadline **trước** mỗi operation và truyền **thời gian còn lại** cho I/O (`set_operation_deadline`), xoá sau lượt.
+- T10 khởi tạo: tạo đủ trạng thái **trước** khi start thread nền (hết race `_now_fn`).
+- T08: adapter nhận `process_session` từ factory nên heartbeat đầu tiên dùng đúng session của poller; poller bật stop guard trước các bước chờ (`request_stop`) rồi mới chặn heartbeat/final-health put.
+- T10 bucket rỗng: `NoKeysError` ⇒ danh sách worker rỗng, backend vẫn khỏe, worker đã thấy chuyển `live=false`; lỗi kết nối/quorum vẫn báo lỗi.
+- Test mới `tests/eta/test_speed_g1_review_fixes.py` (9 ca), gồm **cold-start thật** (BusMapServingService + NATS: cursor apply tới target, request đầu nhận feature 3/5 phút) và ca poison (batch_error + cursor dừng trước poison trong khi incident/live vẫn chạy). Đỏ→xanh đã xác nhận cho fix health và fix session.
+- **Còn mở:** `test_two_nats_worker_processes_run_and_stop_cleanly` flaky sau khi đổi thứ tự shutdown (một worker dừng 1,1s khi chạy tay; hai worker trong test có lúc quá 40s không thoát) — cần review tiếp trước khi đóng T08. Chưa chạy lại lượt hồi quy 13 file sau các fix này.
+
 ### T11 — Kiểm chứng nhiều process và logic xuyên lớp (B4)
 
 **Đầu vào:** T01–T10 đạt kiểm tra tập trung. Chưa cần host LAN để đóng phần cross-process.

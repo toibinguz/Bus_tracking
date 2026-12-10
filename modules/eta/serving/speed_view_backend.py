@@ -36,6 +36,7 @@ def create_speed_view(
     role: str,
     environ: Optional[Mapping[str, str]] = None,
     serving_db_path: Optional[Union[str, os.PathLike]] = None,
+    process_session: Optional[str] = None,
 ) -> Any:
     """Tạo adapter Speed View theo `SPEED_VIEW_BACKEND` và vai trò `reader`/`writer`.
 
@@ -51,7 +52,11 @@ def create_speed_view(
         return SpeedViewStore(db_path, read_only=(role == SPEED_VIEW_ROLE_READER))
 
     # Import trễ: chỉ nạp module NATS (và nats-py) khi thực sự dùng backend nats.
+    from dataclasses import replace
+
     from modules.eta.serving.nats_speed_view import NatsSpeedView, NatsSpeedViewConfig
 
     config = NatsSpeedViewConfig.from_env(role=role, environ=environ)
+    if process_session:
+        config = replace(config, process_session=str(process_session))
     return NatsSpeedView(config)

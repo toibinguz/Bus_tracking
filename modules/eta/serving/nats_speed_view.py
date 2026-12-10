@@ -80,6 +80,8 @@ class NatsSpeedViewConfig:
     incidents_refresh_sec: float = 2.0
     #: Nhịp heartbeat nền của worker; TTL 20s do bucket broker quản (không dùng TTL host/per-key).
     heartbeat_interval_sec: float = 5.0
+    #: Session của process (dùng chung GPS/health/heartbeat ngay từ nhịp heartbeat đầu tiên).
+    process_session: Optional[str] = None
     gps_stream: str = "SPEED_GPS"
     incidents_bucket: str = "SPEED_INCIDENTS"
     workers_bucket: str = "SPEED_WORKERS"
@@ -369,26 +371,29 @@ class NatsSpeedView:
         self._workers_lock = threading.Lock()
         self._workers_ram: Dict[str, Any] = {}
         self._workers_seen: Dict[str, Any] = {}
+        self._workers_absence: Dict[str, float] = {}
         self._workers_backend_error: Optional[str] = None
         self._workers_epoch: Optional[float] = None
-        if config.role == ROLE_READER:
-            self._incidents_thread = threading.Thread(
-                target=self._incidents_refresh_loop, name="NatsSpeedViewIncidents", daemon=True
-            )
-            self._incidents_thread.start()
         # --- Heartbeat / membership (vai trò worker). Một lock cục bộ cho record của writer.
         self._now_fn: Callable[[], float] = time.time
+        self._op_deadline_mono: Optional[float] = None
         self._stopping = threading.Event()
         self._health_lock = threading.Lock()
         self._business_health: Optional[Dict[str, Any]] = None
         self._business_epoch: Optional[float] = None
-        self._process_session = uuid4().hex
+        self._process_session = config.process_session or uuid4().hex
         self._writer_session_id = self._process_session
         self._pid = os.getpid()
         self._heartbeat_stop = threading.Event()
         self._heartbeat_thread: Optional[threading.Thread] = None
         self._frame_lock = threading.Lock()
         self._frame_cache: Optional[Dict[str, Any]] = None
+        # Chỉ start thread SAU khi toàn bộ trạng thái ở trên đã tồn tại (tránh race khởi tạo).
+        if config.role == ROLE_READER:
+            self._incidents_thread = threading.Thread(
+                target=self._incidents_refresh_loop, name="NatsSpeedViewIncidents", daemon=True
+            )
+            self._incidents_thread.start()
         if config.role == ROLE_WRITER:
             self._heartbeat_thread = threading.Thread(
                 target=self._heartbeat_loop, name="NatsSpeedViewHeartbeat", daemon=True
@@ -473,7 +478,7 @@ class NatsSpeedView:
         }
         body = json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         subject = f"speed.gps.{int(route_id)}"
-        limit = float(self.config.op_timeout_sec)
+        limit = self._clamped_limit()
 
         async def _op(client: Any) -> int:
             js = client.jetstream(timeout=limit)
@@ -934,7 +939,7 @@ class NatsSpeedView:
 
     async def _fetch_page_op(self, client: Any, start_seq: int, restart: bool) -> List[Tuple[int, str, bytes]]:
         """Chạy trên loop: dựng lại consumer theo cursor an toàn khi cần, rồi pull đúng một page."""
-        limit = float(self.config.op_timeout_sec)
+        limit = self._clamped_limit()
         epoch = self._transport.connection_epoch
         if restart or self._consumer is None or self._consumer_epoch != epoch:
             await self._dispose_consumer()
@@ -959,9 +964,24 @@ class NatsSpeedView:
         ]
 
     async def _stream_info_op(self, client: Any) -> Any:
-        return await client.jetstream(timeout=float(self.config.op_timeout_sec)).stream_info(
+        return await client.jetstream(timeout=self._clamped_limit()).stream_info(
             self.config.gps_stream
         )
+
+    def set_operation_deadline(self, deadline_monotonic: Optional[float]) -> None:
+        """Giới hạn I/O của lượt hiện tại theo deadline (bootstrap drain dùng để bao trọn budget)."""
+        self._op_deadline_mono = deadline_monotonic
+
+    def _clamped_limit(self) -> float:
+        """Timeout thao tác = min(op_timeout, thời gian còn lại của lượt); hết hạn ⇒ raise."""
+        base = float(self.config.op_timeout_sec)
+        deadline = self._op_deadline_mono
+        if deadline is None:
+            return base
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise NatsSpeedViewError("Hết deadline bootstrap trước thao tác broker")
+        return max(0.01, min(base, remaining))
 
     def fetch_batches_since(
         self,
@@ -986,7 +1006,7 @@ class NatsSpeedView:
         min_epoch: float,
         known_db_id: Optional[str],
     ) -> Tuple[List[Dict[str, Any]], int, Optional[str], Optional[str], bool]:
-        limit = float(self.config.op_timeout_sec)
+        limit = self._clamped_limit()
         try:
             info = self._transport.submit(self._stream_info_op, timeout=limit)
         except Exception as exc:  # noqa: BLE001 - metadata lỗi không được giả thành kho rỗng
@@ -1113,11 +1133,13 @@ class NatsSpeedView:
 
     async def _list_worker_records_op(self, client: Any) -> Dict[str, Any]:
         """Liệt kê key worker trong bucket (Serving không cần cấu hình ID) rồi đọc từng record."""
-        kv = await client.jetstream(timeout=float(self.config.op_timeout_sec)).key_value(
-            self.config.workers_bucket
-        )
+        kv = await client.jetstream(timeout=self._clamped_limit()).key_value(self.config.workers_bucket)
         records: Dict[str, Any] = {}
-        for key in await kv.keys():
+        try:
+            keys = await kv.keys()
+        except nats_js_errors.NoKeysError:
+            return records  # bucket rỗng là trạng thái hợp lệ, không phải lỗi backend
+        for key in keys:
             try:
                 entry = await kv.get(key)
             except (nats_js_errors.KeyNotFoundError, nats_js_errors.KeyDeletedError):
@@ -1142,12 +1164,17 @@ class NatsSpeedView:
             if should_log:
                 logger.warning("Refresh worker metadata lỗi (giữ cache cũ): %s", message)
             return
+        now = self._now_fn()
         with self._workers_lock:
             self._workers_ram = records
             self._workers_backend_error = None
-            self._workers_epoch = self._now_fn()
+            self._workers_epoch = now
             for key, record in records.items():
                 self._workers_seen[key] = record
+                self._workers_absence.pop(key, None)  # worker trở lại -> hết vắng
+            for key in list(self._workers_seen):
+                if key not in records:
+                    self._workers_absence.setdefault(key, now)  # bắt đầu vắng từ now
 
     def load_health(
         self,
@@ -1166,6 +1193,7 @@ class NatsSpeedView:
         with self._workers_lock:
             records = copy.deepcopy(self._workers_ram)
             seen = copy.deepcopy(self._workers_seen)
+            absence = dict(self._workers_absence)
             backend_error = self._workers_backend_error
         incidents_error = self.incidents_backend_error
         with self._incidents_lock:
@@ -1256,16 +1284,34 @@ class NatsSpeedView:
                 "error": incidents_error,
             }
 
+        newest_cycle = max(known_cycles) if known_cycles else None
+        takeover_pending = bool(live_ids) and any(
+            newest_cycle is None or newest_cycle <= lost_epoch for lost_epoch in absence.values()
+        )
+        business_age = (
+            round(max(0.0, now - float(min(known_cycles))), 1) if known_cycles else None
+        )
+        business_stale = business_age is not None and business_age > float(stale_after_sec)
+        worker_degraded = any(
+            workers_detail[wid]["status"] == "degraded" for wid in live_ids
+        )
+
         if not live_ids:
             base["status"] = "degraded"  # mọi worker vắng/chưa có membership
         elif backend_error:
             base["status"] = "degraded"  # lỗi operation/quorum phản ánh ngay, không chờ stale 120s
+        elif worker_degraded:
+            base["status"] = "degraded"  # worker tự báo degraded (membership lỗi) dù pulse còn mới
+        elif takeover_pending:
+            base["status"] = "degraded"  # peer vừa vắng, survivor chưa chứng minh đã thu phần tiếp quản
         elif not base["operating_hours"]:
             base["status"] = "off_hours"  # backend khỏe + còn worker sống
         elif any(value is None for value in last_cycle_candidates):
             base["status"] = "starting"  # chưa có cycle thì chưa coi là thu khỏe
-        elif base["heartbeat_age_sec"] is not None and base["heartbeat_age_sec"] > float(stale_after_sec):
-            base["status"] = "stale"
+        elif business_stale:
+            base["status"] = "degraded"  # pulse còn mới nhưng tiến độ nghiệp vụ đã cũ
         else:
             base["status"] = "running"
+        base["progress_stale"] = bool(business_stale)
+        base["takeover_pending"] = bool(takeover_pending)
         return base
