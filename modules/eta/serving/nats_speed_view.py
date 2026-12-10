@@ -543,6 +543,24 @@ class NatsSpeedView:
             self._business_epoch = float(heartbeat_epoch)
             self._put_worker_record(float(heartbeat_epoch), self._now_fn())
 
+    def save_health_diagnostic(
+        self, writer_session_id: str, pid: int, snapshot: Dict[str, Any], now_epoch: float
+    ) -> None:
+        """Cập nhật chẩn đoán (status/lỗi) vào health dùng chung: chỉ đổi pulse + snapshot.
+
+        Giữ nguyên `business_epoch` (đây không phải một lượt nghiệp vụ mới), để hai lượt skip
+        liên tiếp không đẩy business epoch mà chỉ đổi trạng thái/lỗi.
+        """
+        if self._stopping.is_set():
+            return
+        with self._health_lock:
+            if self._stopping.is_set():
+                return
+            self._writer_session_id = str(writer_session_id) if writer_session_id else self._process_session
+            self._pid = int(pid)
+            self._business_health = copy.deepcopy(snapshot) if isinstance(snapshot, dict) else {}
+            self._put_worker_record(self._business_epoch or 0.0, float(now_epoch))
+
     def begin_shutdown(self) -> None:
         """Chặn heartbeat/final-health put mới và dừng thread nền hữu hạn (không delete key, chờ TTL)."""
         self._stopping.set()

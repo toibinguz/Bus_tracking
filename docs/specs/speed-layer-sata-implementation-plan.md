@@ -446,6 +446,13 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 - Test: ca stub (chạy lượt hợp lệ trước rồi skip) khẳng định `store.health` có bản degraded + lỗi membership với `cycle_count`/`last_cycle_epoch`/`counts` giữ nguyên; thêm ca broker thật dùng đúng cặp `membership`+`view_store` là adapter NATS: sau skip + `_heartbeat_once()`, record KV chuyển từ `running` → `degraded` kèm lỗi membership và counters giữ nguyên. Đỏ→xanh: bỏ phần đồng bộ health ⇒ 2 ca FAILED (stub: không có bản health nào; broker: `assert 'running' == 'degraded'` đúng repro).
 - Sau fix: T07 **8 passed**; nhóm poller/audit/decoupling/acceptance **29 passed, 2 deselected**.
 
+**T07 fix thứ hai sau review (2026-12-10)**
+
+- Lỗi — `business_epoch` bị đẩy bởi nhánh skip: nhánh skip truyền `now_ts` vào `save_health()` mà adapter gán tham số đó vào `_business_epoch`, nên hai lượt skip liên tiếp cho `business_epoch: T → T+5 → T+10` trong khi `last_cycle_epoch`/`cycle_count` giữ nguyên — trái yêu cầu "chỉ đổi trạng thái/lỗi".
+- Sửa tối thiểu: tách **đường cập nhật chẩn đoán**. Adapter thêm `save_health_diagnostic(session, pid, snapshot, now_epoch)`: cập nhật `_business_health` + pulse nhưng **giữ nguyên `_business_epoch`** (truyền lại giá trị hiện có). Poller ưu tiên đường này khi store có nó (duck-typing như `sweep_stale_state`), fallback `save_health` cho store khác — SQLite không đi nhánh skip vì `membership=None` nên hợp đồng SQLite/heartbeat cũ giữ nguyên.
+- Test: ca broker thật chạy **hai lượt skip liên tiếp** rồi khẳng định `record["business_epoch"] == before["business_epoch"]`, `last_cycle_epoch`/`cycle_count`/`counts` giữ nguyên, `status=degraded` + lỗi membership, và `pulse_epoch` vẫn tiến (liveness). Đỏ→xanh: ép dùng lại `save_health` ⇒ FAILED `business epoch giữ nguyên qua skip: assert 1795064410.0 == 1795064400.0` (đúng T+10 vs T như repro).
+- Sau fix: T07 **8 passed**; cả 5 file NATS **46 passed**; nhóm poller/audit/decoupling/acceptance + T07 **37 passed, 2 deselected**.
+
 ### T08 — Entry worker và lifecycle nhiều process (B2/B3)
 
 **Đầu vào:** T07; đọc `speed_worker.py`, `scripts/run_speed_layer.py` và launcher.

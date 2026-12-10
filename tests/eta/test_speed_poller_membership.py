@@ -215,21 +215,33 @@ def test_skip_syncs_degraded_health_into_shared_record_for_heartbeat(monkeypatch
         before = view._read_worker_record("speed-0")
         assert before["business_health"]["status"] == "running"
         assert before["business_health"]["cycle_count"] == 1
+        assert before["business_epoch"] == NOW_DAY
 
         monkeypatch.setattr(
             view, "read_membership_frame", lambda: {"valid": False, "error": "worker_ids_empty"}
         )
         baseline_fetches = len(fetches)
+
+        # Hai lượt skip liên tiếp: business epoch/last-cycle/counters không được đổi.
         result = poller.run_once(now_epoch=NOW_DAY + 5.0)
         assert result["skipped"] is True and len(fetches) == baseline_fetches
+        view._heartbeat_once()
+        after_first = view._read_worker_record("speed-0")
 
+        result2 = poller.run_once(now_epoch=NOW_DAY + 10.0)
+        assert result2["skipped"] is True and len(fetches) == baseline_fetches
         view._heartbeat_once()  # nhịp sau của adapter gửi health dùng chung
         record = view._read_worker_record("speed-0")
+
         health = record["business_health"]
         assert health["status"] == "degraded", "heartbeat phải gửi degraded, không phải running"
         assert "membership" in (health["last_error"] or "")
+        assert record["business_epoch"] == before["business_epoch"], "business epoch giữ nguyên qua skip"
+        assert after_first["business_epoch"] == before["business_epoch"]
         assert health["cycle_count"] == 1, "counter nghiệp vụ giữ nguyên"
+        assert health["last_cycle_epoch"] == NOW_DAY, "giữ mốc lượt nghiệp vụ trước"
         assert health["counts"]["busmap_ok"] == 6
+        assert record["pulse_epoch"] >= after_first["pulse_epoch"], "pulse (liveness) vẫn tiến"
         assert record["writer_session_id"] == view._writer_session_id
     finally:
         view.close()

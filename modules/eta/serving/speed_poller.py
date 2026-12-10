@@ -298,10 +298,16 @@ class SpeedLayerPoller:
             self._last_error = f"membership: {detail}"
             self._status = "degraded"
         if self._view_store is not None and not self._stop_event.is_set():
+            snapshot = self.get_health_snapshot()
+            diagnostic = getattr(self._view_store, "save_health_diagnostic", None)
             try:
-                self._view_store.save_health(
-                    self._writer_session_id, os.getpid(), self.get_health_snapshot(), float(now_ts)
-                )
+                if callable(diagnostic):
+                    # Đường chẩn đoán: chỉ đổi trạng thái/lỗi + pulse, giữ nguyên business epoch.
+                    diagnostic(self._writer_session_id, os.getpid(), snapshot, float(now_ts))
+                else:
+                    self._view_store.save_health(
+                        self._writer_session_id, os.getpid(), snapshot, float(now_ts)
+                    )
             except Exception as exc:  # noqa: BLE001 - lỗi ghi health không được làm hỏng nhánh skip
                 logger.warning("Không ghi được health lượt skip membership: %s", exc)
         return {
