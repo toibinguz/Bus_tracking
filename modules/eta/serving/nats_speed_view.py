@@ -22,8 +22,10 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, List, Mapping, Opti
 
 try:  # dependency tùy chọn; chỉ cần khi SPEED_VIEW_BACKEND=nats
     import nats
+    from nats.js import api as nats_api
 except Exception as _nats_exc:  # pragma: no cover - nhánh thiếu dependency
     nats = None
+    nats_api = None
     _NATS_IMPORT_ERROR: Optional[BaseException] = _nats_exc
 else:
     _NATS_IMPORT_ERROR = None
@@ -67,6 +69,8 @@ class NatsSpeedViewConfig:
     dial_timeout_sec: float = 2.0
     reconnect_wait_sec: float = 1.0
     op_timeout_sec: float = 2.0
+    #: Giới hạn một page chờ apply (giá trị khởi điểm 200 batch theo architect mục 4).
+    page_size: int = 200
     gps_stream: str = "SPEED_GPS"
     incidents_bucket: str = "SPEED_INCIDENTS"
     workers_bucket: str = "SPEED_WORKERS"
@@ -123,6 +127,7 @@ class _NatsTransport:
         self._closed = False
         self._close_lock = threading.Lock()
         self._last_error: Optional[BaseException] = None
+        self._connection_epoch = 0
         self._thread = threading.Thread(
             target=self._run_loop, name="NatsSpeedViewLoop", daemon=True
         )
@@ -137,6 +142,9 @@ class _NatsTransport:
         self._connected.clear()
 
     async def _on_reconnected(self) -> None:
+        # Mỗi lần reconnect, consumer ephemeral cũ đã chết phía server ⇒ tăng epoch
+        # để adapter reader dựng lại consumer từ cursor an toàn.
+        self._connection_epoch += 1
         self._connected.set()
 
     async def _on_closed(self) -> None:
@@ -183,6 +191,7 @@ class _NatsTransport:
                 continue
             self._nc = client
             self._last_error = None
+            self._connection_epoch += 1
             self._connected.set()
             url = client.connected_url.geturl() if client.connected_url else "?"
             logger.info("Đã kết nối NATS: %s", url)
@@ -243,6 +252,11 @@ class _NatsTransport:
     def last_error(self) -> Optional[BaseException]:
         """Nguyên nhân gần nhất từ `nats-py` (`error_cb`) hoặc từ lần dial lỗi; None nếu sạch."""
         return self._last_error
+
+    @property
+    def connection_epoch(self) -> int:
+        """Tăng mỗi lần kết nối/reconnect thành công; dùng để biết consumer cũ còn dùng được không."""
+        return self._connection_epoch
 
     def _error_detail(self) -> str:
         err = self._last_error
@@ -314,6 +328,17 @@ class NatsSpeedView:
     def __init__(self, config: NatsSpeedViewConfig) -> None:
         self.config = config
         self._transport = _NatsTransport(config)
+        # --- Trạng thái reader (vai trò Serving). Chỉ dùng cho fetch_batches_since.
+        self._reader_lock = threading.Lock()
+        self._consumer: Optional[Any] = None
+        self._consumer_epoch: int = -1
+        self._consumer_stale: bool = False
+        self._pending: List[Tuple[int, Dict[str, Any]]] = []
+        #: Metadata nội bộ cho T09 (drain bootstrap): target = last_seq của stream, scanned =
+        #: đã đọc tới đâu, exhausted = broker đã xác nhận hết log tới target (timeout/lỗi KHÔNG tính là hết).
+        self._reader_target_seq: int = 0
+        self._reader_scanned_seq: int = 0
+        self._reader_exhausted: bool = False
 
     # ----------------------------------------------------------- lifecycle
     def wait_ready(self, timeout: Optional[float] = None) -> bool:
@@ -469,6 +494,93 @@ class NatsSpeedView:
         return 0
 
     # ----------------------------------------------------------- reads (Serving)
+    def _generation_id(self, info: Any) -> Optional[str]:
+        """`db_id = stream name + stream_info.created`; chỉ stream tạo lại mới đổi."""
+        created = getattr(info, "created", None)
+        if created is None:
+            return f"{self.config.gps_stream}:unknown"
+        return f"{self.config.gps_stream}:{created.isoformat()}"
+
+    @staticmethod
+    def _route_id_from_subject(subject: Optional[str]) -> Optional[int]:
+        if not subject:
+            return None
+        try:
+            return int(str(subject).rsplit(".", 1)[-1])
+        except (TypeError, ValueError):
+            return None
+
+    @classmethod
+    def _decode_envelope(cls, seq: int, subject: Optional[str], data: bytes) -> Dict[str, Any]:
+        """Giải envelope JSON; record hỏng giữ đúng shape + `decode_error` để service dừng tại seq đó."""
+        item: Dict[str, Any] = {
+            "seq": int(seq),
+            "writer_session_id": "",
+            "kind": "",
+            "route_id": cls._route_id_from_subject(subject) or 0,
+            "dir_int": 0,
+            "observed_epoch": 0.0,
+            "payload": None,
+        }
+        try:
+            envelope = json.loads(data.decode("utf-8"))
+        except Exception as exc:  # noqa: BLE001 - poison phải nổi lên, không lọc bỏ
+            item["decode_error"] = f"{type(exc).__name__}: {exc}"
+            return item
+        if not isinstance(envelope, dict):
+            item["decode_error"] = f"TypeError: envelope phải là object, nhận {type(envelope).__name__}"
+            return item
+        try:
+            item["writer_session_id"] = str(envelope.get("writer_session_id") or "")
+            item["kind"] = str(envelope["kind"])
+            item["route_id"] = int(envelope["route_id"])
+            item["dir_int"] = int(envelope["dir_int"])
+            item["observed_epoch"] = float(envelope["observed_epoch"])
+            item["payload"] = envelope.get("payload")
+        except Exception as exc:  # noqa: BLE001
+            item["decode_error"] = f"{type(exc).__name__}: {exc}"
+        return item
+
+    async def _dispose_consumer(self) -> None:
+        consumer, self._consumer = self._consumer, None
+        self._consumer_epoch = -1
+        if consumer is not None:
+            try:
+                await consumer.unsubscribe()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Bỏ consumer cũ gặp lỗi (bỏ qua): %s", exc)
+
+    async def _fetch_page_op(self, client: Any, start_seq: int, restart: bool) -> List[Tuple[int, str, bytes]]:
+        """Chạy trên loop: dựng lại consumer theo cursor an toàn khi cần, rồi pull đúng một page."""
+        limit = float(self.config.op_timeout_sec)
+        epoch = self._transport.connection_epoch
+        if restart or self._consumer is None or self._consumer_epoch != epoch:
+            await self._dispose_consumer()
+            config = nats_api.ConsumerConfig(
+                ack_policy=nats_api.AckPolicy.NONE,
+                deliver_policy=nats_api.DeliverPolicy.BY_START_SEQUENCE,
+                opt_start_seq=int(start_seq),
+            )
+            self._consumer = await client.jetstream(timeout=limit).pull_subscribe(
+                "speed.gps.*", stream=self.config.gps_stream, config=config
+            )
+            self._consumer_epoch = epoch
+        try:
+            messages = await self._consumer.fetch(batch=int(self.config.page_size), timeout=limit)
+        except Exception:
+            # Consumer có thể đã chết (stream/node tạo lại) hoặc inbox hỏng: bỏ để lần sau
+            # dựng lại từ cursor an toàn thay vì bám tiếp delivery cursor.
+            await self._dispose_consumer()
+            raise
+        return [
+            (int(message.metadata.sequence.stream), message.subject, message.data) for message in messages
+        ]
+
+    async def _stream_info_op(self, client: Any) -> Any:
+        return await client.jetstream(timeout=float(self.config.op_timeout_sec)).stream_info(
+            self.config.gps_stream
+        )
+
     def fetch_batches_since(
         self,
         last_seq: int,
@@ -476,7 +588,90 @@ class NatsSpeedView:
         min_epoch: float,
         known_db_id: Optional[str] = None,
     ) -> Tuple[List[Dict[str, Any]], int, Optional[str], Optional[str], bool]:
-        raise NotImplementedError("NatsSpeedView.fetch_batches_since được cài ở T04")
+        """Đọc một page GPS từ stream, giữ nguyên tuple trả về của `SpeedViewStore`.
+
+        `last_seq` là cursor an toàn do caller xác nhận (đã apply/scan); chỉ bỏ đúng prefix
+        này khỏi buffer, phần chưa apply được giữ lại. Consumer luôn dựng lại từ cursor an toàn
+        khi generation đổi hoặc reconnect, không bám theo delivery cursor của AckNone.
+        """
+        with self._reader_lock:
+            return self._fetch_batches_since(last_seq, known_session_id, min_epoch, known_db_id)
+
+    def _fetch_batches_since(
+        self,
+        last_seq: int,
+        known_session_id: Optional[str],
+        min_epoch: float,
+        known_db_id: Optional[str],
+    ) -> Tuple[List[Dict[str, Any]], int, Optional[str], Optional[str], bool]:
+        limit = float(self.config.op_timeout_sec)
+        try:
+            info = self._transport.submit(self._stream_info_op, timeout=limit)
+        except Exception as exc:  # noqa: BLE001 - metadata lỗi không được giả thành kho rỗng
+            logger.warning("Không đọc được metadata %s (giữ cursor): %s", self.config.gps_stream, exc)
+            self._reader_exhausted = False
+            return [], int(last_seq), known_session_id, known_db_id, False
+
+        db_id = self._generation_id(info)
+        target = int(info.state.last_seq)
+        self._reader_target_seq = target
+
+        effective_last_seq = int(last_seq)
+        session_reset = (
+            (known_db_id is not None and db_id is not None and db_id != known_db_id)
+            or target < effective_last_seq
+        )
+        if session_reset:
+            effective_last_seq = 0
+            self._pending = []
+            self._consumer_stale = True
+            self._reader_scanned_seq = 0
+
+        # Chỉ bỏ prefix caller đã xác nhận; giữ phần chưa apply.
+        if effective_last_seq > 0:
+            self._pending = [entry for entry in self._pending if entry[0] > effective_last_seq]
+
+        fetch_error = False
+        if not self._pending and target > effective_last_seq:
+            restart = self._consumer_stale
+            try:
+                raw_page = self._transport.submit(
+                    lambda client: self._fetch_page_op(client, effective_last_seq + 1, restart),
+                    timeout=limit,
+                )
+            except Exception as exc:  # noqa: BLE001 - fetch lỗi/timeout không phải bằng chứng hết dữ liệu
+                logger.warning("Fetch %s lỗi (không tính là hết): %s", self.config.gps_stream, exc)
+                self._consumer_stale = True
+                fetch_error = True
+            else:
+                self._consumer_stale = False
+                self._pending = [
+                    (seq, self._decode_envelope(seq, subject, data)) for seq, subject, data in raw_page
+                ]
+                if self._pending:
+                    self._reader_scanned_seq = max(self._reader_scanned_seq, self._pending[-1][0])
+
+        batches: List[Dict[str, Any]] = []
+        new_last_seq = effective_last_seq
+        for seq, item in self._pending:
+            if seq <= effective_last_seq:
+                continue
+            new_last_seq = seq
+            if item.get("decode_error") is None and float(item["observed_epoch"]) < float(min_epoch):
+                continue  # hợp lệ nhưng quá cũ: bỏ khỏi page, vẫn tính là đã scan
+            batches.append(item)
+
+        current_session = known_session_id
+        if self._pending:
+            last_session = self._pending[-1][1]["writer_session_id"]
+            if last_session:
+                current_session = last_session
+
+        scanned = max(effective_last_seq, self._reader_scanned_seq, new_last_seq)
+        self._reader_scanned_seq = scanned
+        self._reader_exhausted = (not fetch_error) and scanned >= target
+
+        return batches, int(new_last_seq), current_session, db_id, session_reset
 
     def load_incidents(self) -> Optional[Tuple[dict, float]]:
         raise NotImplementedError("NatsSpeedView.load_incidents được cài ở T05")

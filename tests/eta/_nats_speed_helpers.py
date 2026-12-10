@@ -65,6 +65,61 @@ def worker_credentials(index: int) -> Tuple[Optional[str], Optional[str]]:
     return user, password
 
 
+def make_writer(worker_index: int, worker_id: str) -> Any:
+    """Adapter writer cho `speed-<index>` (chỉ gọi trong test đã gate broker)."""
+    from modules.eta.serving.nats_speed_view import NatsSpeedView, NatsSpeedViewConfig
+
+    user, password = worker_credentials(worker_index)
+    return NatsSpeedView(
+        NatsSpeedViewConfig(
+            urls=broker_urls(), role="writer", user=user, password=password, worker_id=worker_id
+        )
+    )
+
+
+def make_reader(**overrides: Any) -> Any:
+    """Adapter reader độc lập cho Serving (chỉ gọi trong test đã gate broker)."""
+    from modules.eta.serving.nats_speed_view import NatsSpeedView, NatsSpeedViewConfig
+
+    user, password = reader_credentials()
+    return NatsSpeedView(
+        NatsSpeedViewConfig(urls=broker_urls(), role="reader", user=user, password=password, **overrides)
+    )
+
+
+def vehicle(route_id: int, direction: int, plate: str, epoch: float, vehicle_id: int = 701) -> Any:
+    from datetime import datetime
+
+    from config.system_config import TZ_HANOI
+    from modules.eta.serving.dto import BusVehicleDTO
+
+    return BusVehicleDTO(
+        id=vehicle_id,
+        plate=plate,
+        route_id=route_id,
+        direction=direction,
+        lat=21.0,
+        lng=105.8,
+        deg=90.0,
+        speed_kmh=15.0,
+        updated_at=datetime.fromtimestamp(epoch, TZ_HANOI).isoformat(),
+    )
+
+
+def publish_raw(route_id: int, payload: bytes) -> int:
+    """Publish bytes thô lên `speed.gps.<route_id>` bằng credential worker0 (dựng record poison)."""
+
+    async def _run() -> int:
+        client = await _connect(*worker_credentials(0))
+        try:
+            ack = await client.jetstream(timeout=5).publish(f"speed.gps.{int(route_id)}", payload)
+            return int(ack.seq)
+        finally:
+            await client.close()
+
+    return asyncio.run(_run())
+
+
 async def _connect(user: Optional[str], password: Optional[str]) -> Any:
     import nats
 
@@ -87,10 +142,13 @@ def gps_stream_count() -> int:
     return asyncio.run(_run())
 
 
-def fetch_all_gps() -> List[Tuple[int, dict]]:
-    """Đọc toàn bộ `SPEED_GPS` bằng reader độc lập; trả `[(stream_seq, envelope)]`."""
+def fetch_all_gps() -> List[Tuple[int, Optional[dict]]]:
+    """Đọc toàn bộ `SPEED_GPS` bằng reader độc lập; trả `[(stream_seq, envelope|None)]`.
 
-    async def _run() -> List[Tuple[int, dict]]:
+    Record không giải được JSON (poison có chủ đích trong test) trả `None` thay vì làm hỏng lượt đọc.
+    """
+
+    async def _run() -> List[Tuple[int, Optional[dict]]]:
         from nats.js import api as nats_api
 
         client = await _connect(*reader_credentials())
@@ -101,7 +159,7 @@ def fetch_all_gps() -> List[Tuple[int, dict]]:
                 stream=GPS_STREAM,
                 config=nats_api.ConsumerConfig(ack_policy=nats_api.AckPolicy.NONE),
             )
-            records: List[Tuple[int, dict]] = []
+            records: List[Tuple[int, Optional[dict]]] = []
             while True:
                 try:
                     messages = await subscription.fetch(batch=100, timeout=2)
@@ -110,9 +168,11 @@ def fetch_all_gps() -> List[Tuple[int, dict]]:
                 if not messages:
                     break
                 for message in messages:
-                    records.append(
-                        (int(message.metadata.sequence.stream), json.loads(message.data.decode("utf-8")))
-                    )
+                    try:
+                        envelope: Optional[dict] = json.loads(message.data.decode("utf-8"))
+                    except Exception:  # noqa: BLE001
+                        envelope = None
+                    records.append((int(message.metadata.sequence.stream), envelope))
             return records
         finally:
             await client.close()

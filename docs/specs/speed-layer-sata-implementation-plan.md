@@ -251,14 +251,30 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 
 **AC**
 
-- [ ] Reader không chia log; payload thứ tự stream đúng; buffer tối đa một page chưa apply.
-- [ ] Prefix được giữ, cursor không vượt poison; scan có thể tiến dù replayed=0.
-- [ ] Generation ổn định qua writer restart; recreate test mới đổi; timeout không thành empty-success.
+- [x] Reader không chia log; payload thứ tự stream đúng; buffer tối đa một page chưa apply.
+- [x] Prefix được giữ, cursor không vượt poison; scan có thể tiến dù replayed=0.
+- [x] Generation ổn định qua writer restart; recreate test mới đổi; timeout không thành empty-success.
 
 **DoD**
 
-- [ ] Contract với broker thật có hai writer/hai reader và partial page/reconnect.
-- [ ] Metadata để T09 drain bootstrap đã có, không thêm API public hoặc journal.
+- [x] Contract với broker thật có hai writer/hai reader và partial page/reconnect.
+- [x] Metadata để T09 drain bootstrap đã có, không thêm API public hoặc journal.
+
+**T04 implementation notes (2026-12-10)**
+
+- Files: `modules/eta/serving/nats_speed_view.py` (`fetch_batches_since` + `_generation_id`, `_decode_envelope`, `_fetch_page_op`, `_stream_info_op`, `_dispose_consumer`; config `page_size=200`; transport thêm `connection_epoch`); mới `tests/eta/test_speed_nats_gps_reader.py`; `tests/eta/_nats_speed_helpers.py` thêm `make_writer`/`make_reader`/`vehicle`/`publish_raw` và `fetch_all_gps` chịu được record poison.
+- Reader: mỗi adapter có **một consumer ephemeral pull riêng** (`AckPolicy.NONE`, `DeliverPolicy.BY_START_SEQUENCE`), **dựng lại từ cursor an toàn** khi generation đổi hoặc `connection_epoch` đổi (reconnect) ⇒ không bám theo delivery cursor của AckNone. Không durable chung/queue group nên hai reader không chia log.
+- Bộ đệm nội bộ `_pending` giữ **tối đa một page chưa apply**; mỗi lượt chỉ bỏ đúng prefix caller đã xác nhận (`seq <= last_seq`), phần chưa apply được giữ (poison giữ nguyên vị trí).
+- Mỗi lượt đọc `stream_info` (≤2s) trước: `db_id = SPEED_GPS:<stream_info.created>` (writer session mới không đổi, stream tạo lại mới đổi), `state.last_seq` = target, `state.first_seq` cho gaps/retention; chỉ fetch khi `target > cursor` nên lúc rảnh không tốn timeout chờ.
+- Tuple trả về giữ nguyên shape `(batches, new_last_seq, current_session, db_id, session_reset)`; `session_reset` khi `db_id` khác hoặc `target < last_seq` (mirror SQLite). Metadata/fetch lỗi ⇒ `([], last_seq, known_session_id, known_db_id, False)`, **không** thành empty-success.
+- `new_last_seq` = seq lớn nhất đã **scan**, gồm cả record hợp lệ bị `min_epoch` lọc ⇒ scan tiến dù `replayed = 0`. Record decode lỗi luôn được trả ở đúng seq (`payload=None` + `decode_error`, `route_id` lấy từ subject `speed.gps.<route_id>`) để service dừng tại đó; service chỉ áp `new_seq` khi không có batch_error nên cursor không vượt poison. Fetch timeout/lỗi không được coi là hết dữ liệu.
+- Ghi chú `nats-py`: `fetch(batch, timeout)` trả trang thiếu **ngay** khi server còn ít message (đo: 3 message trong 0,00s), chỉ chờ hết timeout khi rỗng; round-robin này quyết định việc kiểm metadata trước khi fetch.
+- Kiểm tra:
+  - `pytest tests/eta/test_speed_nats_backend.py tests/eta/test_speed_nats_gps_writer.py tests/eta/test_speed_nats_gps_reader.py` với cụm thật ⇒ **23 passed** (13 T02 + 4 T03 + 6 T04); chạy lặp lần 2 trên stream đã tích lũy vẫn **23 passed**; không broker ⇒ **8 passed, 15 skipped**.
+  - Test T04: hai reader độc lập nhận đủ toàn log theo thứ tự stream (hai writer/hai direction/session khác nhau); poison giữ prefix + cursor không vượt; `min_epoch` lọc hết page mà scan vẫn tiến và `exhausted=True`; `page_size=2` không mất/không trùng giữa các page; generation ổn định qua writer session mới, reset khi `db_id` khác hoặc cursor vượt target; metadata lỗi ⇒ không empty-success.
+  - Reconnect smoke (seed đơn `nats://127.0.0.1:14222` = nats-a, dừng nats-a ~16s trong lúc vừa ghi vừa đọc): sau sự cố **0 record mất**, **0 reset**, generation giữ nguyên, `exhausted` cuối = True; các lượt ghi trong cửa sổ outage raise (bounded) chứ không báo thành công giả.
+  - Hồi quy `test_speed_layer_decoupling.py` + `test_speed_serving_audit_fixes.py` + `test_speed_view_acceptance.py` + `test_speed_poller_and_feedback.py` ⇒ **29 passed, 2 deselected**.
+- Chưa chứng minh: **recreate stream thật** không thực hiện được trên cụm đã provision (script provision không được purge/delete stream); điều kiện đổi generation được kiểm bằng `db_id` khác và cursor vượt `last_seq`. Metadata `_reader_target_seq`/`_reader_scanned_seq`/`_reader_exhausted` là nội bộ (chưa có API public) để T09 dùng cho drain.
 
 ### T05 — Incident CAS và snapshot RAM (B1)
 

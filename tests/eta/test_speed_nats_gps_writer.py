@@ -4,13 +4,10 @@ Input / ACK / error được phân biệt bằng chính envelope gửi đi, seq 
 nội dung đọc lại từ stream (không cần tracing framework).
 """
 
-from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
 
-from config.system_config import TZ_HANOI
-from modules.eta.serving.dto import BusVehicleDTO
 from modules.eta.serving.nats_speed_view import (
     NatsSpeedView,
     NatsSpeedViewConfig,
@@ -21,35 +18,14 @@ from tests.eta._nats_speed_helpers import (
     broker_urls,
     fetch_all_gps,
     gps_stream_count,
+    make_writer,
     reader_credentials,
     requires_broker,
-    worker_credentials,
+    vehicle,
 )
 
 OBSERVED_EPOCH = 1_766_000_000.0
 ROUTE_ID = 7
-
-
-def _vehicle(route_id: int, direction: int, plate: str, epoch: float, vehicle_id: int = 701) -> BusVehicleDTO:
-    return BusVehicleDTO(
-        id=vehicle_id,
-        plate=plate,
-        route_id=route_id,
-        direction=direction,
-        lat=21.0,
-        lng=105.8,
-        deg=90.0,
-        speed_kmh=15.0,
-        updated_at=datetime.fromtimestamp(epoch, TZ_HANOI).isoformat(),
-    )
-
-
-def _writer(user: str, password: str, worker_id: str) -> NatsSpeedView:
-    return NatsSpeedView(
-        NatsSpeedViewConfig(
-            urls=broker_urls(), role="writer", user=user, password=password, worker_id=worker_id
-        )
-    )
 
 
 def _sqlite_row(store: SpeedViewStore) -> dict:
@@ -60,19 +36,17 @@ def _sqlite_row(store: SpeedViewStore) -> dict:
 @requires_broker
 def test_two_writers_share_stream_and_payload_matches_sqlite(tmp_path):
     session_a, session_b = "sess-w0", "sess-w1"
-    w0_user, w0_password = worker_credentials(0)
-    w1_user, w1_password = worker_credentials(1)
-    writer_a = _writer(w0_user, w0_password, "speed-0")
-    writer_b = _writer(w1_user, w1_password, "speed-1")
+    writer_a = make_writer(0, "speed-0")
+    writer_b = make_writer(1, "speed-1")
     store = SpeedViewStore(tmp_path / "speed_view.db")
     try:
         assert writer_a.wait_ready(timeout=8.0) is True
         assert writer_b.wait_ready(timeout=8.0) is True
         before = gps_stream_count()
 
-        v_go = _vehicle(ROUTE_ID, 0, "29B-777.01", OBSERVED_EPOCH)
-        v_re = _vehicle(ROUTE_ID, 1, "29B-777.02", OBSERVED_EPOCH + 3.0, vehicle_id=702)
-        bm_v = _vehicle(ROUTE_ID, 0, "29B-777.03", OBSERVED_EPOCH + 5.0, vehicle_id=703)
+        v_go = vehicle(ROUTE_ID, 0, "29B-777.01", OBSERVED_EPOCH)
+        v_re = vehicle(ROUTE_ID, 1, "29B-777.02", OBSERVED_EPOCH + 3.0, vehicle_id=702)
+        bm_v = vehicle(ROUTE_ID, 0, "29B-777.03", OBSERVED_EPOCH + 5.0, vehicle_id=703)
         tb_rec = SimpleNamespace(
             plate="29B-777.03",
             route="07",
@@ -131,8 +105,7 @@ def test_two_writers_share_stream_and_payload_matches_sqlite(tmp_path):
 
 @requires_broker
 def test_empty_vehicles_writes_nothing_and_returns_zero():
-    user, password = worker_credentials(0)
-    writer = _writer(user, password, "speed-0")
+    writer = make_writer(0, "speed-0")
     try:
         assert writer.wait_ready(timeout=8.0) is True
         before = gps_stream_count()
@@ -154,9 +127,9 @@ def test_publish_denied_raises_and_writes_nothing():
     try:
         assert writer.wait_ready(timeout=8.0) is True
         before = gps_stream_count()
-        vehicle = _vehicle(ROUTE_ID, 0, "29B-777.09", OBSERVED_EPOCH)
+        one_vehicle = vehicle(ROUTE_ID, 0, "29B-777.09", OBSERVED_EPOCH)
         with pytest.raises(NatsSpeedViewError) as excinfo:
-            writer.append_busmap_batch("sess-denied", ROUTE_ID, 0, OBSERVED_EPOCH, [vehicle])
+            writer.append_busmap_batch("sess-denied", ROUTE_ID, 0, OBSERVED_EPOCH, [one_vehicle])
         assert "permission" in str(excinfo.value).lower()
         assert gps_stream_count() == before
     finally:
@@ -165,8 +138,7 @@ def test_publish_denied_raises_and_writes_nothing():
 
 @requires_broker
 def test_oversize_payload_raises_and_writes_nothing():
-    user, password = worker_credentials(0)
-    writer = _writer(user, password, "speed-0")
+    writer = make_writer(0, "speed-0")
     try:
         assert writer.wait_ready(timeout=8.0) is True
         before = gps_stream_count()
