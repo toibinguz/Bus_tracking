@@ -7,7 +7,11 @@ import time
 
 import pytest
 
-from modules.eta.serving.nats_speed_view import NatsSpeedView, NatsSpeedViewConfig
+from modules.eta.serving.nats_speed_view import (
+    NatsSpeedView,
+    NatsSpeedViewConfig,
+    NatsSpeedViewError,
+)
 from tests.eta._nats_speed_helpers import (
     broker_urls,
     requires_broker,
@@ -176,6 +180,11 @@ def test_membership_ttl_is_broker_side_and_ignores_client_clock(monkeypatch):
         frame = w0.read_membership_frame()
         assert frame["valid"] is True and frame["self_present"] is True
         assert frame["worker_ids"] == ["speed-0"], "peer phải vắng theo TTL broker"
+        routes = [1, 2, 3, 4]
+        assigned, is_hf = w0.compute_assignment(frame["worker_ids"], routes)
+        assert assigned == routes and is_hf is True, (
+            "danh sách cấu hình đầy đủ nhưng peer thật sự vắng ⇒ survivor nhận toàn tuyến"
+        )
     finally:
         w0.close()
         w1.close()
@@ -227,6 +236,47 @@ def test_shutdown_blocks_new_puts_and_stops_heartbeat():
         assert after["pulse_epoch"] == before["pulse_epoch"]
     finally:
         writer.close()
+
+
+@requires_nats_py
+def test_missing_worker_ids_is_config_error_not_self_only_fallback():
+    user, password = worker_credentials(0)
+    common = {
+        "urls": ("nats://127.0.0.1:1",),
+        "role": "writer",
+        "user": user,
+        "password": password,
+        "worker_id": "speed-0",
+        "heartbeat_interval_sec": 30.0,
+    }
+    missing = NatsSpeedView(NatsSpeedViewConfig(**common))
+    odd = NatsSpeedView(NatsSpeedViewConfig(**common, worker_ids=("speed-1",)))
+    try:
+        frame = missing.read_membership_frame()
+        assert frame["valid"] is False, "thiếu worker_ids không được tự suy ra 'chỉ chính mình'"
+        assert frame["worker_ids"] == []
+        assert "worker_ids_empty" in frame["error"]
+
+        frame2 = odd.read_membership_frame()
+        assert frame2["valid"] is False
+        assert "worker_ids_missing_self" in frame2["error"]
+        assert "speed-0" in frame2["error"]
+    finally:
+        missing.close()
+        odd.close()
+
+
+def test_from_env_requires_explicit_worker_ids_containing_self():
+    base = {"SPEED_NATS_URLS": "nats://a:4222", "SPEED_WORKER_ID": "speed-0"}
+    with pytest.raises(NatsSpeedViewError):
+        NatsSpeedViewConfig.from_env(role="writer", environ=dict(base))  # thiếu SPEED_WORKER_IDS
+    with pytest.raises(NatsSpeedViewError):
+        NatsSpeedViewConfig.from_env(role="writer", environ={**base, "SPEED_WORKER_IDS": "speed-1"})
+
+    config = NatsSpeedViewConfig.from_env(
+        role="writer", environ={**base, "SPEED_WORKER_IDS": " speed-1 , speed-0 "}
+    )
+    assert config.worker_ids == ("speed-1", "speed-0")
 
 
 @requires_nats_py

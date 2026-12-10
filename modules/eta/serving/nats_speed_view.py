@@ -107,7 +107,15 @@ class NatsSpeedViewConfig:
             if worker_id is None:
                 raise NatsSpeedViewError(f"Vai trò {ROLE_WRITER} cần {SPEED_WORKER_ID_ENV}")
             if not worker_ids:
-                worker_ids = (worker_id,)
+                raise NatsSpeedViewError(
+                    f"Vai trò {ROLE_WRITER} cần {SPEED_WORKER_IDS_ENV} rõ ràng (không suy ra danh sách "
+                    "chỉ có chính mình, vì hai worker thiếu cấu hình sẽ cùng nhận toàn bộ tuyến/HF)"
+                )
+            if worker_id not in worker_ids:
+                raise NatsSpeedViewError(
+                    f"{SPEED_WORKER_IDS_ENV} phải chứa {SPEED_WORKER_ID_ENV}={worker_id!r}, "
+                    f"nhận {list(worker_ids)!r}"
+                )
 
         return cls(
             urls=urls,
@@ -603,6 +611,19 @@ class NatsSpeedView:
             frame["error"] = "no_worker_id" if not self.config.worker_id else "stopping"
             self._cache_frame(frame)
             return frame
+        configured = tuple(self.config.worker_ids)
+        if not configured:
+            # Thiếu danh sách ID là lỗi cấu hình: nếu tự fallback "chỉ chính mình" thì mọi worker
+            # thiếu cấu hình đều nhận toàn bộ tuyến/HF (thu trùng kéo dài, khác overlap ngắn cho phép).
+            frame["error"] = f"worker_ids_empty: cần {SPEED_WORKER_IDS_ENV} rõ ràng"
+            self._cache_frame(frame)
+            return frame
+        if self.config.worker_id not in configured:
+            frame["error"] = (
+                f"worker_ids_missing_self: {self.config.worker_id!r} không nằm trong {list(configured)!r}"
+            )
+            self._cache_frame(frame)
+            return frame
         try:
             self._heartbeat_once()  # ACK heartbeat của chính mình trước
         except Exception as exc:  # noqa: BLE001
@@ -610,7 +631,7 @@ class NatsSpeedView:
             self._cache_frame(frame)
             return frame
 
-        ids = tuple(self.config.worker_ids) or (self.config.worker_id,)
+        ids = configured
         workers: Dict[str, Any] = {}
         errors: List[str] = []
         for worker_id in ids:

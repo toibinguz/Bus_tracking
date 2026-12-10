@@ -384,6 +384,14 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
   - Hồi quy `test_speed_layer_decoupling.py` + `test_speed_serving_audit_fixes.py` + `test_speed_view_acceptance.py` + `test_speed_poller_and_feedback.py` ⇒ **29 passed, 2 deselected**.
 - Chưa làm ở T06: nối frame/assignment vào `run_once` (T07) và schema API health (T10).
 
+**T06 fix sau review (2026-12-10)**
+
+- Lỗi — thiếu `SPEED_WORKER_IDS` tự fallback thành danh sách chỉ có chính worker: hai worker cùng thiếu cấu hình đều thấy frame hợp lệ chỉ có mình ⇒ **cả hai nhận toàn bộ tuyến và HF** (thu trùng kéo dài, khác overlap ngắn được chấp nhận).
+- Sửa tối thiểu: `NatsSpeedViewConfig.from_env` **bắt buộc** `SPEED_WORKER_IDS` rõ ràng cho vai trò writer — thiếu/rỗng hoặc không chứa `SPEED_WORKER_ID` ⇒ raise lỗi cấu hình (không suy ra danh sách). `read_membership_frame()` kiểm tra cấu hình **trước mọi I/O**: danh sách rỗng ⇒ `worker_ids_empty`, không chứa self ⇒ `worker_ids_missing_self`, cả hai đều cho frame invalid (không fetch/không ACK heartbeat).
+- Giữ nguyên: khi danh sách cấu hình đầy đủ mà peer thật sự vắng (hết TTL) thì frame vẫn hợp lệ và survivor nhận toàn tuyến + HF.
+- Test mới: `test_missing_worker_ids_is_config_error_not_self_only_fallback` (frame invalid, có `worker_ids_empty`/`worker_ids_missing_self`, không rơi vào lỗi heartbeat), `test_from_env_requires_explicit_worker_ids_containing_self` (raise khi thiếu danh sách/không chứa self; parse đúng khi danh sách đầy đủ), và bổ sung khẳng định survivor trong ca TTL. Đỏ→xanh: hoàn nguyên hai fix ⇒ hai ca FAILED (`worker_ids_empty` không có, `DID NOT RAISE`); khôi phục ⇒ PASS.
+- Sau fix: cụm thật **46 passed** (13 T02 + 4 T03 + 8 T04 + 12 T05 + 9 T06); không broker **13 passed, 33 skipped**; hồi quy **29 passed, 2 deselected**.
+
 ### T07 — Gắn phân công vào poller, HF và skip 5s (B2)
 
 **Đầu vào:** T06; đọc `run_once()`, `_run_loop()` và các stop/persist guard hiện có.
