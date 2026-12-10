@@ -6,6 +6,7 @@ import time
 
 from config.system_config import TZ_HANOI
 from modules.eta.serving.dto import RouteLiveResponse
+from modules.eta.serving.nats_speed_view import NatsSpeedView, NatsSpeedViewConfig
 from modules.eta.serving.speed_poller import (
     OFF_HOURS_SLEEP_SEC,
     TIMBUS_GAP_WORKERS,
@@ -13,6 +14,7 @@ from modules.eta.serving.speed_poller import (
     TIMBUS_STAGGER_ENV,
     SpeedLayerPoller,
 )
+from tests.eta._nats_speed_helpers import broker_urls, requires_broker, worker_credentials
 
 NOW_DAY = datetime(2026, 11, 19, 12, 0, tzinfo=TZ_HANOI).timestamp()
 NOW_NIGHT = datetime(2026, 11, 19, 2, 15, tzinfo=TZ_HANOI).timestamp()
@@ -147,25 +149,90 @@ def _run_loop_collect_waits(poller):
 
 
 def test_invalid_or_error_membership_skips_sources_and_does_not_advance_cycle():
-    store = _StubStore()
     for frame in (
         {"valid": False, "error": "worker_ids_empty"},
         {"valid": False, "error": "self_missing"},
         RuntimeError("đọc membership lỗi giả lập"),
     ):
+        store = _StubStore()
         svc = _StubService([1, 2, 3])
+        membership = _StubMembership({"valid": True}, is_hf=True)
         poller, fetches, timbus_calls, incident_calls = _make_poller(
-            svc, _StubMembership(frame), now_fn=lambda: NOW_DAY, store=store
+            svc, membership, now_fn=lambda: NOW_DAY, store=store
         )
-        result = poller.run_once(now_epoch=NOW_DAY)
+
+        # Lượt hợp lệ trước đó để có counters/last-cycle thật.
+        poller.run_once(now_epoch=NOW_DAY)
+        assert poller._cycle_count == 1
+        baseline_fetches = len(fetches)
+
+        membership.frame = frame  # membership chuyển sang lỗi
+        result = poller.run_once(now_epoch=NOW_DAY + 5.0)
 
         assert result["skipped"] is True
         assert result["skip_reason"] == "membership"
-        assert fetches == [] and timbus_calls == [] and incident_calls == [], "không được gọi nguồn"
-        assert store.batches == [] and store.timbus == [] and store.health == [], "không append/ghi health"
-        assert poller._cycle_count == 0 and poller._last_cycle_epoch is None, "không tăng cycle/progress"
+        assert len(fetches) == baseline_fetches, "không được gọi nguồn thêm"
+        assert timbus_calls == [] and incident_calls == [1], "HF chỉ chạy ở lượt hợp lệ"
+        assert store.batches == [] and store.timbus == [], "không append batch"
+        assert poller._cycle_count == 1, "không tăng cycle"
+        assert poller._last_cycle_epoch == NOW_DAY, "giữ mốc lượt trước"
         assert poller._status == "degraded"
         assert "membership" in (poller._last_error or "")
+
+        # Health dùng chung: degraded + lỗi membership, giữ nguyên counters/last-cycle.
+        assert len(store.health) == 2, "phải đồng bộ health xuống kho dùng chung"
+        _session, _pid, snapshot, hb_epoch = store.health[-1]
+        assert snapshot["status"] == "degraded"
+        assert "membership" in (snapshot["last_error"] or "")
+        assert snapshot["cycle_count"] == 1 and snapshot["last_cycle_epoch"] == NOW_DAY
+        assert snapshot["counts"]["busmap_ok"] == 6, "counters nghiệp vụ giữ nguyên"
+        assert hb_epoch == NOW_DAY + 5.0
+
+
+@requires_broker
+def test_skip_syncs_degraded_health_into_shared_record_for_heartbeat(monkeypatch):
+    """Serving không đọc được RAM của Speed process: health degraded phải tới được KV/heartbeat."""
+    user, password = worker_credentials(0)
+    view = NatsSpeedView(
+        NatsSpeedViewConfig(
+            urls=broker_urls(),
+            role="writer",
+            user=user,
+            password=password,
+            worker_id="speed-0",
+            worker_ids=("speed-0",),
+            heartbeat_interval_sec=30.0,
+        )
+    )
+    try:
+        assert view.wait_ready(timeout=8.0) is True
+        poller, fetches, _timbus, _incidents = _make_poller(
+            _StubService([1, 2, 3]), view, now_fn=lambda: NOW_DAY, store=view
+        )
+
+        # Lượt hợp lệ trước đó (frame thật của adapter) -> health dùng chung là bản nghiệp vụ.
+        poller.run_once(now_epoch=NOW_DAY)
+        before = view._read_worker_record("speed-0")
+        assert before["business_health"]["status"] == "running"
+        assert before["business_health"]["cycle_count"] == 1
+
+        monkeypatch.setattr(
+            view, "read_membership_frame", lambda: {"valid": False, "error": "worker_ids_empty"}
+        )
+        baseline_fetches = len(fetches)
+        result = poller.run_once(now_epoch=NOW_DAY + 5.0)
+        assert result["skipped"] is True and len(fetches) == baseline_fetches
+
+        view._heartbeat_once()  # nhịp sau của adapter gửi health dùng chung
+        record = view._read_worker_record("speed-0")
+        health = record["business_health"]
+        assert health["status"] == "degraded", "heartbeat phải gửi degraded, không phải running"
+        assert "membership" in (health["last_error"] or "")
+        assert health["cycle_count"] == 1, "counter nghiệp vụ giữ nguyên"
+        assert health["counts"]["busmap_ok"] == 6
+        assert record["writer_session_id"] == view._writer_session_id
+    finally:
+        view.close()
 
 
 def test_assignment_limits_routes_and_hf_role_for_the_cycle():

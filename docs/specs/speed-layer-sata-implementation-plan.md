@@ -439,6 +439,13 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 - T07 test: frame invalid/lỗi đọc ⇒ 0 lần gọi nguồn, không append/health, cycle không tăng, có chẩn đoán; assignment giới hạn tuyến + chỉ ID nhỏ nhất chạy HF; đường cục bộ (không membership) giữ nguyên toàn bộ tuyến + HF; skip chờ đúng `[5.0]` còn lượt bình thường ≈44.x; ngoài giờ chờ `30.0` và không gọi nguồn; env stagger chỉ đổi stagger (workers vẫn 2). Đỏ→xanh: hoàn nguyên gate + nhánh skip ⇒ 3 ca gating/skip FAILED (nguồn bị gọi, chờ 45s) trong khi 3 ca "giữ đường cũ" vẫn xanh.
 - Chưa nối ở T07: `speed_worker.py`/factory truyền `membership` vào poller (T08).
 
+**T07 fix sau review (2026-12-10)**
+
+- Lỗi — nhánh skip chỉ cập nhật RAM poller: adapter giữ health nghiệp vụ cũ nên heartbeat/Serving đọc KV vẫn thấy `status=running, last_error=None` dù poller `degraded`; Serving không đọc được RAM riêng của Speed process nên mất chẩn đoán.
+- Sửa tối thiểu: `_membership_skip_result(assignment, now_ts)` cũng gọi `save_health(session, pid, get_health_snapshot(), now_ts)` khi có `view_store` và chưa stop (bọc `try/except`, lỗi ghi health không làm hỏng nhánh skip) ⇒ adapter cập nhật `_business_health` nên **nhịp heartbeat sau gửi bản degraded**; counters/last-cycle/business epoch giữ nguyên vì nhánh skip không tăng gì. Không thêm cơ chế điều phối.
+- Test: ca stub (chạy lượt hợp lệ trước rồi skip) khẳng định `store.health` có bản degraded + lỗi membership với `cycle_count`/`last_cycle_epoch`/`counts` giữ nguyên; thêm ca broker thật dùng đúng cặp `membership`+`view_store` là adapter NATS: sau skip + `_heartbeat_once()`, record KV chuyển từ `running` → `degraded` kèm lỗi membership và counters giữ nguyên. Đỏ→xanh: bỏ phần đồng bộ health ⇒ 2 ca FAILED (stub: không có bản health nào; broker: `assert 'running' == 'degraded'` đúng repro).
+- Sau fix: T07 **8 passed**; nhóm poller/audit/decoupling/acceptance **29 passed, 2 deselected**.
+
 ### T08 — Entry worker và lifecycle nhiều process (B2/B3)
 
 **Đầu vào:** T07; đọc `speed_worker.py`, `scripts/run_speed_layer.py` và launcher.

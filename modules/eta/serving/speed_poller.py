@@ -287,12 +287,23 @@ class SpeedLayerPoller:
         )
         return {"valid": True, "assigned": list(assigned), "is_hf": bool(is_hf)}
 
-    def _membership_skip_result(self, assignment: Dict[str, Any]) -> Dict[str, Any]:
-        """Kết quả skip rõ ràng: không gọi nguồn, không append empty, không tăng cycle/progress."""
+    def _membership_skip_result(self, assignment: Dict[str, Any], now_ts: float) -> Dict[str, Any]:
+        """Kết quả skip rõ ràng: không gọi nguồn, không append empty, không tăng cycle/progress.
+
+        Vẫn đẩy health dùng chung (degraded + lỗi membership) để Serving/heartbeat đọc được trạng thái,
+        nhưng không đụng tiến độ nghiệp vụ: last-cycle/counters/business epoch giữ nguyên.
+        """
         detail = str(assignment.get("error") or "membership_invalid")
         with self._state_lock:
             self._last_error = f"membership: {detail}"
             self._status = "degraded"
+        if self._view_store is not None and not self._stop_event.is_set():
+            try:
+                self._view_store.save_health(
+                    self._writer_session_id, os.getpid(), self.get_health_snapshot(), float(now_ts)
+                )
+            except Exception as exc:  # noqa: BLE001 - lỗi ghi health không được làm hỏng nhánh skip
+                logger.warning("Không ghi được health lượt skip membership: %s", exc)
         return {
             "skipped": True,
             "skip_reason": "membership",
@@ -309,7 +320,7 @@ class SpeedLayerPoller:
         # Gate phân công/membership TRƯỚC mọi nghiệp vụ (kể cả _maybe_sync_incidents).
         assignment = self._membership_assignment()
         if assignment is not None and not assignment["valid"]:
-            return self._membership_skip_result(assignment)
+            return self._membership_skip_result(assignment, now_ts)
         if assignment is None:
             is_hf = True
             route_ids = self._service.get_poller_route_ids()
