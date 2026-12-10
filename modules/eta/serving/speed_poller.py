@@ -47,8 +47,21 @@ CIRCUIT_BREAKER_SEC = 90.0
 CIRCUIT_ERROR_THRESHOLD = 3
 TIMBUS_GAP_WORKERS = 2
 TIMBUS_STAGGER_DELAY_SEC = 0.15
+TIMBUS_STAGGER_ENV = "SPEED_TIMBUS_STAGGER_SEC"
 TERMINAL_NEAR_M = 300.0
 OFF_HOURS_SLEEP_SEC = 30.0
+
+
+def _stagger_from_env(default: float = TIMBUS_STAGGER_DELAY_SEC) -> float:
+    """Env tùy chọn duy nhất cho TimBus: giãn nhịp stagger (không phải quota/concurrency)."""
+    raw = (os.environ.get(TIMBUS_STAGGER_ENV) or "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        logger.warning("%s không hợp lệ (%r), dùng mặc định %.2f", TIMBUS_STAGGER_ENV, raw, default)
+        return default
 
 
 def is_operating_hours(epoch: Optional[float] = None) -> bool:
@@ -70,7 +83,7 @@ class SpeedLayerPoller:
         poll_interval_sec: float = SPEED_POLL_INTERVAL_SEC,
         stale_trigger_sec: float = STALE_TRIGGER_AGE_SEC,
         timbus_workers: int = TIMBUS_GAP_WORKERS,
-        stagger_delay_sec: float = TIMBUS_STAGGER_DELAY_SEC,
+        stagger_delay_sec: Optional[float] = None,
         circuit_breaker_sec: float = CIRCUIT_BREAKER_SEC,
         route_fetcher: Optional[Callable[[int, int], Any]] = None,
         timbus_fetcher: Optional[Callable[..., Tuple[Dict[str, Any], int, int, Optional[str]]]] = None,
@@ -79,12 +92,13 @@ class SpeedLayerPoller:
         now_fn: Optional[Callable[[], float]] = None,
         view_store: Optional[Any] = None,
         writer_session_id: Optional[str] = None,
+        membership: Optional[Any] = None,
     ):
         self._service = service
         self.poll_interval_sec = float(poll_interval_sec)
         self.stale_trigger_sec = float(stale_trigger_sec)
         self.timbus_workers = max(1, int(timbus_workers))
-        self.stagger_delay_sec = max(0.0, float(stagger_delay_sec))
+        self.stagger_delay_sec = max(0.0, float(stagger_delay_sec if stagger_delay_sec is not None else _stagger_from_env()))
         self.circuit_breaker_sec = float(circuit_breaker_sec)
         self._route_fetcher = route_fetcher or (lambda r_id, d: fetch_live_vehicles_for_route(route_id=r_id, direction=d))
         self._timbus_fetcher = timbus_fetcher or TimBusClient.query_central_vehicles_with_status
@@ -93,6 +107,8 @@ class SpeedLayerPoller:
         self._now_fn = now_fn or time.time
         self._view_store = view_store
         self._writer_session_id = writer_session_id or (uuid4().hex if view_store is not None else "")
+        #: Chỉ đặt khi chạy chế độ NATS phân tán; None giữ nguyên đường cục bộ (SQLite/embedded).
+        self._membership = membership
 
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -232,12 +248,18 @@ class SpeedLayerPoller:
 
                 t0 = time.monotonic()
                 try:
-                    self.run_once(now_epoch=now_epoch)
+                    result = self.run_once(now_epoch=now_epoch)
                 except Exception as exc:
                     logger.exception("SpeedLayerPoller cycle failed: %s", exc)
                     with self._state_lock:
                         self._status = "degraded"
                         self._last_error = f"{type(exc).__name__}: {exc}"
+                    result = None
+                if isinstance(result, dict) and result.get("skipped"):
+                    # Membership lỗi/self thiếu: chờ đúng nhánh 5s interruptible,
+                    # không rơi vào nhịp max(1.0, poll_interval - elapsed).
+                    self._stop_event.wait(5.0)
+                    continue
                 elapsed = time.monotonic() - t0
                 wait_sec = max(1.0, self.poll_interval_sec - elapsed)
                 self._stop_event.wait(wait_sec)
@@ -248,12 +270,54 @@ class SpeedLayerPoller:
                     if self._stop_event.is_set():
                         self._status = "stopped"
 
+    def _membership_assignment(self) -> Optional[Dict[str, Any]]:
+        """Frame + phân công cho lượt này; `None` khi poller chạy đường cục bộ (SQLite/embedded)."""
+        membership = self._membership
+        if membership is None:
+            return None
+        try:
+            frame = membership.read_membership_frame()
+        except Exception as exc:  # noqa: BLE001 - đọc membership lỗi = skip cả lượt
+            return {"valid": False, "error": f"{type(exc).__name__}: {exc}"}
+        if not isinstance(frame, dict) or not frame.get("valid"):
+            error = frame.get("error") if isinstance(frame, dict) else None
+            return {"valid": False, "error": error or "membership_invalid"}
+        assigned, is_hf = membership.compute_assignment(
+            frame.get("worker_ids") or (), self._service.get_poller_route_ids()
+        )
+        return {"valid": True, "assigned": list(assigned), "is_hf": bool(is_hf)}
+
+    def _membership_skip_result(self, assignment: Dict[str, Any]) -> Dict[str, Any]:
+        """Kết quả skip rõ ràng: không gọi nguồn, không append empty, không tăng cycle/progress."""
+        detail = str(assignment.get("error") or "membership_invalid")
+        with self._state_lock:
+            self._last_error = f"membership: {detail}"
+            self._status = "degraded"
+        return {
+            "skipped": True,
+            "skip_reason": "membership",
+            "skip_error": detail,
+            "busmap_ok": 0,
+            "busmap_error": 0,
+            "candidates": 0,
+        }
+
     def run_once(self, now_epoch: Optional[float] = None) -> Dict[str, Any]:
         """Chạy 1 chu kỳ đồng bộ Speed Layer (48 tuyến BusMap + TimBus gap-fill)."""
         now_ts = self._now_fn() if now_epoch is None else float(now_epoch)
         t_start = time.monotonic()
-        self._maybe_sync_incidents(now_ts)
-        route_ids = self._service.get_poller_route_ids()
+        # Gate phân công/membership TRƯỚC mọi nghiệp vụ (kể cả _maybe_sync_incidents).
+        assignment = self._membership_assignment()
+        if assignment is not None and not assignment["valid"]:
+            return self._membership_skip_result(assignment)
+        if assignment is None:
+            is_hf = True
+            route_ids = self._service.get_poller_route_ids()
+        else:
+            is_hf = assignment["is_hf"]
+            route_ids = assignment["assigned"]  # freeze cho cả lượt
+        if is_hf:
+            self._maybe_sync_incidents(now_ts)
 
         candidates: List[Tuple[int, int, int, BusVehicleDTO, float, float]] = []
         busmap_ok = 0

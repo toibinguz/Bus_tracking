@@ -418,15 +418,26 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 
 **AC**
 
-- [ ] Assignment/HF được gate trước nguồn; không có chu kỳ nghiệp vụ giả khi KV lỗi.
-- [ ] Skip chờ đúng nhánh5s interruptible, không45s; ngoài giờ không gọi nguồn, heartbeat vẫn5s.
-- [ ] Luật nghiệp vụ/persist-error/stop guard cũ còn nguyên trong mỗi poller.
+- [x] Assignment/HF được gate trước nguồn; không có chu kỳ nghiệp vụ giả khi KV lỗi.
+- [x] Skip chờ đúng nhánh5s interruptible, không45s; ngoài giờ không gọi nguồn, heartbeat vẫn5s.
+- [x] Luật nghiệp vụ/persist-error/stop guard cũ còn nguyên trong mỗi poller.
 
 **DoD**
 
-- [ ] Test dùng callback route_fetcher/timbus/incident/now_fn đang có để kiểm
+- [x] Test dùng callback route_fetcher/timbus/incident/now_fn đang có để kiểm
   source-call count và chờ loop; test không phải đợi thật45s.
-- [ ] Nhóm test poller/audit liên quan đạt; diff không refactor core hoặc thêm shared state.
+- [x] Nhóm test poller/audit liên quan đạt; diff không refactor core hoặc thêm shared state.
+
+**T07 implementation notes (2026-12-10)**
+
+- Files: `modules/eta/serving/speed_poller.py` (tham số `membership`, `_membership_assignment`, `_membership_skip_result`, gate trong `run_once`, nhánh skip 5s trong `_run_loop`, helper env stagger); mới `tests/eta/test_speed_poller_membership.py`.
+- Gate trước nguồn: `run_once` lấy frame + assignment **trước** `_maybe_sync_incidents`; `membership=None` (SQLite/embedded) giữ nguyên đường cũ. Frame invalid/lỗi đọc/self thiếu ⇒ trả `{"skipped": True, "skip_reason": "membership", "skip_error": ...}`: **không** gọi BusMap/TimBus/HF, không append batch, không ghi health, không tăng cycle/`last_cycle_epoch`; đặt `_last_error = "membership: ..."`, status `degraded`, giữ nguyên RAM.
+- Freeze phân công: `route_ids = assignment["assigned"]` (snapshot list cho cả lượt) và cờ `is_hf`; vòng lặp vẫn duyệt hai chiều `(route, 0)/(route, 1)` cùng worker. Chỉ ID nhỏ nhất chạy `_maybe_sync_incidents` theo interval/giờ cũ; worker khác bỏ HF nên GPS không đợi.
+- `_run_loop`: kết quả skip ⇒ `_stop_event.wait(5.0)` rồi `continue`, không rơi vào `max(1.0, poll_interval - elapsed)`; lượt bình thường giữ nhịp cũ; ngoài giờ giữ `OFF_HOURS_SLEEP_SEC = 30s`.
+- Không đổi: stale/cooldown/parked/recent-TimBus/candidate sort/circuit/persist-error/stop guard; TimBus vẫn `TIMBUS_GAP_WORKERS = 2` + `TIMBUS_STAGGER_DELAY_SEC = 0.15`; thêm đúng env tùy chọn `SPEED_TIMBUS_STAGGER_SEC` (chỉ đổi stagger, giá trị sai ⇒ mặc định, tham số truyền tay thắng env). Không thêm global limit/circuit/retry nguồn, không shared state.
+- Kiểm tra: `pytest tests/eta/test_speed_poller_membership.py` ⇒ **7 passed**; nhóm `test_speed_layer_decoupling.py` + `test_speed_serving_audit_fixes.py` + `test_speed_view_acceptance.py` + `test_speed_poller_and_feedback.py` ⇒ **29 passed, 2 deselected**. Test dùng callback `route_fetcher`/`timbus_fetcher`/`incident_fetcher`/`now_fn` để đếm số lần gọi nguồn và một `Event` ghi lại khoảng chờ nên không phải đợi thật 45s.
+- T07 test: frame invalid/lỗi đọc ⇒ 0 lần gọi nguồn, không append/health, cycle không tăng, có chẩn đoán; assignment giới hạn tuyến + chỉ ID nhỏ nhất chạy HF; đường cục bộ (không membership) giữ nguyên toàn bộ tuyến + HF; skip chờ đúng `[5.0]` còn lượt bình thường ≈44.x; ngoài giờ chờ `30.0` và không gọi nguồn; env stagger chỉ đổi stagger (workers vẫn 2). Đỏ→xanh: hoàn nguyên gate + nhánh skip ⇒ 3 ca gating/skip FAILED (nguồn bị gọi, chờ 45s) trong khi 3 ca "giữ đường cũ" vẫn xanh.
+- Chưa nối ở T07: `speed_worker.py`/factory truyền `membership` vào poller (T08).
 
 ### T08 — Entry worker và lifecycle nhiều process (B2/B3)
 
