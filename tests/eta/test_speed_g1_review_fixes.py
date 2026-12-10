@@ -50,11 +50,11 @@ def _record(session, pid, pulse, *, status="running", cycle_epoch=None, counts=N
     }
 
 
-def _inject(view, records, seen=None, absence=None):
+def _inject(view, records, seen=None, baseline=None):
     with view._workers_lock:
         view._workers_ram = records
         view._workers_seen = dict(seen if seen is not None else records)
-        view._workers_absence = dict(absence or {})
+        view._takeover_baseline = dict(baseline) if baseline is not None else None
 
 
 def _local_reader(**overrides):
@@ -77,27 +77,40 @@ def test_health_reflects_degraded_worker_stale_progress_and_takeover():
         health = view.load_health(now)
         assert health["status"] == "degraded" and health["progress_stale"] is True
 
-        # C) Peer vắng sau T, survivor chưa cycle lại -> chưa xác nhận tiếp quản.
-        absent = {"speed-1": now - 20.0}
+        # C) Peer vắng sau T, survivor chưa tăng cycle_count so với mốc chụp -> chưa xác nhận tiếp quản.
+        baseline = {"speed-0": 2}
         _inject(
             view,
-            {"speed-0": _record("s1", 1, now - 1, cycle_epoch=now - 30)},
+            {"speed-0": _record("s1", 1, now - 1, cycle_epoch=now - 30, counts={"busmap_ok": 1})},
             seen={"speed-0": _record("s1", 1, now - 1), "speed-1": _record("s2", 2, now - 40)},
-            absence=absent,
+            baseline=baseline,
         )
         health = view.load_health(now)
         assert health["takeover_pending"] is True and health["status"] == "degraded"
 
-        # Survivor đã cycle sau T -> hết giai đoạn tiếp quản.
+        # Survivor đã tăng cycle_count (2 -> 3) -> hết giai đoạn tiếp quản, không phụ thuộc đồng hồ.
+        survivor = _record("s1", 1, now - 1, cycle_epoch=now - 5)
+        survivor["business_health"]["cycle_count"] = 3
         _inject(
             view,
-            {"speed-0": _record("s1", 1, now - 1, cycle_epoch=now - 5)},
-            seen={"speed-0": _record("s1", 1, now - 1), "speed-1": _record("s2", 2, now - 40)},
-            absence=absent,
+            {"speed-0": survivor},
+            seen={"speed-0": survivor, "speed-1": _record("s2", 2, now - 40)},
+            baseline=baseline,
         )
         health = view.load_health(now)
         assert health["takeover_pending"] is False and health["status"] == "running"
         assert health["workers"]["speed-1"]["live"] is False, "peer hết TTL chỉ còn chẩn đoán"
+
+        # Ngoài giờ: takeover đang chờ không được giữ degraded suốt đêm.
+        night = datetime(2026, 11, 19, 2, 15, tzinfo=TZ_HANOI).timestamp()
+        _inject(
+            view,
+            {"speed-0": _record("s1", 1, night - 1, cycle_epoch=night - 400)},
+            seen={"speed-0": _record("s1", 1, night - 1), "speed-1": _record("s2", 2, night - 500)},
+            baseline=baseline,
+        )
+        health = view.load_health(night)
+        assert health["status"] == "off_hours" and health["takeover_pending"] is True
     finally:
         view.close()
 
@@ -227,7 +240,9 @@ def test_drain_stops_at_initial_target_even_if_producer_keeps_appending():
         def _append_every_round(*args, **kwargs):
             rounds.append(args[0])
             result = original_fetch(*args, **kwargs)
-            _publish(writer, session, [time.time() - 1], start_index=len(rounds) + 10)
+            # Append >= page_size mỗi vòng để live head luôn đi trước reader: nếu drain còn phụ thuộc
+            # _reader_exhausted của head thì nó sẽ chạy tới hết budget thay vì dừng ở target ban đầu.
+            _publish(writer, session, [time.time() - 1, time.time() - 1], start_index=len(rounds) * 10)
             return result
 
         reader.fetch_batches_since = _append_every_round

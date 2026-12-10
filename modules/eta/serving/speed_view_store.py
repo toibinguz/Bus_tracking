@@ -587,8 +587,11 @@ class SpeedViewSyncer:
                     # Chốt target ở lần đọc metadata đầu tiên; không đuổi theo producer mới.
                     target = int(getattr(self._store, "_reader_target_seq", 0) or 0)
                 after_cursor = int(getattr(self._service, "_speed_view_last_seq", 0) or 0)
-                if after_cursor >= target and getattr(self._store, "_reader_exhausted", False):
-                    break  # complete theo target ban đầu + cursor an toàn đã xử lý
+                metadata_ok = bool(getattr(self._store, "_reader_metadata_ok", True))
+                if after_cursor >= target and (target > 0 or metadata_ok):
+                    # Complete theo target ban đầu + cursor an toàn đã xử lý; target 0 chỉ tính khi
+                    # metadata đọc thành công (metadata lỗi không được coi là kho rỗng).
+                    break
                 if after_cursor == before_cursor:
                     logger.warning("Bootstrap drain không tiến (incomplete, background thử lại).")
                     break

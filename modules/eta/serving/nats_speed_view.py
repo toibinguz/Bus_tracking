@@ -371,7 +371,8 @@ class NatsSpeedView:
         self._workers_lock = threading.Lock()
         self._workers_ram: Dict[str, Any] = {}
         self._workers_seen: Dict[str, Any] = {}
-        self._workers_absence: Dict[str, float] = {}
+        self._takeover_baseline: Optional[Dict[str, int]] = None
+        self._reader_metadata_ok: bool = False
         self._workers_backend_error: Optional[str] = None
         self._workers_epoch: Optional[float] = None
         # --- Heartbeat / membership (vai trò worker). Một lock cục bộ cho record của writer.
@@ -1011,9 +1012,11 @@ class NatsSpeedView:
             info = self._transport.submit(self._stream_info_op, timeout=limit)
         except Exception as exc:  # noqa: BLE001 - metadata lỗi không được giả thành kho rỗng
             logger.warning("Không đọc được metadata %s (giữ cursor): %s", self.config.gps_stream, exc)
+            self._reader_metadata_ok = False
             self._reader_exhausted = False
             return [], int(last_seq), known_session_id, known_db_id, False
 
+        self._reader_metadata_ok = True
         db_id = self._generation_id(info)
         target = int(info.state.last_seq)
         self._reader_target_seq = target
@@ -1171,10 +1174,17 @@ class NatsSpeedView:
             self._workers_epoch = now
             for key, record in records.items():
                 self._workers_seen[key] = record
-                self._workers_absence.pop(key, None)  # worker trở lại -> hết vắng
-            for key in list(self._workers_seen):
-                if key not in records:
-                    self._workers_absence.setdefault(key, now)  # bắt đầu vắng từ now
+            lost = [key for key in self._workers_seen if key not in records]
+            if lost:
+                if self._takeover_baseline is None:
+                    # Mốc so sánh KHÔNG dùng đồng hồ giữa host: chụp cycle_count của worker còn sống,
+                    # hết giai đoạn tiếp quản khi có worker sống tăng cycle_count so với mốc này.
+                    self._takeover_baseline = {
+                        wid: int((rec.get("business_health") or {}).get("cycle_count") or 0)
+                        for wid, rec in records.items()
+                    }
+            else:
+                self._takeover_baseline = None
 
     def load_health(
         self,
@@ -1193,7 +1203,7 @@ class NatsSpeedView:
         with self._workers_lock:
             records = copy.deepcopy(self._workers_ram)
             seen = copy.deepcopy(self._workers_seen)
-            absence = dict(self._workers_absence)
+            baseline = dict(self._takeover_baseline) if self._takeover_baseline is not None else None
             backend_error = self._workers_backend_error
         incidents_error = self.incidents_backend_error
         with self._incidents_lock:
@@ -1284,9 +1294,10 @@ class NatsSpeedView:
                 "error": incidents_error,
             }
 
-        newest_cycle = max(known_cycles) if known_cycles else None
-        takeover_pending = bool(live_ids) and any(
-            newest_cycle is None or newest_cycle <= lost_epoch for lost_epoch in absence.values()
+        # Tiếp quản: peer vừa vắng thì phải có worker sống TĂNG cycle_count so với mốc chụp lúc phát
+        # hiện vắng (không so wall-clock giữa host, tránh lệch đồng hồ LAN).
+        takeover_pending = bool(live_ids) and baseline is not None and not any(
+            workers_detail[wid]["cycle_count"] > int(baseline.get(wid, 0)) for wid in live_ids
         )
         business_age = (
             round(max(0.0, now - float(min(known_cycles))), 1) if known_cycles else None
@@ -1302,10 +1313,12 @@ class NatsSpeedView:
             base["status"] = "degraded"  # lỗi operation/quorum phản ánh ngay, không chờ stale 120s
         elif worker_degraded:
             base["status"] = "degraded"  # worker tự báo degraded (membership lỗi) dù pulse còn mới
+        elif not base["operating_hours"]:
+            # Ngoài giờ: backend khỏe + còn worker sống là off_hours; giai đoạn tiếp quản không được
+            # giữ degraded suốt đêm vì survivor vốn không chạy cycle mới ngoài giờ.
+            base["status"] = "off_hours"
         elif takeover_pending:
             base["status"] = "degraded"  # peer vừa vắng, survivor chưa chứng minh đã thu phần tiếp quản
-        elif not base["operating_hours"]:
-            base["status"] = "off_hours"  # backend khỏe + còn worker sống
         elif any(value is None for value in last_cycle_candidates):
             base["status"] = "starting"  # chưa có cycle thì chưa coi là thu khỏe
         elif business_stale:

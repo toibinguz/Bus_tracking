@@ -91,6 +91,12 @@ def run_worker(
             pass
         if worker_thread is None or not worker_thread.is_alive():
             store.close()
+        elif membership is not None:
+            # Thoát hữu hạn: worker thread còn kẹt ở HTTP/TimBus (ThreadPoolExecutor non-daemon)
+            # không được giữ interpreter chờ atexit; mọi tài nguyên sở hữu đã đóng/ghi health ở trên.
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(0)
     return 0
 
 
