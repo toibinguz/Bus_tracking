@@ -1,31 +1,35 @@
 # SATA-Speed R4 — kế hoạch triển khai và giao việc DeepSeek
 
-Ngày: 2026-12-09, Asia/Saigon. **Kiến trúc đã chốt, chưa triển khai runtime.** Baseline đã đọc: `f10baa13`. Nguồn thiết kế duy nhất: [architect — speed-layer-sata.md](speed-layer-sata.md). Tài liệu này chỉ phân rã cùng thiết kế thành việc nhỏ, không bổ sung topology/cơ chế điều phối.
+Ngày lập: 2026-12-09; cập nhật cách giao nhóm: 2026-12-10, Asia/Saigon. **Kiến trúc đã chốt; T01–T07 đã được review trong phạm vi từng bước, T08–T14 còn lại.** Mốc code sau review T07: `425ce2ba`; baseline core ban đầu: `f10baa13`. Nguồn thiết kế duy nhất: [architect — speed-layer-sata.md](speed-layer-sata.md). Giao theo nhóm chỉ đổi cách tổ chức công việc, giữ nguyên thiết kế và AC/DoD; chưa phải kết luận đã đạt SATA đa máy.
 
 ## 1. Cách giao từng nhiệm vụ
 
-Gửi **prompt chung bên dưới + toàn bộ mục Txx tương ứng**; yêu cầu DeepSeek đọc hai file này từ repo. Giao tuần tự T01→T14, một phần mỗi lượt. Các phần nhỏ không đồng nghĩa phải tạo branch/commit/spec/test file riêng cho mỗi phần.
+Gửi **prompt chung + prompt nhóm tương ứng bên dưới**; DeepSeek đọc hai file này và các mục T thuộc nhóm. Phần còn lại giao theo ba nhóm G1→G3; trong nhóm làm tuần tự, không dừng xin chuyển bước sau mỗi T. Sau mỗi nhóm bàn giao để review trước khi giao nhóm tiếp theo. Các phần nhỏ không đồng nghĩa phải tạo branch/commit/spec/test file riêng cho mỗi phần.
 
 AC là hành vi phải đạt; DoD là bằng chứng đủ đóng phần đó. Tái dùng helper/test hiện có, gộp các tình huống liên quan; không viết một test cho mỗi câu. Chỉ chạy lại nhóm rộng khi thay đổi hoặc lỗi mới khiến cần thiết.
 
 ```text
-Bạn chỉ triển khai nhiệm vụ Txx được giao trong kế hoạch này.
+Bạn chỉ triển khai nhiệm vụ Txx hoặc nhóm Gx được giao trong kế hoạch này.
 
 Trước khi sửa:
-1. Đọc AGENTS.md, architect speed-layer-sata.md và mục Txx.
+1. Đọc AGENTS.md, architect speed-layer-sata.md và mọi mục T thuộc phạm vi giao.
 2. Xem git status/diff để giữ nguyên thay đổi của người khác. Đọc đúng code
    liên quan; baseline f10baa13 là mốc đối chiếu, không phải lệnh reset về đó.
 3. Nêu ngắn gọn các file dự định sửa và kiểm tra sẽ dùng.
 
 Thực hiện:
-4. Làm lần lượt các bước trong prompt Txx. Chỉ sửa phạm vi cần thiết.
+4. Làm lần lượt các bước trong từng T. Chỉ sửa phạm vi cần thiết; giữ AC/DoD
+   và evidence riêng từng T dù bàn giao chung một nhóm.
 5. Giữ nguyên luật gap-fill/cooldown/timestamp/incident/model/features/ETA.
    Circuit/sort cục bộ mỗi worker đã chốt; không quay lại điều phối chung.
 6. Tận dụng test/fixture sẵn có. Nguồn công cộng không dùng làm load test.
    Broker integration phải có NATS thật; thiếu Docker/host thì ghi chưa chạy.
 7. Giữ SQLite/disabled/embedded hoạt động theo hợp đồng cũ. Không refactor
-   module ngoài scope, tạo framework mới, tự commit/push hoặc triển khai LAN
-   đang dùng khi chưa có chỉ dẫn chạy ở môi trường đó.
+   module ngoài scope, tạo framework mới hoặc triển khai LAN đang dùng khi
+   chưa có chỉ dẫn chạy ở môi trường đó. Tuân quyền commit/push đã được cấp
+   rõ ràng trong phiên; giao theo nhóm không tự cấp thêm quyền. Nếu chưa có
+   quyền thì giữ working tree và báo cáo cuối nhóm, không dừng giữa nhóm để
+   hỏi commit. Commit không phải điều kiện kỹ thuật để sang T tiếp theo.
 
 Nếu gặp điều kiện dừng ở mục 9 architect: dừng phần phụ thuộc, báo bằng chứng
 và đề xuất nhỏ nhất. Không tự sửa thiết kế/nới AC/xóa dữ liệu/skip poison.
@@ -33,7 +37,11 @@ và đề xuất nhỏ nhất. Không tự sửa thiết kế/nới AC/xóa dữ
 Kết thúc:
 8. Báo file đã đổi, AC/DoD đạt/chưa đạt, lệnh và kết quả kiểm tra, việc còn mở.
    Phân biệt mock, broker thật, container một máy và LAN thật.
-9. Dừng ở nhiệm vụ được giao, không tự làm Txx tiếp theo.
+9. Trong nhóm: sau kiểm tra tập trung đạt, tiếp tục T kế tiếp không cần hỏi.
+   Nếu một phần kiểm chứng phụ thuộc T sau trong cùng nhóm, ghi pending,
+   hoàn thiện T sau rồi quay lại khép phần đó trước bàn giao; không tick sớm.
+   Lỗi thuộc phạm vi thì sửa và kiểm lại. Đến cuối phạm vi được giao thì dừng,
+   không tự làm nhóm kế tiếp. Chỉ dừng sớm theo điều kiện dừng architect.
 ```
 
 ### Trình tự và phạm vi B1–B4
@@ -45,11 +53,142 @@ Kết thúc:
 | B3 — Interface Serving | T09–T10 | Bootstrap, health RAM, app wiring; core Serving giữ nghĩa. |
 | B4 — Chứng minh SATA | T11–T14 | Cross-process, Docker, LAN, thử lỗi/đo và evidence. |
 
-Tất cả nhiệm vụ hiện **chưa triển khai/chưa nghiệm thu**. T01–T10 phải có kiểm tra tập trung ngay khi code được thêm; T11 không thay cho các kiểm tra này.
+T01–T07 đã review code và evidence theo phạm vi từng bước; không đồng nghĩa đã nghiệm thu toàn hệ thống. T08–T14 chưa triển khai ở mốc `425ce2ba`. Kiểm tra tập trung phải chạy khi code được thêm; T11 và số PASS toàn nhóm không thay cho bằng chứng từng T.
+
+### Giao phần còn lại theo ba nhóm
+
+| Nhóm | Làm liên tục theo thứ tự | Điểm bàn giao |
+|---|---|---|
+| G1 — Nối worker và Serving | T08 → T09 → T10 | Worker NATS thực sự dùng membership; Serving bootstrap/tail và health qua backend, đường SQLite giữ đúng. |
+| G2 — Kiểm chứng process và demo | T11 → T12 | Hai worker/hai reader được kiểm chứng, image/Compose demo chạy và thử lỗi container. |
+| G3 — LAN và nghiệm thu SATA | T13 → T14 | Config đa máy cụ thể, đo các budget và kết luận riêng từng SATA theo môi trường thật sự đã thử. |
+
+G1 gom các phần liên quan chặt đến wiring/lifecycle. G2 dùng runtime đã review để kiểm chứng và đóng gói. G3 giữ riêng phần phụ thuộc máy/quyền mạng và số liệu nghiệm thu. Không đổi thứ tự nghiệp vụ hay thêm service. Chỉ bắt đầu nhóm sau khi review nhóm trước đã khép các lỗi chặn phần phụ thuộc.
+
+### Prompt G1 — T08, T09, T10
+
+```text
+Thực hiện liên tục T08 → T09 → T10 theo các mục chi tiết bên dưới.
+Mốc đã review T01–T07 là 425ce2ba; không reset các thay đổi mới hơn của user.
+
+1. Đọc worker/factory, poller, adapter, syncer, sync_from_speed_view và app.
+   Liệt kê nơi tạo/start/stop/close cùng owner của mỗi thread và connection.
+2. T08: nối backend/membership đúng vai trò. Giữ CLI SQLite --db-path/--view-db
+   và thứ tự ưu tiên đường dẫn hiện có. NATS dùng đúng credential riêng của
+   mỗi worker và full SPEED_WORKER_IDS; cùng session cho GPS/health/heartbeat.
+   Không tải model/web ở worker. Kiểm shutdown kể cả in-flight/join timeout:
+   chặn heartbeat mới, giữ callback guard, không close store còn đang dùng.
+   SQLite vẫn ghi health stopped cuối như cũ; chỉ NATS chặn put sau stop.
+3. T09: drain nhiều page trong start(), cố định target và min_epoch/thời gian
+   bootstrap; giữ budget30s kể cả connect/refresh. Phân biệt kho mới rỗng,
+   rỗng do retention, lọc hết page, poison, metadata lỗi và timeout.
+   _reader_exhausted/_reader_scanned_seq mô tả phần broker đã đọc, không tự
+   chứng minh phần đó đã apply: xem cursor và batch_error trước khi complete.
+   Không reset target theo mỗi page hoặc dùng replayed==0 làm EOF.
+4. T10: nối app external; giữ embedded/disabled/SQLite. Serving tự refresh
+   worker metadata từ kho, không đọc frame RAM của process Speed hoặc yêu
+   cầu Serving cấu hình worker ID. Dùng credential reader thật để kiểm cả
+   đường khám phá/đọc KV. Nếu cần chỉnh ACL thì chỉ thêm API đọc/quản consumer
+   cần thiết; không dùng provision credential hay cấp quyền ghi business data.
+5. Health/incident trên HTTP chỉ đọc bản sao RAM. Backend/quorum lỗi phải
+   phản ánh sau timeout; pulse/diagnostic không làm mới business progress.
+   Giữ business_epoch sau hai lượt skip; tổng hợp không bỏ mất incident do
+   worker không nhận HF có count=0. Ngoài giờ không gọi nguồn nghiệp vụ,
+   vẫn có heartbeat; off_hours không che mất backend/mọi worker.
+6. Kiểm từng T ngay khi làm. Sau T10, quay lại khép các ca T09 cần health/app
+   wiring và chạy smoke worker→kho→Serving cùng các hồi quy liên quan.
+   Đây chỉ là smoke wiring, chưa thay T11 hoặc nghiệm thu SATA.
+7. Bàn giao riêng kết quả T08/T09/T10 theo mẫu báo cáo. Không tự sang T11.
+```
+
+### Prompt G2 — T11, T12
+
+```text
+Sau khi G1 đã được review, thực hiện liên tục T11 → T12.
+
+1. T11: dùng fixture và broker thật, hai worker process và hai reader độc lập.
+   Chứng minh cả hai worker làm pipeline; mỗi reader nhận đủ ACKed data trong
+   retention. So cùng ordered log với SQLite, không so hai lần gọi nguồn thật.
+2. Kill/rejoin từng worker; đối chiếu chính tuyến bị mất có quan sát Speed
+   mới từ survivor và HF được tiếp quản. Kiểm source time, partial page,
+   poison/incident độc lập, skip/backend error và off_hours bằng các test có
+   sẵn. Không lấy Serving live fetch/HTTP200 thay cho data Speed mới.
+3. T12: đóng gói runtime vừa kiểm chứng. Dùng Dockerfile.dockerignore riêng,
+   giữ ignore/HDFS gốc; cùng image/artifact, secrets ngoài repo. Kiểm dependency
+   và native module trong Linux container, không sửa thuật toán để né lỗi build.
+   App/broker cùng bridge; không dùng Docker-only DNS từ host native.
+4. Chạy build/start/restart trên volume có sẵn; thử stop từng nhóm container
+   mô phỏng A/B/C và rejoin, Serving giữ cấu hình. Không tự down -v/purge kho
+   đang dùng; chỉ dọn volume nếu đã xác định là fixture test riêng được phép dọn.
+5. Kiểm end-to-end trong image cuối; giữ kết quả T11 process và T12 container
+   riêng, không gọi mô phỏng container là tắt host thật.
+6. Bàn giao T11/T12, các lệnh deploy/rollback có thể chạy lại và giới hạn bằng
+   chứng. Không tự sang T13, không thêm benchmark/chaos framework.
+```
+
+### Prompt G3 — T13, T14
+
+```text
+Sau khi G2 đã được review, thực hiện T13 → T14 trong điều kiện môi trường có sẵn.
+
+1. T13: hoàn thiện inventory/config per-host A/B/C và Serving/observer D.
+   Cùng image/artifact, explicit routes đủ peer, client_advertise/cluster
+   advertise dùng LAN, seeds đủ3; publish/firewall4222/6222 đúng thiết kế.
+   Không tự thay đổi firewall hoặc triển khai máy chưa được cấp quyền.
+2. T14: công bố trước profile1N, fixture/version/phần cứng và cách đo. Giữ
+   cycle<=45s, sync P95<=10s, storage recovery<=30s, affected-route data mới
+   tới Serving<=150s; HF takeover đo riêng theo nhịp120s. Ít nhất3 lượt cho
+   phép đo chính, dùng clock so sánh được. Không tự nới budget khi FAIL.
+3. Khi đủ host/quyền, thử mất A/B/C thật từng lần, gồm cả Speed và storage
+   khi cùng host. Reader quan sát còn sống; không sửa/restart Serving để cứu
+   phép thử, không dùng history cũ/live fallback làm bằng chứng phục hồi Speed.
+4. Nếu thiếu host/quyền: hoàn thiện config/lệnh có thể review và làm các phép
+   đo Docker độc lập còn làm được; chỉ treo phần LAN/thử host phụ thuộc đầu vào.
+   Ghi đúng phần chưa chạy, không đánh dấu T13/T14/SATA đa máy hoàn tất.
+5. Bàn giao riêng T13/T14 và từng SATA: PASS/FAIL/chưa chạy + môi trường,
+   số đo, log và giới hạn. Lỗi cần đổi core/thiết kế/budget thì dừng phần đó
+   để review; không thêm công cụ điều phối hoặc đo nguồn công cộng bằng tải lớn.
+```
+
+### Mức review giữ riêng cho từng T
+
+| T | Code/contract cần soi | Bằng chứng tối thiểu để review, giữ nguyên AC/DoD chi tiết |
+|---|---|---|
+| T08 | Entry/factory, session, signal/stop, quyền sở hữu transport và thread; đường CLI SQLite. | Hai process thật + broker, session GPS/health khớp, stop khi fetch còn bay, không heartbeat mới sau stop; SQLite stopped/F02/codex2/DoD-1. |
+| T09 | Cursor apply/scan, target cố định, generation, buffer và deadline; incident khi GPS lỗi. | Multi-page đủ180/300s; kho rỗng mới/retention/filter; poison giữ prefix; metadata/fetch lỗi không complete; producer append không kéo target; hồi phục nền sau deadline. |
+| T10 | App lifecycle, reader tự đọc kho, HTTP RAM-only, schema/health tiến độ và source time. | Reader credential thật; chặn network tại hai load method trên HTTP; quorum lỗi dù TCP còn; skip giữ business epoch; worker vắng/nhận đủ tuyến/off_hours; DoD-3/4/5/6 và ETA đầu tuyến. |
+| T11 | Data từ producer tới từng consumer và Serving, phần nào là fixture/live, giới hạn retention. | Hai worker/hai reader, input→ACK→apply đối chiếu được; mới sau kill/rejoin đúng tuyến; HF/CAS/poison; cùng log không lệch SQLite/ETA liên quan. |
+| T12 | Image, ignore riêng, dependency/artifact/secret, bridge/DNS/bind/volume và startup retry. | Build/run image cuối, restart không reset generation, stop nhóm A/B/C có Speed mới sau lỗi; HDFS/SQLite không đổi; lệnh deploy và rollback. |
+| T13 | Seed/advertise/route/volume theo host, truy cập LAN thực tế, quyền reader/worker. | Config per-host có thể review; kết nối từ từng host tới seeds/peers, B/C startup khi A vắng. Chưa có host thì phần runtime LAN vẫn mở. |
+| T14 | Tính hợp lệ phép đo, nguồn timestamp, dataset/profile và phạm vi kết luận. | Số liệu45/10/30/150s và HF, ít nhất3 lượt chính; phân biệt Docker/host thật; dữ liệu Speed mới sau lỗi, bảo toàn ACKed data còn retention, bảng SATA và giới hạn. |
+
+Reviewer vẫn đọc code/diff và test từng T, tái hiện độc lập các tình huống rủi ro hoặc lỗi đã nêu; không chỉ xác nhận tổng số PASS. Khi có sửa, kiểm tra lại đúng lỗi và đường liên quan; chỉ mở rộng hồi quy khi rủi ro thay đổi. Không bắt chạy lặp toàn bộ suite sau mỗi dòng sửa.
+
+### Mẫu bàn giao cuối nhóm
+
+```text
+Nhóm Gx; base commit và HEAD/working tree hiện tại; phạm vi chưa làm.
+Mỗi T trong nhóm:
+- File/hàm đã đổi và mục đích; interface/core giữ nguyên thế nào.
+- Từng AC/DoD: đạt/chưa đạt/pending, gắn test/log/lệnh cụ thể.
+- Test: command, môi trường, passed/failed/skipped/deselected + lý do.
+- Ca âm tính: input/lỗi tiêm, hành vi kỳ vọng, quan sát thực; dữ liệu/epoch/
+  cursor/counters trước và sau nếu liên quan. Lỗi đã sửa có bằng chứng đỏ→xanh.
+- Bằng chứng broker/process/container/LAN tách riêng; không lấy mock thay broker.
+Toàn nhóm:
+- Smoke integration và hồi quy cần thiết; lỗi baseline có đối chiếu rõ.
+- Lệnh tái hiện, fixture/artifact/version, đường dẫn evidence đã che secret.
+- Commit theo quyền đã có hoặc danh sách file chưa commit; không hỏi commit
+  như điều kiện tiếp tục giữa các T.
+- Việc còn mở và phần phụ thuộc input; không tự đánh dấu toàn nhóm đạt khi
+  AC bắt buộc còn thiếu hoặc phép kiểm nền chưa có kết quả.
+```
+
+Các lỗi launcher Windows đã ghi ở T02 không phải lý do tự viết lại launcher trong nhóm này. Nếu loại khỏi lượt kiểm, báo rõ hai ca deselected và bằng chứng baseline; lỗi mới hoặc kết quả quét nền thất bại vẫn phải phân loại theo code đã đổi, không mặc định bỏ qua vì "không sửa adapter".
 
 ### Các file mới dự kiến
 
-Đây là vị trí triển khai dự kiến, không phải file đã có. Có thể gộp helper nhỏ vào file liên quan, không tạo module chỉ để chứa một hàm.
+Đây là các vị trí đã dùng hoặc dự kiến; kiểm tra code hiện tại trước khi tạo/sửa, không ghi đè phần T01–T07 đã review. Có thể gộp helper nhỏ vào file liên quan, không tạo module chỉ để chứa một hàm.
 
 | Vị trí | Mục đích |
 |---|---|
@@ -478,13 +617,24 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 
 **AC**
 
-- [ ] Hai process cùng thu với session riêng, không load model/web; đường SQLite cũ còn dùng được.
-- [ ] Với NATS, stop chặn heartbeat/final-health put mới; tác vụ đã gửi kết thúc/chờ hữu hạn, không heartbeat vô hạn, thread trùng hoặc close sớm.
+- [x] Hai process cùng thu với session riêng, không load model/web; đường SQLite cũ còn dùng được.
+- [x] Với NATS, stop chặn heartbeat/final-health put mới; tác vụ đã gửi kết thúc/chờ hữu hạn, không heartbeat vô hạn, thread trùng hoặc close sớm.
 
 **DoD**
 
-- [ ] Smoke process thật với broker, kiểm thread/lifecycle và DoD-1/F02/codex2.
-- [ ] Ghi lệnh worker NATS/SQLite và env cần thiết vào phần vận hành cuối file này.
+- [x] Smoke process thật với broker, kiểm thread/lifecycle và DoD-1/F02/codex2.
+- [x] Ghi lệnh worker NATS/SQLite và env cần thiết vào phần vận hành cuối file này.
+
+**T08 implementation notes (2026-12-10)**
+
+- Files: `modules/eta/serving/speed_worker.py` (helper `create_worker_speed_view`, `run_worker` nhận `writer_session_id`, shutdown theo backend); mới `tests/eta/test_speed_nats_worker_entry.py`; mục 4.1 ghi lệnh worker.
+- Chọn backend theo vai trò: `sqlite` giữ **nguyên** CLI `--view-db`/`--db-path` và thứ tự ưu tiên (CLI thắng `SPEED_VIEW_DB_PATH`, rồi tới thư mục Serving DB); `nats` dùng factory T02 `create_speed_view(role="writer")` và **adapter vừa là store vừa là `membership`** truyền vào poller. Worker không import FastAPI/Uvicorn và tạo service `load_model=False` (DoD-1 vẫn đạt).
+- Cùng một session cho GPS/health/heartbeat: `run_worker` tạo session và truyền `writer_session_id` vào poller; poller dùng session đó cho `append_*` và `save_health`, adapter lấy lại đúng session khi ghi record heartbeat.
+- Shutdown: NATS gọi `store.begin_shutdown()` **trước** `poller.stop()` nên heartbeat và final-health put bị chặn (không gia hạn TTL 20s) dù poller join hết timeout; SQLite giữ nguyên đường cũ (ghi health cuối trong `finally:`). Vẫn giữ tham chiếu poller thread và chỉ `close()` khi thread đã thoát; mọi network wait hữu hạn.
+- Kiểm tra:
+  - `pytest tests/eta/test_speed_nats_worker_entry.py` (broker thật) ⇒ **3 passed**: hai worker process NATS với credential/ID riêng, hai session khác nhau, record KV có `business_health`, một tín hiệu dừng cả hai và cả hai thoát mã 0; sau stop `status != "stopped"` (final-health put bị chặn) và **không** còn nhịp heartbeat nào (pulse đứng yên qua 6s > nhịp 5s). Unit: `sqlite` giữ ưu tiên CLI/env; `nats` trả adapter làm cả store+membership với role/worker_id/worker_ids đúng.
+  - Hồi quy nhóm poller/audit/decoupling/acceptance (**gồm DoD-1, DoD-7 SQLite two-process, F02, codex2**) ⇒ **37 test: 36 passed, 1 skipped** (ca skip là test broker-gated của T07 khi shell không đặt `SPEED_NATS_URLS`), 2 deselected (launcher).
+- Chưa làm ở T08: smoke wiring worker→kho→Serving và các ca T09 cần health/app (làm sau T10 theo Prompt G1 bước 6); kiểm chứng hai worker chia tuyến theo dữ liệu mới thuộc T11.
 
 ### T09 — Drain bootstrap và các ca rỗng/filter/poison (B3)
 
@@ -741,6 +891,26 @@ Phần này là **khung cần điền ở T08/T12/T13/T14**, chưa phải lệnh
 5. Stop/restart một worker hoặc nhóm host theo ca đã chọn; giữ Serving/reader observer sống.
 6. Rejoin không purge/reset kho; kiểm chia lại tuyến và generation ổn định.
 7. Rollback code/image/config có giữ volume và artifact tương thích; nếu cần thao tác mất dữ liệu thì dừng hỏi. SQLite local là chế độ riêng, không tự copy/migrate log từ NATS để che rollback.
+
+**Lệnh worker (T08 — đã kiểm bằng smoke process thật):**
+
+```text
+# SQLite (giữ nguyên CLI/đường dẫn cũ)
+.venv\Scripts\python.exe scripts/run_speed_layer.py --db-path <serving.db> --view-db <speed_view.db> --interval 45
+# hoặc run_speed_layer.ps1 (đặt SERVING_DB_PATH/SPEED_VIEW_DB_PATH rồi gọi cùng tham số);
+# --view-db (CLI) thắng SPEED_VIEW_DB_PATH, không có CLI thì theo env rồi tới thư mục Serving DB.
+
+# NATS: mỗi worker một process, credential riêng, cùng danh sách ID đầy đủ
+#   bắt buộc: SPEED_VIEW_BACKEND=nats
+#             SPEED_NATS_URLS=<seed1,seed2,seed3>
+#             SPEED_NATS_USER/SPEED_NATS_PASSWORD  (user của đúng worker: worker0_user / worker1_user)
+#             SPEED_WORKER_ID=speed-0            (process còn lại: speed-1)
+#             SPEED_WORKER_IDS=speed-0,speed-1   (bắt buộc, phải chứa SPEED_WORKER_ID; thiếu -> lỗi cấu hình)
+#   tùy chọn: SPEED_TIMBUS_STAGGER_SEC (mặc định 0.15)
+.venv\Scripts\python.exe scripts/run_speed_layer.py --interval 45
+# stop: một tín hiệu Ctrl+C/SIGTERM/SIGBREAK cho mỗi process; NATS chặn heartbeat/final-health put
+#       nên record worker hết TTL 20s phía broker, không gia hạn sau khi dừng.
+```
 
 ### 4.2. Bảng kết quả cần điền
 

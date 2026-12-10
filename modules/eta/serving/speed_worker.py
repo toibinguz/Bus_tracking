@@ -6,23 +6,50 @@ from pathlib import Path
 import signal
 import sys
 import threading
-from typing import Optional
+from typing import Any, Optional, Tuple
+from uuid import uuid4
 
 from modules.eta.serving.serving_service import BusMapServingService
 from modules.eta.serving.speed_poller import SPEED_POLL_INTERVAL_SEC, SpeedLayerPoller
+from modules.eta.serving.speed_view_backend import create_speed_view, resolve_speed_view_backend
 from modules.eta.serving.speed_view_store import SpeedViewStore, default_speed_view_db_path
+
+
+def create_worker_speed_view(
+    db_path: Optional[str], view_db_path: Optional[str]
+) -> Tuple[Any, Optional[Any], Optional[Path]]:
+    """Tạo store writer theo `SPEED_VIEW_BACKEND`; trả `(store, membership, view_db)`.
+
+    - `sqlite` (mặc định): giữ nguyên CLI `--view-db`/`--db-path` và thứ tự ưu tiên đường dẫn hiện có.
+    - `nats`: dùng factory T02 cho vai trò writer; adapter vừa là store vừa là nguồn membership.
+    """
+    if resolve_speed_view_backend() == "sqlite":
+        resolved = (
+            Path(view_db_path).expanduser().resolve() if view_db_path else default_speed_view_db_path(db_path)
+        )
+        return SpeedViewStore(resolved, read_only=False), None, resolved
+
+    store = create_speed_view(role="writer", serving_db_path=db_path)
+    return store, store, None
 
 
 def run_worker(
     db_path: Optional[str] = None,
     view_db_path: Optional[str] = None,
     poll_interval_sec: float = SPEED_POLL_INTERVAL_SEC,
+    writer_session_id: Optional[str] = None,
 ) -> int:
-    """Khởi chạy vòng lặp Speed Layer độc lập ghi xuống `speed_view.db` cho đến khi nhận SIGINT/SIGTERM."""
-    resolved_view_db = Path(view_db_path).expanduser().resolve() if view_db_path else default_speed_view_db_path(db_path)
-    store = SpeedViewStore(resolved_view_db, read_only=False)
+    """Khởi chạy vòng lặp Speed Layer độc lập cho tới khi nhận SIGINT/SIGTERM."""
+    store, membership, resolved_view_db = create_worker_speed_view(db_path, view_db_path)
+    session = writer_session_id or uuid4().hex
     service = BusMapServingService(db_path=db_path, load_model=False)
-    poller = SpeedLayerPoller(service, poll_interval_sec=poll_interval_sec, view_store=store)
+    poller = SpeedLayerPoller(
+        service,
+        poll_interval_sec=poll_interval_sec,
+        view_store=store,
+        writer_session_id=session,
+        membership=membership,
+    )
 
     stop_event = threading.Event()
 
@@ -35,10 +62,15 @@ def run_worker(
     if hasattr(signal, "SIGBREAK"):
         signal.signal(signal.SIGBREAK, _request_stop)
 
-    print(
-        f"[SpeedWorker] View DB: {resolved_view_db} | routes={len(service.get_poller_route_ids())}",
-        flush=True,
-    )
+    route_count = len(service.get_poller_route_ids())
+    if resolved_view_db is not None:
+        print(f"[SpeedWorker] View DB: {resolved_view_db} | routes={route_count}", flush=True)
+    else:
+        print(
+            f"[SpeedWorker] Backend={resolve_speed_view_backend()} "
+            f"worker={os.environ.get('SPEED_WORKER_ID')} routes={route_count}",
+            flush=True,
+        )
     poller.start()
     try:
         while not stop_event.is_set():
@@ -47,9 +79,12 @@ def run_worker(
         stop_event.set()
     finally:
         worker_thread = poller._thread
+        if membership is not None:
+            # NATS: chặn heartbeat/final-health put mới trước khi ghi health cuối (không gia hạn TTL 20s).
+            store.begin_shutdown()
         poller.stop(timeout=0.5)
         try:
-            store.save_health(poller._writer_session_id, os.getpid(), poller.get_health_snapshot(), poller._now_fn())
+            store.save_health(session, os.getpid(), poller.get_health_snapshot(), poller._now_fn())
         except Exception:
             pass
         if worker_thread is None or not worker_thread.is_alive():
