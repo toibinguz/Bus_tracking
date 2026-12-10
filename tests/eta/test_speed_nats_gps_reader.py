@@ -4,7 +4,11 @@ Record của mỗi lượt chạy mang session riêng (`RUN_TAG`) để test kh�
 trong stream từ lần chạy trước.
 """
 
+from datetime import datetime, timezone
+from types import SimpleNamespace
 from uuid import uuid4
+
+import pytest
 
 from modules.eta.serving.nats_speed_view import NatsSpeedView, NatsSpeedViewConfig
 from tests.eta._nats_speed_helpers import (
@@ -230,6 +234,71 @@ def test_generation_stable_across_writer_sessions_and_reset_on_other_generation(
     finally:
         writer_a.close()
         writer_b.close()
+        reader.close()
+
+
+@requires_broker
+def test_empty_stream_after_retention_advances_cursor_and_marks_exhausted(monkeypatch):
+    """Retention xoá hết message nhưng NATS giữ sequence: messages=0, first_seq=11, last_seq=10.
+
+    Metadata được giả lập vì stream đã provision có max_age 3600s (không thể chờ hết hạn trong test
+    và không được purge/delete dữ liệu dùng chung).
+    """
+    reader = make_reader()
+    fetch_calls = []
+
+    async def fake_info(_client):
+        return SimpleNamespace(
+            created=datetime(2026, 12, 10, 4, 0, 0, tzinfo=timezone.utc),
+            state=SimpleNamespace(messages=0, first_seq=11, last_seq=10),
+        )
+
+    async def fake_fetch(*_args, **_kwargs):
+        fetch_calls.append(1)
+        raise AssertionError("không được fetch khi metadata đã chứng minh hết record tới target")
+
+    try:
+        assert reader.wait_ready(timeout=8.0) is True
+        monkeypatch.setattr(reader, "_stream_info_op", fake_info)
+        monkeypatch.setattr(reader, "_fetch_page_op", fake_fetch)
+
+        db_id, session = None, None
+        for _ in range(3):  # tái hiện 3 lượt liên tiếp như báo lỗi
+            batches, cursor, session, db_id, reset = reader.fetch_batches_since(0, session, 0.0, db_id)
+            assert batches == []
+            assert cursor == 10, "cursor phải tiến tới target theo metadata"
+            assert reset is False
+            assert reader._reader_exhausted is True
+            assert reader._reader_target_seq == 10
+        assert fetch_calls == [], "không được fetch/timeout lặp lại khi kho rỗng"
+    finally:
+        reader.close()
+
+
+@requires_broker
+def test_fetch_error_keeps_incomplete_even_when_stream_has_records(monkeypatch):
+    reader = make_reader()
+
+    async def fake_info(_client):
+        return SimpleNamespace(
+            created=datetime(2026, 12, 10, 4, 0, 0, tzinfo=timezone.utc),
+            state=SimpleNamespace(messages=5, first_seq=1, last_seq=99),
+        )
+
+    async def failing_fetch(*_args, **_kwargs):
+        raise TimeoutError("fetch timeout giả lập")
+
+    try:
+        assert reader.wait_ready(timeout=8.0) is True
+        monkeypatch.setattr(reader, "_stream_info_op", fake_info)
+        monkeypatch.setattr(reader, "_fetch_page_op", failing_fetch)
+
+        batches, cursor, session, db_id, reset = reader.fetch_batches_since(0, None, 0.0)
+        assert batches == []
+        assert cursor == 0, "fetch lỗi không được tiến cursor"
+        assert reset is False
+        assert reader._reader_exhausted is False, "timeout không phải bằng chứng hết dữ liệu"
+    finally:
         reader.close()
 
 

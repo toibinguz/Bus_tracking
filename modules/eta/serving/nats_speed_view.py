@@ -631,8 +631,13 @@ class NatsSpeedView:
         if effective_last_seq > 0:
             self._pending = [entry for entry in self._pending if entry[0] > effective_last_seq]
 
+        # Retention xoá hết message nhưng NATS giữ sequence (messages=0, last_seq>0).
+        # Khi metadata chứng minh không còn record nào tới target thì không fetch nữa.
+        stream_empty = int(info.state.messages) == 0
+        no_records_to_target = stream_empty or effective_last_seq >= target
+
         fetch_error = False
-        if not self._pending and target > effective_last_seq:
+        if not self._pending and not no_records_to_target:
             restart = self._consumer_stale
             try:
                 raw_page = self._transport.submit(
@@ -660,6 +665,11 @@ class NatsSpeedView:
             if item.get("decode_error") is None and float(item["observed_epoch"]) < float(min_epoch):
                 continue  # hợp lệ nhưng quá cũ: bỏ khỏi page, vẫn tính là đã scan
             batches.append(item)
+
+        if not self._pending and no_records_to_target:
+            # Broker đã chứng minh hết phần log tới target: tiến cursor an toàn tới target.
+            new_last_seq = max(new_last_seq, target)
+            self._reader_scanned_seq = max(self._reader_scanned_seq, target)
 
         current_session = known_session_id
         if self._pending:
