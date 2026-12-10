@@ -1,0 +1,430 @@
+"""Adapter NATS JetStream cho hợp đồng Speed View (dùng khi `SPEED_VIEW_BACKEND=nats`).
+
+T02 dựng phần transport: một event loop nền do adapter sở hữu, một kết nối JetStream
+sống lâu, và wrapper đồng bộ có deadline hữu hạn. Chữ ký/payload các method giữ nguyên
+như `SpeedViewStore`; phần thân dữ liệu (GPS/incident/heartbeat/reader) hoàn thiện ở T03–T06,
+nên ở đây chúng chủ động báo chưa cài đặt thay vì trả thành công giả.
+
+Module này chỉ phụ thuộc stdlib + `nats-py` tùy chọn (không import `speed_view_store`)
+để đường NATS không kéo theo toàn bộ stack Serving.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from concurrent.futures import TimeoutError as FutureTimeoutError
+from dataclasses import dataclass
+import logging
+import os
+import threading
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
+
+try:  # dependency tùy chọn; chỉ cần khi SPEED_VIEW_BACKEND=nats
+    import nats
+except Exception as _nats_exc:  # pragma: no cover - nhánh thiếu dependency
+    nats = None
+    _NATS_IMPORT_ERROR: Optional[BaseException] = _nats_exc
+else:
+    _NATS_IMPORT_ERROR = None
+
+logger = logging.getLogger(__name__)
+
+ROLE_WRITER = "writer"
+ROLE_READER = "reader"
+VALID_ROLES = (ROLE_WRITER, ROLE_READER)
+
+#: Khớp mặc định của `SpeedViewStore` mà không import store ở đây.
+DEFAULT_SPEED_VIEW_TTL_SEC = 3600.0
+DEFAULT_HEALTH_STALE_SEC = 120.0
+
+SPEED_NATS_URLS_ENV = "SPEED_NATS_URLS"
+SPEED_NATS_USER_ENV = "SPEED_NATS_USER"
+SPEED_NATS_PASSWORD_ENV = "SPEED_NATS_PASSWORD"
+SPEED_WORKER_ID_ENV = "SPEED_WORKER_ID"
+SPEED_WORKER_IDS_ENV = "SPEED_WORKER_IDS"
+
+DEFAULT_NATS_URLS = "nats://nats-a:4222,nats://nats-b:4222,nats://nats-c:4222"
+
+#: Biên an toàn cho lớp đồng bộ ngoài `asyncio.wait_for`.
+_SUBMIT_MARGIN_SEC = 0.5
+
+
+class NatsSpeedViewError(RuntimeError):
+    """Lỗi cấu hình/transport NATS với nguyên nhân rõ ràng (không fallback âm thầm)."""
+
+
+@dataclass(frozen=True)
+class NatsSpeedViewConfig:
+    """Cấu hình adapter; seed/auth/timeout đọc từ env theo architect mục 3.1."""
+
+    urls: Tuple[str, ...]
+    role: str = ROLE_READER
+    user: Optional[str] = None
+    password: Optional[str] = None
+    worker_id: Optional[str] = None
+    worker_ids: Tuple[str, ...] = ()
+    dial_timeout_sec: float = 2.0
+    reconnect_wait_sec: float = 1.0
+    op_timeout_sec: float = 2.0
+    gps_stream: str = "SPEED_GPS"
+    incidents_bucket: str = "SPEED_INCIDENTS"
+    workers_bucket: str = "SPEED_WORKERS"
+
+    @classmethod
+    def from_env(
+        cls,
+        *,
+        role: str,
+        environ: Optional[Mapping[str, str]] = None,
+    ) -> "NatsSpeedViewConfig":
+        env = os.environ if environ is None else environ
+        if role not in VALID_ROLES:
+            raise NatsSpeedViewError(f"role không hợp lệ: {role!r} (chỉ hỗ trợ {VALID_ROLES})")
+
+        raw_urls = (env.get(SPEED_NATS_URLS_ENV) or DEFAULT_NATS_URLS).strip()
+        urls = tuple(u.strip() for u in raw_urls.split(",") if u.strip())
+        if not urls:
+            raise NatsSpeedViewError(f"{SPEED_NATS_URLS_ENV} rỗng: cần ít nhất một seed")
+
+        worker_id = (env.get(SPEED_WORKER_ID_ENV) or "").strip() or None
+        raw_ids = (env.get(SPEED_WORKER_IDS_ENV) or "").strip()
+        worker_ids = tuple(i.strip() for i in raw_ids.split(",") if i.strip())
+        if role == ROLE_WRITER:
+            if worker_id is None:
+                raise NatsSpeedViewError(f"Vai trò {ROLE_WRITER} cần {SPEED_WORKER_ID_ENV}")
+            if not worker_ids:
+                worker_ids = (worker_id,)
+
+        return cls(
+            urls=urls,
+            role=role,
+            user=(env.get(SPEED_NATS_USER_ENV) or "").strip() or None,
+            password=(env.get(SPEED_NATS_PASSWORD_ENV) or "").strip() or None,
+            worker_id=worker_id,
+            worker_ids=worker_ids,
+        )
+
+
+class _NatsTransport:
+    """Sở hữu một event loop nền + một kết nối NATS sống lâu; bọc gọi async thành sync có hạn."""
+
+    def __init__(self, config: NatsSpeedViewConfig) -> None:
+        if nats is None:
+            raise NatsSpeedViewError(
+                "Thiếu dependency tùy chọn 'nats-py'. Cài bằng: "
+                "pip install -r requirements-speed-nats.txt"
+            ) from _NATS_IMPORT_ERROR
+        self._config = config
+        self._loop = asyncio.new_event_loop()
+        self._nc: Optional[Any] = None
+        self._connect_task: Optional[asyncio.Task] = None
+        self._connected = threading.Event()
+        self._closed = False
+        self._close_lock = threading.Lock()
+        self._last_error: Optional[BaseException] = None
+        self._thread = threading.Thread(
+            target=self._run_loop, name="NatsSpeedViewLoop", daemon=True
+        )
+        self._thread.start()
+
+    # ----------------------------------------------------------- loop-thread side
+    async def _on_error(self, exc: BaseException) -> None:
+        """Bắt lỗi server/client mà `nats-py` báo qua `error_cb` để giữ nguyên nhân thật."""
+        self._last_error = exc
+
+    async def _on_disconnected(self) -> None:
+        self._connected.clear()
+
+    async def _on_reconnected(self) -> None:
+        self._connected.set()
+
+    async def _on_closed(self) -> None:
+        self._connected.clear()
+
+    def _connect_kwargs(self) -> Dict[str, Any]:
+        cfg = self._config
+        kwargs: Dict[str, Any] = {
+            "servers": list(cfg.urls),
+            "name": f"speed-view-{cfg.role}",
+            "connect_timeout": float(cfg.dial_timeout_sec),
+            "allow_reconnect": True,
+            "max_reconnect_attempts": -1,
+            "reconnect_time_wait": float(cfg.reconnect_wait_sec),
+            "error_cb": self._on_error,
+            "disconnected_cb": self._on_disconnected,
+            "reconnected_cb": self._on_reconnected,
+            "closed_cb": self._on_closed,
+        }
+        if cfg.user:
+            kwargs["user"] = cfg.user
+        if cfg.password:
+            kwargs["password"] = cfg.password
+        return kwargs
+
+    async def _connect_forever(self) -> None:
+        while not self._closed:
+            try:
+                client = await nats.connect(**self._connect_kwargs())
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - báo nguyên nhân, thử lại nền
+                self._last_error = exc
+                logger.warning(
+                    "Kết nối NATS thất bại (%s), thử lại sau %.1fs: %s",
+                    ", ".join(self._config.urls),
+                    self._config.reconnect_wait_sec,
+                    exc,
+                )
+                try:
+                    await asyncio.sleep(float(self._config.reconnect_wait_sec))
+                except asyncio.CancelledError:
+                    raise
+                continue
+            self._nc = client
+            self._last_error = None
+            self._connected.set()
+            url = client.connected_url.geturl() if client.connected_url else "?"
+            logger.info("Đã kết nối NATS: %s", url)
+            return
+
+    async def _shutdown(self) -> None:
+        if self._connect_task is not None and not self._connect_task.done():
+            self._connect_task.cancel()
+            try:
+                await self._connect_task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+        client, self._nc = self._nc, None
+        if client is not None:
+            try:
+                await client.close()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Đóng kết nối NATS gặp lỗi: %s", exc)
+
+    def _run_loop(self) -> None:
+        asyncio.set_event_loop(self._loop)
+        try:
+            self._connect_task = self._loop.create_task(self._connect_forever())
+            self._loop.run_forever()
+        finally:
+            pending = [t for t in asyncio.all_tasks(self._loop) if not t.done()]
+            for task in pending:
+                task.cancel()
+            if pending:
+                try:
+                    self._loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+                except Exception:  # noqa: BLE001
+                    pass
+            self._loop.close()
+
+    # ----------------------------------------------------------- caller side
+    def wait_ready(self, timeout: Optional[float] = None) -> bool:
+        """Chờ kết nối sẵn sàng; luôn trả về trạng thái hiện tại tại thời điểm gọi."""
+        if self.is_ready():
+            return True
+        if timeout is None:
+            timeout = float(self._config.dial_timeout_sec) * max(1, len(self._config.urls))
+        self._connected.wait(timeout=timeout)
+        return self.is_ready()
+
+    def is_ready(self) -> bool:
+        if self._closed:
+            return False
+        client = self._nc
+        if client is None:
+            return False
+        try:
+            return bool(client.is_connected)
+        except Exception:  # noqa: BLE001
+            return self._connected.is_set()
+
+    @property
+    def last_error(self) -> Optional[BaseException]:
+        """Nguyên nhân gần nhất từ `nats-py` (`error_cb`) hoặc từ lần dial lỗi; None nếu sạch."""
+        return self._last_error
+
+    def _error_detail(self) -> str:
+        err = self._last_error
+        if err is None:
+            return ""
+        text = str(err).strip()
+        return f": {type(err).__name__}: {text}" if text else f": {type(err).__name__}"
+
+    def submit(
+        self,
+        factory: Callable[[Any], Awaitable[Any]],
+        *,
+        timeout: Optional[float] = None,
+    ) -> Any:
+        """Chạy `factory(client)` trên loop nền và chờ hữu hạn; hết hạn thì hủy, không xếp hàng."""
+        if self._closed:
+            raise NatsSpeedViewError("NatsSpeedView đã đóng, không nhận thao tác mới")
+        limit = float(self._config.op_timeout_sec if timeout is None else timeout)
+
+        async def _runner() -> Any:
+            client = self._nc
+            if client is None:
+                raise NatsSpeedViewError(
+                    f"Chưa kết nối được cụm NATS ({', '.join(self._config.urls)}){self._error_detail()}"
+                )
+            return await asyncio.wait_for(factory(client), timeout=limit)
+
+        future = asyncio.run_coroutine_threadsafe(_runner(), self._loop)
+        try:
+            return future.result(timeout=limit + _SUBMIT_MARGIN_SEC)
+        except FutureTimeoutError as exc:
+            future.cancel()
+            raise NatsSpeedViewError(
+                f"Thao tác broker vượt deadline {limit:g}s{self._error_detail()}"
+            ) from exc
+
+    async def _shutdown_then_stop(self) -> None:
+        """Dọn tài nguyên trước, chỉ dừng loop sau khi cleanup hoàn tất."""
+        try:
+            await self._shutdown()
+        finally:
+            self._connected.clear()
+            # Hẹn stop qua call_soon để callback hoàn tất Future của run_coroutine_threadsafe
+            # chạy trước khi loop dừng (stop() trực tiếp sẽ khiến caller chờ hết timeout).
+            self._loop.call_soon(self._loop.stop)
+
+    def close(self, timeout: float = 5.0) -> None:
+        """Idempotent; an toàn khi gọi từ thread thường lẫn từ chính loop thread."""
+        with self._close_lock:
+            if self._closed:
+                return
+            self._closed = True
+        if threading.current_thread() is self._thread:
+            # Đang ở loop thread: chờ đồng bộ sẽ tự khóa loop nên chỉ hẹn cleanup rồi trả về.
+            self._loop.create_task(self._shutdown_then_stop())
+            return
+        try:
+            asyncio.run_coroutine_threadsafe(self._shutdown_then_stop(), self._loop).result(timeout=timeout)
+        except Exception as exc:  # noqa: BLE001 - loop vẫn tự dọn rồi tự dừng
+            logger.warning(
+                "Shutdown NATS transport chưa xong trong %.1fs (loop vẫn tự dọn): %s", timeout, exc
+            )
+        self._thread.join(timeout=timeout)
+
+
+class NatsSpeedView:
+    """Bản NATS của hợp đồng `SpeedViewStore`; T02 chỉ hiện thực vòng đời/transport."""
+
+    def __init__(self, config: NatsSpeedViewConfig) -> None:
+        self.config = config
+        self._transport = _NatsTransport(config)
+
+    # ----------------------------------------------------------- lifecycle
+    def wait_ready(self, timeout: Optional[float] = None) -> bool:
+        """Chờ kết nối sẵn sàng trong hạn cho trước (dùng cho startup/smoke)."""
+        return self._transport.wait_ready(timeout=timeout)
+
+    def is_ready(self) -> bool:
+        """True khi transport đã kết nối và chưa đóng."""
+        return self._transport.is_ready()
+
+    @property
+    def last_error(self) -> Optional[BaseException]:
+        """Nguyên nhân lỗi backend gần nhất (dial/`-ERR` từ broker); None nếu sạch."""
+        return self._transport.last_error
+
+    def verify_stores(self) -> Dict[str, Any]:
+        """Chỉ đọc metadata ba kho đã provision (không tạo/xóa/sửa).
+
+        Dùng cho smoke/khởi động: lỗi ACL/cấu hình/thiếu kho được báo kèm nguyên nhân.
+        """
+        stream_names = {
+            self.config.gps_stream: self.config.gps_stream,
+            self.config.incidents_bucket: f"KV_{self.config.incidents_bucket}",
+            self.config.workers_bucket: f"KV_{self.config.workers_bucket}",
+        }
+
+        async def _op(client: Any) -> Dict[str, Any]:
+            js = client.jetstream(timeout=self.config.op_timeout_sec)
+            summary: Dict[str, Any] = {}
+            for bucket, stream in stream_names.items():
+                try:
+                    info = await js.stream_info(stream)
+                except Exception as exc:  # noqa: BLE001 - báo rõ kho nào/nguyên nhân nào
+                    raise NatsSpeedViewError(
+                        f"Kho {stream} chưa được provision hoặc không đọc được: "
+                        f"{type(exc).__name__}: {exc}"
+                    ) from exc
+                cluster = info.cluster
+                summary[bucket] = {
+                    "stream": stream,
+                    "storage": getattr(info.config.storage, "value", info.config.storage),
+                    "num_replicas": info.config.num_replicas,
+                    "leader": cluster.leader if cluster else None,
+                    "messages": info.state.messages,
+                }
+            return summary
+
+        return self._transport.submit(_op)
+
+    def close(self) -> None:
+        """Idempotent: ngừng task/loop và thread do adapter sở hữu."""
+        self._transport.close()
+
+    # ----------------------------------------------------------- writes (Speed worker)
+    def append_busmap_batch(
+        self,
+        writer_session_id: str,
+        route_id: int,
+        dir_int: int,
+        observed_epoch: float,
+        vehicles: Iterable[Any],
+        created_at: Optional[float] = None,
+    ) -> int:
+        raise NotImplementedError("NatsSpeedView.append_busmap_batch được cài ở T03")
+
+    def append_timbus_hit(
+        self,
+        writer_session_id: str,
+        route_id: int,
+        dir_int: int,
+        bm_v: Any,
+        tb_rec: Any,
+        now_epoch: float,
+    ) -> int:
+        raise NotImplementedError("NatsSpeedView.append_timbus_hit được cài ở T03")
+
+    def save_incidents(self, payload: dict, updated_epoch: float) -> bool:
+        raise NotImplementedError("NatsSpeedView.save_incidents được cài ở T05")
+
+    def save_health(
+        self,
+        writer_session_id: str,
+        pid: int,
+        snapshot: Dict[str, Any],
+        heartbeat_epoch: float,
+    ) -> None:
+        raise NotImplementedError("NatsSpeedView.save_health được cài ở T06")
+
+    def prune_expired(
+        self,
+        now_epoch: float,
+        ttl_sec: float = DEFAULT_SPEED_VIEW_TTL_SEC,
+    ) -> int:
+        """NATS/JetStream quản lý TTL/retention ở broker nên adapter không prune cục bộ."""
+        return 0
+
+    # ----------------------------------------------------------- reads (Serving)
+    def fetch_batches_since(
+        self,
+        last_seq: int,
+        known_session_id: Optional[str],
+        min_epoch: float,
+        known_db_id: Optional[str] = None,
+    ) -> Tuple[List[Dict[str, Any]], int, Optional[str], Optional[str], bool]:
+        raise NotImplementedError("NatsSpeedView.fetch_batches_since được cài ở T04")
+
+    def load_incidents(self) -> Optional[Tuple[dict, float]]:
+        raise NotImplementedError("NatsSpeedView.load_incidents được cài ở T05")
+
+    def load_health(
+        self,
+        now_epoch: float,
+        stale_after_sec: float = DEFAULT_HEALTH_STALE_SEC,
+    ) -> Dict[str, Any]:
+        raise NotImplementedError("NatsSpeedView.load_health được cài ở T06")

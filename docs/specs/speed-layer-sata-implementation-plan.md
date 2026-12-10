@@ -149,14 +149,40 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 
 **AC**
 
-- [ ] Sync API giữ hình dạng cũ; mất broker không treo lời gọi vô hạn.
-- [ ] SQLite/disabled dùng được khi chưa cài nats-py; NATS lỗi báo đúng nguyên nhân, không tạo kho khác.
-- [ ] Connect/reconnect/close không rò thread/task hoặc secret.
+- [x] Sync API giữ hình dạng cũ; mất broker không treo lời gọi vô hạn.
+- [x] SQLite/disabled dùng được khi chưa cài nats-py; NATS lỗi báo đúng nguyên nhân, không tạo kho khác.
+- [x] Connect/reconnect/close không rò thread/task hoặc secret.
 
 **DoD**
 
-- [ ] Có smoke adapter với broker thật và kiểm tra backend selection/missing optional dependency.
-- [ ] Ghi version client/server đã dùng; chưa quảng bá các method dữ liệu chưa hoàn thành như đã chạy đủ.
+- [x] Có smoke adapter với broker thật và kiểm tra backend selection/missing optional dependency.
+- [x] Ghi version client/server đã dùng; chưa quảng bá các method dữ liệu chưa hoàn thành như đã chạy đủ.
+
+**T02 implementation notes (2026-12-10)**
+
+- Files (mới): `modules/eta/serving/nats_speed_view.py`, `modules/eta/serving/speed_view_backend.py`, `tests/eta/test_speed_nats_backend.py`. Không sửa `app.py`/`speed_worker.py`/core (đúng phạm vi T02: chưa nối app/worker sang NATS).
+- Transport: một thread sở hữu event loop riêng (`NatsSpeedViewLoop`) giữ **một** kết nối `nats.connect` sống lâu (không `asyncio.run`/connection mới mỗi method, core vẫn đồng bộ). `submit()` chạy coroutine qua `run_coroutine_threadsafe` + `asyncio.wait_for(op_timeout_sec)` + `.result(timeout=limit+0.5s)`; hết hạn thì `future.cancel()` nên lời gọi kết thúc chờ, không xếp hàng vô hạn. `close()` idempotent: hủy task sở hữu, đóng client, `loop.stop()`, join thread (không join chính loop thread).
+- Timeouts: dial mỗi seed ≤2s (`connect_timeout`), reconnect nền 1s (`reconnect_time_wait`, `allow_reconnect=True`, `max_reconnect_attempts=-1`), thao tác broker ≤2s (`op_timeout_sec`).
+- Config: `SPEED_VIEW_BACKEND` mặc định `sqlite`; giá trị lạ ⇒ `ValueError`. `nats` ⇒ `NatsSpeedView`; seeds `SPEED_NATS_URLS`, auth `SPEED_NATS_USER`/`SPEED_NATS_PASSWORD` (từ env/secret, không nhúng URL/log/repo); vai trò `writer` cần `SPEED_WORKER_ID` (+ `SPEED_WORKER_IDS` tùy chọn), `reader` không cần. Import `nats-py` trễ nên đường SQLite/disabled không cần nó.
+- Phạm vi dữ liệu: các method giữ **đúng chữ ký** `SpeedViewStore` nhưng chủ động `NotImplementedError` kèm task sở hữu (append=T03, fetch=T04, incidents=T05, health=T06) — không quảng bá là đã chạy. `prune_expired` là no-op thật (TTL do broker). `verify_stores()` chỉ **đọc** metadata ba kho đã provision; không create/purge/delete/recreate và không fallback SQLite.
+- Ghi chú `nats-py`: với `max_reconnect_attempts=-1`, `connect()` không ném lỗi khi dial/auth sai mà tự retry nội bộ; nguyên nhân được giữ qua `error_cb` (`last_error`) và đưa vào thông điệp lỗi của `submit()`.
+- Version dùng: Python 3.14.2, pytest 9.1.1, `nats-py==2.17.0`, `nats:2.11.0-alpine` (Docker Engine 29.9.2, Compose v5.6.1).
+- Kết quả kiểm tra:
+  - `pytest tests/eta/test_speed_nats_backend.py` với cụm 3 node thật (seeds loopback tạm thời): **9 passed** (chọn backend sqlite/nats, role, backend lạ, thiếu `nats-py`, shape sync API, seed chết fail-fast không rò thread, connect/close thật, `verify_stores` R=3, sai credential báo nguyên nhân). Không có broker: **6 passed, 3 skipped** (nhóm broker tự skip).
+  - Smoke trong mạng Docker (python:3.12-slim + nats-py 2.17.0, seed `nats://nats-a|b|c:4222`): reader/writer kết nối; `verify_stores()` trả `SPEED_GPS`/`KV_SPEED_INCIDENTS`/`KV_SPEED_WORKERS` R=3; sai mật khẩu ⇒ `last_error` = `Error: nats: 'Authorization Violation'` và lỗi ném ra mang đúng nguyên nhân; thread trở về baseline sau `close()`.
+  - Failover: seed đơn `nats://nats-a:4222`, dừng `nats-a` ~16s ⇒ 399/399 mẫu `is_ready()` True, `connected_url_after` = `nats://nats-b:4222`, `verify_stores()` sau sự cố vẫn OK (không treo, không rò thread).
+  - Hồi quy `test_speed_layer_decoupling.py`, `test_speed_serving_audit_fixes.py`, `test_speed_view_acceptance.py`, `test_speed_poller_and_feedback.py`: **29 passed, 2 failed**. Hai failure là `test_launcher_exits_cleanly_after_one_ctrl_c[run_demo.ps1|run_speed_layer.ps1]` (launcher PowerShell không thoát trong 15s), tái hiện y hệt khi tạm cất file T02 ⇒ lỗi môi trường sẵn có, không do T02.
+- Chưa chứng minh ở T02 (để task sau): reconnect kèm thao tác đọc/ghi thật (T04/T11); trên Windows qua port-proxy của Docker Desktop, sai mật khẩu chỉ hiện `TimeoutError` rỗng thay vì `-ERR` (trong mạng Docker hiện đúng nguyên nhân).
+
+**T02 lifecycle fixes sau review (2026-12-10)**
+
+- Lỗi 1 — `close()` gọi từ chính loop thread: đường cũ chờ đồng bộ `.result()` ngay trên loop thread nên tự khóa loop tới hết timeout, rồi `loop.stop()` trước khi `_shutdown()` chạy ⇒ client NATS không được đóng. Sửa: tách `_shutdown_then_stop()` (dọn tài nguyên xong mới `loop.stop()`); nếu gọi từ loop thread thì `close()` chỉ `create_task(...)` rồi trả về ngay, còn gọi từ thread khác thì chờ hữu hạn rồi join thread. Không còn nhánh dừng loop khi cleanup chưa chạy.
+- Lỗi 2 — `wait_ready()` trả trạng thái cũ: event `_connected` chỉ được set, không bao giờ clear, nên sau `close()` thì `is_ready()==False` nhưng `wait_ready(0)==True`. Sửa: nối `disconnected_cb`/`reconnected_cb`/`closed_cb` của `nats-py` để clear/set event theo vòng đời, và `wait_ready()` kiểm tra `is_ready()` trước khi chờ lẫn tại thời điểm trả về.
+- Test mới (3): `test_connect_kwargs_wire_lifecycle_callbacks`, `test_wait_ready_reflects_current_state_after_close`, `test_close_from_loop_thread_still_closes_client` (ca cuối gọi `close()` từ chính loop thread qua `loop.call_soon_threadsafe`).
+- Bằng chứng đỏ→xanh: tạm hoàn nguyên hai fix ⇒ cả 3 ca mới FAILED (`wait_ready(0)` trả `True` sau `close()`; `client.is_closed` vẫn `False`; thiếu `disconnected_cb`); khôi phục fix ⇒ `pytest tests/eta/test_speed_nats_backend.py` với cụm thật **12 passed**, không broker **7 passed, 5 skipped**.
+- Chạy lại failover sau thay đổi lifecycle (seed đơn `nats://nats-a:4222`, dừng `nats-a` ~16s): vẫn 399/399 mẫu ready, `connected_url_after = nats://nats-b:4222`, `verify_stores()` OK.
+- Lỗi 3 — thứ tự dừng loop làm caller chờ hết timeout: `_shutdown_then_stop` gọi `loop.stop()` trực tiếp nên callback hoàn tất Future của `run_coroutine_threadsafe` chưa kịp chạy; client đã đóng nhưng `close()` từ thread thường vẫn chờ đủ `timeout` và phát cảnh báo giả (`Shutdown NATS transport chưa xong...`). Sửa tối thiểu: `self._loop.call_soon(self._loop.stop)`.
+- Test mới `test_close_from_caller_thread_returns_before_timeout` (đo thời gian `close()` và chặn cảnh báo giả qua `caplog`). Đỏ→xanh: hoàn nguyên `stop()` trực tiếp ⇒ FAILED với `close() chờ hết timeout (5.005s)` + đúng cảnh báo giả; khôi phục ⇒ PASS. Phụ chú: hết chờ timeout giả cũng rút nhóm test broker từ ~43s xuống ~13s.
 
 ### T03 — GPS writer và PubAck (B1)
 
