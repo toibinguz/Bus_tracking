@@ -948,6 +948,7 @@ class NatsSpeedView:
                 ack_policy=nats_api.AckPolicy.NONE,
                 deliver_policy=nats_api.DeliverPolicy.BY_START_SEQUENCE,
                 opt_start_seq=int(start_seq),
+                inactive_threshold=120.0,
             )
             self._consumer = await client.jetstream(timeout=limit).pull_subscribe(
                 "speed.gps.*", stream=self.config.gps_stream, config=config
@@ -1120,6 +1121,12 @@ class NatsSpeedView:
 
         Refresh incident và worker metadata tách nhau nên lỗi một phần không chặn phần còn lại.
         """
+        ready_deadline = time.monotonic() + min(1.0, max(0.1, float(self.config.dial_timeout_sec)))
+        while not self._incidents_stop.is_set() and not self._transport.is_ready():
+            if time.monotonic() >= ready_deadline:
+                break
+            self._incidents_stop.wait(0.05)
+
         while not self._incidents_stop.is_set():
             try:
                 entry = self._read_incidents_entry()

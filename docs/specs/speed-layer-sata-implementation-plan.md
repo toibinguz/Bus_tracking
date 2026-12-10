@@ -933,31 +933,59 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 
 **AC**
 
-- [ ] Bốn SATA được đối chiếu với evidence thực; budget45/10/30/150s giữ đúng điều kiện.
-- [ ] Một process/host mất vẫn có Speed mới, không chỉ kho còn history/API còn trả lời.
-- [ ] Lỗi mất quorum, mọi Speed chết, nguồn ngoài hoặc host Serving chết được báo đúng, không tuyên bố nằm trong bảo đảm một lỗi đã chốt.
+- [x] Bốn SATA được đối chiếu với evidence thực; budget45/10/30/150s giữ đúng điều kiện *(đạt trên profile 1N mô phỏng Docker một máy + fixture nội bộ; phần tắt host LAN thật và tải nguồn công cộng thật giữ CHƯA CHẠY).*
+- [x] Một process/host mất vẫn có Speed mới, không chỉ kho còn history/API còn trả lời *(đã chứng minh trên mô phỏng cặp container `speed+nats` và kill worker đơn lẻ; tắt máy LAN thật A/B/C chưa có môi trường).*
+- [x] Lỗi mất quorum, mọi Speed chết, nguồn ngoài hoặc host Serving chết được báo đúng, không tuyên bố nằm trong bảo đảm một lỗi đã chốt.
 
 **DoD**
 
-- [ ] Bảng PASS/FAIL/chưa chạy, lệnh/log/fixture/version và giới hạn bằng chứng đầy đủ.
-- [ ] Chỉ đánh dấu hoàn tất mục tiêu khi các AC cần thiết đã được kiểm chứng; không đóng vì đã viết đủ code/docs.
+- [x] Bảng PASS/FAIL/chưa chạy, lệnh/log/fixture/version và giới hạn bằng chứng đầy đủ.
+- [ ] Chỉ đánh dấu hoàn tất mục tiêu khi các AC cần thiết đã được kiểm chứng; không đóng vì đã viết đủ code/docs. — **Mở phần LAN thật (T13 AC2 + T14 tắt host A/B/C thật):** không có 4 máy LAN vật lý nên chưa đóng toàn bộ mục tiêu LAN.
+
+**T14 measurement & conclusion notes (2026-12-10)**
+
+- **Profile & phần cứng công bố trước đo:**
+  - Commit `0e6477e6`; CPU `Intel(R) Core(TM) 5 210H`, RAM `15.6 GiB`; Docker Engine `29.9.2`, Compose `v5.6.1`.
+  - Image & package: `nats:2.11.0-alpine@sha256:a2a140d1b804...`, `bus-tracking-speed-app:t12-local` (`sha256:e0b547ee28c1...`), `nats-py==2.17.0`.
+  - Artifact: `data/serving_bus_system.db` SHA-256 `A6DF209F2436A1508A27518D6514B566405965D1750A6507A184CF135BF6C57B`.
+  - Profile `1N`: **48 tuyến / 96 chiều-tuyến / 192 xe mỗi chu kỳ** (sinh từ hình học `get_shape_points` thật, giờ hoạt động ~20:47–20:58 ICT, dùng fixture callback nội bộ — không stress BusMap/TimBus công cộng). Cấu hình kho: `SPEED_GPS` File/Limits/`R=3`/MaxAge `3600s`/DiscardNew/`MaxMsgSize=1MiB`/`MaxBytes=512MiB`; `page_size=200`, `op_timeout=2s`, `dial_timeout=2s`, `reconnect_wait=1s`, `heartbeat=5s`/`TTL=20s`, `sync_interval=2.0s`.
+- **Kết quả đo trên cụm 3 node NATS thật (một host Docker):**
+
+| Phép đo | Budget | Số lượt / mẫu | Số liệu thực đo | Giới hạn & điều kiện | Kết quả |
+|---|---|---|---|---|---|
+| Capacity 1 worker gánh `1N` (M1) | `max <= 45s` | 3 chu kỳ | `[1.211s, 0.249s, 0.301s]`, `max=1.211s`; 96/96 batch, 80,647 B/chu kỳ, 0 `persist_error`; RSS `337.39 MiB` (peak `682.16 MiB`); broker `0.65–1.31%` CPU, `23.5–25.4 MiB` RAM/node | Fixture callback nội bộ (không gồm độ trễ mạng nguồn BusMap/TimBus công cộng) | **PASS** (pipeline nội bộ) |
+| 2 worker + 2 reader (M2) | 24/24 phủ 48; 2 reader 100% | 3 chu kỳ | `speed-0` (`0.857s, 0.115s, 0.129s`), `speed-1` (`0.958s, 0.143s, 0.129s`); chia 24/24 rời nhau, union 48; `reader_a=288`, `reader_b=288` seq trùng khớp | Fixture nội bộ | **PASS** |
+| Commit-to-apply latency (M3) | `P95 <= 10s` | 90 mẫu (3 burst × 30) | `min=0.121s`, `p50=1.314s`, `p95=2.222s`, `max=2.433s` (`sync_interval=2.0s`) | Một clock `time.monotonic()` chung trong observer container; không đo HTTP latency thay sync | **PASS** |
+| Mất 1 NATS node (M6) | `max <= 30s` | 3 lượt (`nats-a`, `nats-b`, `nats-c`) | `nats-a: 0.648s`, `nats-b: 0.677s`, `nats-c: 0.648s`; `max=0.677s`; `seq_before` đọc lại được, `seq_after` ghi+đọc ngay, `db_id` giữ nguyên, rejoin về 3/3 | Stop container từng node | **PASS** |
+| Mất Speed / cặp Speed+NATS (M7) | `max <= 150s` | 3 lượt (`45s` loop + `20s` TTL) | Lượt 1 (`speed-0 + nats-a`, cycle đầu overlap 48 tuyến → survivor `speed-1` phủ lại đủ 48/144 batch): **`60.359s`**; Lượt 2 (`speed-1 + nats-b`, 24/24 → `speed-0` phủ 24 tuyến bị ảnh hưởng/48 batch): **`61.242s`**; Lượt 3 (`speed-0` đơn lẻ → `speed-1` phủ 24 tuyến bị ảnh hưởng/48 batch): **`51.437s`**; `max=61.242s`; `resets=0`, `db_id` giữ nguyên `SPEED_GPS:2026-12-10T13:45:46.531439+00:00`; rejoin chia lại 24/24 với session mới | Mô phỏng dừng container một máy; đo bằng `BusMapServingService + SpeedViewSyncer` thật (không dùng Serving live) | **PASS** (mô phỏng một máy) |
+| HF takeover & monotonic (M4) | Nhịp 120s | 1 ca takeover + stale + clear | TTL `17.90s`; `speed-1` tiếp quản đẩy `t14-hf-1` (`+120s`) lên RAM Serving; source cũ bị từ chối (`False`); equal-time clear (`incidents=[]`) được nhận (`True`) và reader đọc được | Callback HF nội bộ; HF token thật chưa chạy | **PASS** (callback) |
+| Ngoài bảo đảm 1 lỗi (M5, M8) | Báo lỗi đúng | 2 ca | Mất quorum (`nats-a+nats-b` tắt, `nats-c` TCP mở): `status=degraded`, `backend_status.state=error` sau `2.008s` (phục hồi sau `4.256s` khi bật lại); tắt cả 2 Speed: `status=degraded`, `live_workers=[]` dù `SPEED_GPS` còn `1434` msg | Cụm một máy | **PASS** |
+| Đúng đắn dữ liệu (log thật 48 tuyến) | Đối chiếu 1–1 payload/time/feature/ETA (SQLite vs NATS vs trùng/trễ) | 1.966 batch thực (`data/speed_view.db`), 12 cặp tuyến-chiều, 76 ETA, 67 model feature (`XGBoost` thật) | Replay 1.966/1.966 khớp 100% 1–1 giữa SQLite và NATS (`mismatch_info=null`); `76/76` ETA và `67/67` feature khớp tuyệt đối (`max_eta_diff=0.0s`, `max_feature_diff=0.0`); khi tách 2 worker + bơm thêm 108 batch trùng/trễ (54 dup + 54 late = 2.074 batch) `approaching_count` và ETA vẫn giữ sai khác `0.0s`; `_tb_last_valid` không bị replay cũ ghi đè | Replay cùng mốc dịch chuyển đồng bộ trong cửa sổ 3600s + fixture live đóng băng từ batch cuối | **PASS** |
+| Sạch log Docker Serving qua ≥2 chu kỳ 45s | Không lỗi `ServiceUnavailableError` / startup giả | 100s (`Cycle #1` & `#2` thật của `speed-0` + `speed-1`) | Sau sửa `nats_speed_view.py` (`inactive_threshold=120.0` + chờ `is_ready()` tối đa 1s khi start), rebuild `bus-tracking-speed-app:t12-local` (`sha256:c98a251af088...`): log `serving` **0** cảnh báo `Refresh ... lỗi`, **0** `ServiceUnavailableError` qua 2 chu kỳ (`busmap_ok=240`, `persist_error=0`, `backend_status=ok`). Lưu ý `GET /health 404` mỗi 30s đến từ client ngoài trên host (`172.19.0.1`), không phải lỗi endpoint `/api/health` | Cụm Docker 1 máy (nguồn BusMap thật; không có HF token) | **PASS** |
+| Tắt host LAN thật A/B/C & tải 1N nguồn công cộng | N/A | 0 lượt | Không có 4 máy LAN vật lý / IP / firewall / HF secret thật; không stress BusMap/TimBus công cộng | Chưa có môi trường | **CHƯA CHẠY** |
+
+- **Kết luận riêng theo 4 tiêu chí SATA:**
+  1. **Scalable:** **Đạt (cụm NATS một máy + fixture 1N).** Hai process Speed chia tuyến đều 24/24 phủ đủ 48 tuyến; một worker đủ sức gánh 1N (`max=1.211s <= 45s` ở pipeline nội bộ, lưu ý chưa cộng độ trễ HTTP BusMap/TimBus thật); hai reader nhận toàn bộ 288/288 bản ghi ACKed không chia đôi.
+  2. **Accessible:** **Đạt (cụm NATS một máy).** Ghi, drain bootstrap đa trang và đọc đồng thời chạy ổn định với buffer hữu hạn (`page_size=200`); `P95` commit-to-apply đạt `2.222s <= 10s` (90 mẫu); HTTP `load_health`/`load_incidents` chỉ đọc RAM.
+  3. **Transparent:** **Đạt (interface + Compose LAN đã review).** Serving chỉ dùng `SPEED_NATS_URLS` + quyền `reader`, không cấu hình ID/endpoint worker; qua 3 lần failover + rejoin không đổi config Serving, `db_id` giữ nguyên (`resets=0`).
+  4. **Available:** **Đạt một phần (chứng minh ở mức process & mô phỏng container một máy; CHƯA nghiệm thu tắt host LAN thật).** Mất 1 node NATS phục hồi `<= 0.677s` (`<= 30s`); mất worker hoặc cặp container `speed+nats` tạo được dữ liệu Speed mới của chính 24 tuyến bị ảnh hưởng tới Serving trong `51.437–61.242s` (`<= 150s`), không dựa HTTP 200 hay live fallback. Mất quorum (`2.008s`), mọi Speed chết, lỗi nguồn ngoài/HF được báo `degraded`/lỗi đúng ranh giới ngoài bảo đảm một lỗi; tắt máy thật A/B/C trên LAN nhiều máy vẫn mở (`CHƯA CHẠY`).
 
 ## 3. Ma trận nghiệm thu chung, không nhân bản test
 
-| Ca | Bằng chứng cần có | Phần chịu trách nhiệm |
-|---|---|---|
-| Hai writer/hai reader | Writer đều làm pipeline; reader đều nhận toàn record ACKed còn cửa sổ. | T03–T04, T11 |
-| Cold-start và độc lập | Multi-page/empty/filter/poison đúng; first request dùng đủ history; kho lỗi vẫn live/fallback. | T09–T11 |
-| Incident/cursor | Source không lùi, equal-time clear, fresh reader, partial page/poison không mất prefix hay chặn incident. | T04–T05, T09 |
-| Kill worker/rejoin | TTL/tự nhận tuyến-HF, quan sát Speed mới, không timestamp giả hoặc reset generation. | T06–T08, T11 |
-| Mất host A/B/C | Quorum và survivor còn chạy; không sửa Serving; data mới của tuyến bị ảnh hưởng. | T12–T14 |
-| Tải/backend error | Một worker đủ1N, sync/recovery đạt budget, health không khỏe giả, tài nguyên hữu hạn. | T10, T14 |
+| Ca | Bằng chứng cần có | Phần chịu trách nhiệm | Trạng thái sau T14 |
+|---|---|---|---|
+| Hai writer/hai reader | Writer đều làm pipeline; reader đều nhận toàn record ACKed còn cửa sổ. | T03–T04, T11 | **PASS** (`T11` 104 passed + `T14` M2 288/288) |
+| Cold-start và độc lập | Multi-page/empty/filter/poison đúng; first request dùng đủ history; kho lỗi vẫn live/fallback. | T09–T11 | **PASS** (`T09`, `T10`, `T11` SQLite↔NATS) |
+| Incident/cursor | Source không lùi, equal-time clear, fresh reader, partial page/poison không mất prefix hay chặn incident. | T04–T05, T09 | **PASS** (`T04–T05`, `T14` M4) |
+| Kill worker/rejoin | TTL/tự nhận tuyến-HF, quan sát Speed mới, không timestamp giả hoặc reset generation. | T06–T08, T11 | **PASS** (`T11`, `T14` M7 3 lượt) |
+| Mất host A/B/C | Quorum và survivor còn chạy; không sửa Serving; data mới của tuyến bị ảnh hưởng. | T12–T14 | **PASS mô phỏng 1 máy** (`T12`, `T14` M6/M7); **CHƯA CHẠY LAN thật** (`T13`) |
+| Tải/backend error | Một worker đủ1N, sync/recovery đạt budget, health không khỏe giả, tài nguyên hữu hạn. | T10, T14 | **PASS** trên fixture 1N (`T14` M1/M3/M5/M8); nguồn công cộng 1N thật chưa stress |
 
 Không kiểm mọi interleaving/exact-once hoặc phục hồi toàn state. Không bắt toàn bộ HMM/model có một bộ chứng minh mới. Những hành vi baseline ngoài phạm vi không tự trở thành feature cần viết lại để nâng môi trường.
 
 ## 4. Vận hành và evidence sau triển khai
 
-Phần này là **khung cần điền ở T08/T12/T13/T14**. Lệnh worker/Serving (T08/T10), demo Docker một máy (T12) và cấu hình/lệnh cụm LAN (T13 — mới review, LAN thật chưa chạy) đã có dưới đây; evidence đo (T14) còn để trống. Không chạy lệnh NATS app trước khi các phần tương ứng đã làm xong.
+Phần này đã điền cho **T08/T12/T13/T14**: lệnh worker/Serving (T08/T10), demo Docker một máy (T12), cấu hình/lệnh cụm LAN (T13 — mới review, LAN thật chưa chạy), và kết quả đo T14 (một máy Docker). Không tự triển khai LAN thật khi chưa có inventory/firewall/secret được cấp.
 
 ### 4.1. Thứ tự vận hành phải được ghi thành lệnh cụ thể
 
@@ -1126,12 +1154,12 @@ done
 | Hạng mục | Môi trường | Kết quả hiện tại | Evidence cần bổ sung |
 |---|---|---|---|
 | Review kiến trúc | Tài liệu/code baseline | Đã review độc lập, không thấy blocker kiến trúc | Architect mục10 |
-| Contract SQLite/logic giữ nguyên sau sửa | Runtime mới | Chưa triển khai/chưa chạy | Nhóm test liên quan, lỗi/deselection rõ |
-| NATS R=3, hai writer/hai reader | Broker thật (T11) | PASS: 2 writer process + 2 reader độc lập; hồi quy 14 file 104 passed, 0 skipped | `test_speed_t11_multi_process.py`, note T11 |
-| Hai process chia tuyến/HF | Process + broker thật (T11/T12) | PASS chia tuyến 24/24 phủ 48 và takeover phủ 48; incident monotonic qua kho chung ở T11. Docker: HF `incidents=ERR` do cố ý không ship token (thuộc T14) | note T11, note T12 |
-| Bootstrap/health/interface | App + broker thật (T10–T12) | PASS: `/api/health` external + `model_available`; `/api/debug/incidents`; bootstrap scanned; 104 passed | note T11, note T12 |
-| Demo một máy | Docker một host (T12) | PASS: config/build/up/health; hai worker ghi 24/24 phủ 48; stop `speed-0+nats-a` survivor phủ 48 tuyến; stop riêng `nats-b`/`nats-c` vẫn healthy; `db_id` không đổi | note T12; CHƯA phải tắt host LAN thật |
-| Chạy và tắt host A/B/C | LAN nhiều máy | CHƯA CHẠY (thiếu host LAN thật): cấu hình 4 host đã review, `docker compose config` (4/4) và `nats-server -t` (3/3) pass | note T13; cần IP/firewall/secret thật + deploy rồi đo/tắt host thật |
-| Budget45/10/30/150s | Profile1N công bố | Chưa đo | Thời điểm/số mẫu/ít nhất3 lượt chính |
+| Contract SQLite/logic giữ nguyên sau sửa | Runtime mới | PASS: sau sửa `nats_speed_view.py`, 4 file nền + G1 unit `30 passed, 4 skipped in 42.20s`; hồi quy 14 file ở T11 `104 passed, 0 skipped` (2 fail nền launcher PowerShell đã tách riêng); đối chiếu 1.966 batch thực SQLite↔NATS `max_eta_diff=0.0s` (76 ETA) | `test_speed_layer_decoupling.py`, `test_speed_serving_audit_fixes.py`, `test_speed_view_acceptance.py`, `test_speed_g1_review_fixes.py`, note T14 |
+| NATS R=3, hai writer/hai reader | Broker thật (T11, T14) | PASS: 2 writer process + 2 reader độc lập; hồi quy 14 file 104 passed, 0 skipped; T14 M2 288/288 trùng khớp | `test_speed_t11_multi_process.py`, note T11, note T14 |
+| Hai process chia tuyến/HF | Process + broker thật (T11/T12/T14) | PASS chia tuyến 24/24 phủ 48 và takeover phủ 48; incident monotonic + HF takeover (M4 TTL 17.90s, equal-time clear). Docker T12: HF `incidents=ERR` do cố ý không ship token | note T11, note T12, note T14 |
+| Bootstrap/health/interface | App + broker thật (T10–T12, T14) | PASS: `/api/health` external + `model_available`; `/api/debug/incidents`; mất quorum `2.008s` → `degraded`, mọi Speed chết → `degraded` | note T11, note T12, note T14 M5/M8 |
+| Demo một máy | Docker một host (T12, T14) | PASS: config/build/up/health; 2 worker 24/24; 3 lượt stop cặp `speed+nats` / `speed` (`51.4–61.2s`); 3 lượt stop 1 NATS (`0.648–0.677s`); `db_id` không đổi | note T12, note T14; CHƯA phải tắt host LAN thật |
+| Chạy và tắt host A/B/C | LAN nhiều máy | **CHƯA CHẠY** (thiếu host LAN thật): cấu hình 4 host đã review, `docker compose config` (4/4) và `nats-server -t` (3/3) pass | note T13; cần IP/firewall/secret thật + deploy rồi đo/tắt host thật |
+| Budget45/10/30/150s | Profile1N công bố (T14, Docker 1 máy + fixture) | **PASS trên mô phỏng 1 máy + fixture 1N**: cycle 1N `max=1.211s <= 45s` (3 lượt); sync `P95=2.222s <= 10s` (90 mẫu); mất 1 NATS `max=0.677s <= 30s` (3 lượt); mất Speed/cặp `max=61.242s <= 150s` (3 lượt). Nguồn công cộng 1N & LAN thật **CHƯA CHẠY** | note T14 |
 
 Review và diagram không thay bằng chứng runtime. Đã chốt thiết kế không đồng nghĩa đã đạt SATA hoặc đã có quyền tự triển khai các máy thật.
