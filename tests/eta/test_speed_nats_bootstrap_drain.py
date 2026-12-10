@@ -105,7 +105,7 @@ def test_drain_reaches_target_across_pages():
         assert set(seqs) <= set(service.applied)
         assert service._speed_view_last_seq >= max(seqs), "cursor tới target"
         assert service._speed_view_batch_error is None
-        assert reader._reader_exhausted is True
+        assert reader._reader_scanned_seq >= max(seqs), "broker đã scan ít nhất tới record của ca này"
     finally:
         writer.close()
         reader.close()

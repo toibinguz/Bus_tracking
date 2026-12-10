@@ -117,7 +117,10 @@ def test_health_reflects_degraded_worker_stale_progress_and_takeover():
 
 def test_threads_start_only_after_state_is_ready(monkeypatch):
     """Ép kiểm tra ngay tại Thread.start: trạng thái phải đủ trước khi chạy vòng nền."""
-    required = ("_now_fn", "_stopping", "_health_lock", "_workers_lock", "_incidents_lock", "_transport")
+    required = (
+        "_now_fn", "_stopping", "_health_lock", "_workers_lock", "_incidents_lock", "_transport",
+        "_incidents_stop", "_frame_lock", "_takeover_baseline", "_reader_metadata_ok",
+    )
     checked = []
     original_start = threading.Thread.start
 
