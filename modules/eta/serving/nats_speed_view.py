@@ -18,14 +18,17 @@ import json
 import logging
 import os
 import threading
+import time
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 try:  # dependency tùy chọn; chỉ cần khi SPEED_VIEW_BACKEND=nats
     import nats
     from nats.js import api as nats_api
+    from nats.js import errors as nats_js_errors
 except Exception as _nats_exc:  # pragma: no cover - nhánh thiếu dependency
     nats = None
     nats_api = None
+    nats_js_errors = None
     _NATS_IMPORT_ERROR: Optional[BaseException] = _nats_exc
 else:
     _NATS_IMPORT_ERROR = None
@@ -71,6 +74,8 @@ class NatsSpeedViewConfig:
     op_timeout_sec: float = 2.0
     #: Giới hạn một page chờ apply (giá trị khởi điểm 200 batch theo architect mục 4).
     page_size: int = 200
+    #: Nhịp refresh snapshot incident trong RAM (độc lập GPS), khớp nhịp sync ~2s.
+    incidents_refresh_sec: float = 2.0
     gps_stream: str = "SPEED_GPS"
     incidents_bucket: str = "SPEED_INCIDENTS"
     workers_bucket: str = "SPEED_WORKERS"
@@ -339,6 +344,17 @@ class NatsSpeedView:
         self._reader_target_seq: int = 0
         self._reader_scanned_seq: int = 0
         self._reader_exhausted: bool = False
+        # --- Snapshot incident trong RAM (vai trò Serving): refresh nền, load chỉ đọc RAM.
+        self._incidents_lock = threading.Lock()
+        self._incidents_ram: Optional[Tuple[dict, float]] = None
+        self._incidents_backend_error: Optional[str] = None
+        self._incidents_stop = threading.Event()
+        self._incidents_thread: Optional[threading.Thread] = None
+        if config.role == ROLE_READER:
+            self._incidents_thread = threading.Thread(
+                target=self._incidents_refresh_loop, name="NatsSpeedViewIncidents", daemon=True
+            )
+            self._incidents_thread.start()
 
     # ----------------------------------------------------------- lifecycle
     def wait_ready(self, timeout: Optional[float] = None) -> bool:
@@ -389,7 +405,13 @@ class NatsSpeedView:
         return self._transport.submit(_op)
 
     def close(self) -> None:
-        """Idempotent: ngừng task/loop và thread do adapter sở hữu."""
+        """Idempotent: ngừng thread refresh incident trước, rồi ngừng task/loop/thread transport."""
+        self._incidents_stop.set()
+        thread = self._incidents_thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=3.0)
+        if thread is None or not thread.is_alive():
+            self._incidents_thread = None
         self._transport.close()
 
     # ----------------------------------------------------------- writes (Speed worker)
@@ -473,9 +495,6 @@ class NatsSpeedView:
             {"bm_v": bm_payload, "tb_rec": tb_payload},
         )
 
-    def save_incidents(self, payload: dict, updated_epoch: float) -> bool:
-        raise NotImplementedError("NatsSpeedView.save_incidents được cài ở T05")
-
     def save_health(
         self,
         writer_session_id: str,
@@ -492,6 +511,131 @@ class NatsSpeedView:
     ) -> int:
         """NATS/JetStream quản lý TTL/retention ở broker nên adapter không prune cục bộ."""
         return 0
+
+    # ----------------------------------------------------------- incidents (SPEED_INCIDENTS/latest)
+    @staticmethod
+    def _incident_epoch_parser() -> Callable[[Any], Optional[float]]:
+        """Import trễ để đường NATS không kéo theo stack Serving khi chỉ dùng GPS."""
+        from modules.eta.serving.live_feed import parse_strict_incident_epoch
+
+        return parse_strict_incident_epoch
+
+    async def _incidents_get_op(self, client: Any) -> Optional[Tuple[Any, bytes]]:
+        kv = await client.jetstream(timeout=float(self.config.op_timeout_sec)).key_value(
+            self.config.incidents_bucket
+        )
+        try:
+            entry = await kv.get("latest")
+        except (nats_js_errors.KeyNotFoundError, nats_js_errors.KeyDeletedError):
+            return None
+        return entry, entry.value
+
+    async def _incidents_create_op(self, client: Any, value: bytes) -> None:
+        kv = await client.jetstream(timeout=float(self.config.op_timeout_sec)).key_value(
+            self.config.incidents_bucket
+        )
+        await kv.create("latest", value)
+
+    async def _incidents_update_op(self, client: Any, value: bytes, revision: int) -> None:
+        kv = await client.jetstream(timeout=float(self.config.op_timeout_sec)).key_value(
+            self.config.incidents_bucket
+        )
+        await kv.update("latest", value, last=int(revision))
+
+    def _read_incidents_entry(self) -> Optional[Tuple[Any, dict, float]]:
+        """Đọc `SPEED_INCIDENTS/latest`; trả `(entry, payload, receive_epoch)` hoặc None nếu chưa có."""
+        raw = self._transport.submit(self._incidents_get_op)
+        if raw is None:
+            return None
+        entry, value = raw
+        decoded = json.loads(value.decode("utf-8"))
+        if not isinstance(decoded, dict) or not isinstance(decoded.get("payload"), dict):
+            raise NatsSpeedViewError("Giá trị SPEED_INCIDENTS/latest không đúng envelope payload/receive_epoch")
+        return entry, decoded["payload"], float(decoded.get("receive_epoch") or 0.0)
+
+    @staticmethod
+    def _is_cas_conflict(exc: BaseException) -> bool:
+        return nats_js_errors is not None and isinstance(
+            exc, nats_js_errors.KeyWrongLastSequenceError
+        )
+
+    @classmethod
+    def _incident_source_allows(
+        cls,
+        source_epoch: float,
+        has_fetched_at: bool,
+        stored_payload: dict,
+        stored_receive_epoch: float,
+    ) -> bool:
+        """Luật monotonic giống `SpeedViewStore.save_incidents`: cũ hơn bị từ chối, bằng thì nhận."""
+        stored_fetched_at = stored_payload.get("fetched_at")
+        stored_has_ts = stored_fetched_at is not None and str(stored_fetched_at).strip() != ""
+        if stored_has_ts and not has_fetched_at:
+            return False  # thiếu timestamp không được thay bản có timestamp
+        if stored_has_ts:
+            current_epoch = cls._incident_epoch_parser()(stored_fetched_at)
+            if current_epoch is None:
+                current_epoch = float(stored_receive_epoch)
+        else:
+            current_epoch = float(stored_receive_epoch)
+        return float(source_epoch) >= float(current_epoch)
+
+    def save_incidents(self, payload: dict, updated_epoch: float) -> bool:
+        """CAS `SPEED_INCIDENTS/latest`: đọc revision, kiểm guard source-time rồi update (không put mù)."""
+        if not isinstance(payload, dict):
+            return False
+        fetched_at = payload.get("fetched_at")
+        has_fetched_at = fetched_at is not None and str(fetched_at).strip() != ""
+        if has_fetched_at:
+            source_epoch = self._incident_epoch_parser()(fetched_at)
+            if source_epoch is None:
+                logger.warning("Bỏ qua snapshot incidents có fetched_at không hợp lệ: %r", fetched_at)
+                return False
+        else:
+            source_epoch = float(updated_epoch)
+
+        value = json.dumps(
+            {"payload": payload, "receive_epoch": float(updated_epoch)},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        deadline = time.monotonic() + float(self.config.op_timeout_sec)
+
+        while True:
+            try:
+                stored = self._read_incidents_entry()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Không đọc được %s/latest: %s", self.config.incidents_bucket, exc)
+                return False
+
+            if stored is None:
+                try:
+                    self._transport.submit(lambda client: self._incidents_create_op(client, value))
+                except Exception as exc:  # noqa: BLE001 - conflict thì đọc lại trong deadline
+                    if self._is_cas_conflict(exc) and time.monotonic() < deadline:
+                        continue
+                    logger.warning("Không tạo được %s/latest: %s", self.config.incidents_bucket, exc)
+                    return False
+                return True
+
+            entry, stored_payload, stored_receive_epoch = stored
+            if not self._incident_source_allows(
+                source_epoch, has_fetched_at, stored_payload, stored_receive_epoch
+            ):
+                return False
+
+            try:
+                self._transport.submit(
+                    lambda client: self._incidents_update_op(client, value, entry.revision)
+                )
+            except Exception as exc:  # noqa: BLE001 - conflict thì đọc lại/tính lại guard
+                if self._is_cas_conflict(exc) and time.monotonic() < deadline:
+                    continue
+                logger.warning(
+                    "Không cập nhật được %s/latest: %s", self.config.incidents_bucket, exc
+                )
+                return False
+            return True
 
     # ----------------------------------------------------------- reads (Serving)
     def _generation_id(self, info: Any) -> Optional[str]:
@@ -684,7 +828,46 @@ class NatsSpeedView:
         return batches, int(new_last_seq), current_session, db_id, session_reset
 
     def load_incidents(self) -> Optional[Tuple[dict, float]]:
-        raise NotImplementedError("NatsSpeedView.load_incidents được cài ở T05")
+        """Chỉ trả bản sao RAM (không I/O mạng trên thread gọi); `None` khi chưa đọc được snapshot."""
+        with self._incidents_lock:
+            snapshot = self._incidents_ram
+        if snapshot is None:
+            return None
+        payload, receive_epoch = snapshot
+        return dict(payload), float(receive_epoch)
+
+    @property
+    def incidents_backend_error(self) -> Optional[str]:
+        """Lỗi backend gần nhất của vòng refresh incident (None khi refresh khỏe)."""
+        with self._incidents_lock:
+            return self._incidents_backend_error
+
+    def _set_incidents_ram(self, snapshot: Optional[Tuple[dict, float]]) -> None:
+        with self._incidents_lock:
+            self._incidents_ram = snapshot
+            self._incidents_backend_error = None
+
+    def _note_incidents_error(self, message: str) -> None:
+        with self._incidents_lock:
+            should_log = self._incidents_backend_error != message
+            self._incidents_backend_error = message
+        if should_log:
+            logger.warning("Refresh snapshot incidents lỗi (giữ bản RAM cũ): %s", message)
+
+    def _incidents_refresh_loop(self) -> None:
+        """Vòng nền độc lập với GPS fetch/apply: lỗi giữ nguyên bản RAM cũ và báo backend error."""
+        while not self._incidents_stop.is_set():
+            try:
+                entry = self._read_incidents_entry()
+            except Exception as exc:  # noqa: BLE001
+                self._note_incidents_error(f"{type(exc).__name__}: {exc}")
+            else:
+                if entry is None:
+                    self._set_incidents_ram(None)
+                else:
+                    _kv_entry, payload, receive_epoch = entry
+                    self._set_incidents_ram((payload, receive_epoch))
+            self._incidents_stop.wait(float(self.config.incidents_refresh_sec))
 
     def load_health(
         self,

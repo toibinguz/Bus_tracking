@@ -302,13 +302,26 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 
 **AC**
 
-- [ ] Kho chung và reader mới đều không nhận bản source cũ ghi lùi; equal-time content/clear vẫn truyền.
-- [ ] Incident stale giữ tuổi gốc; load_incidents RAM-only, không phụ thuộc cursor GPS.
+- [x] Kho chung và reader mới đều không nhận bản source cũ ghi lùi; equal-time content/clear vẫn truyền.
+- [x] Incident stale giữ tuổi gốc; load_incidents RAM-only, không phụ thuộc cursor GPS.
 
 **DoD**
 
-- [ ] Test CAS conflict thật với broker và hồi quy F01/F04/codex1 liên quan.
-- [ ] HF/persist lỗi vẫn không được làm dừng nghiệp vụ GPS khi nối vào poller ở T07.
+- [x] Test CAS conflict thật với broker và hồi quy F01/F04/codex1 liên quan.
+- [x] HF/persist lỗi vẫn không được làm dừng nghiệp vụ GPS khi nối vào poller ở T07.
+
+**T05 implementation notes (2026-12-10)**
+
+- Files: `modules/eta/serving/nats_speed_view.py` (`save_incidents`, `load_incidents`, vòng refresh nền + helper; config `incidents_refresh_sec=2.0`); mới `tests/eta/test_speed_nats_incidents.py`.
+- Kho `SPEED_INCIDENTS/latest` (không TTL, không ghi `msg_ttl`) lưu envelope `{"payload": <payload gốc>, "receive_epoch": <epoch>}` ⇒ giữ payload và **receive epoch gốc**; đọc lại không làm mới epoch.
+- Guard source-time dùng đúng `parse_strict_incident_epoch` (import trễ để đường NATS không kéo stack Serving) + luật monotonic của `SpeedViewStore.save_incidents`: payload không phải dict ⇒ `False`; `fetched_at` sai ⇒ `False` (không fallback sang `updated_epoch`); thiếu `fetched_at` không thay bản có timestamp; nguồn cũ hơn ⇒ `False`; **bằng timestamp vẫn nhận** kể cả nội dung rỗng.
+- CAS: `get` revision → kiểm guard → `update(last=revision)`; key chưa có ⇒ `create`; conflict `KeyWrongLastSequenceError` ⇒ đọc lại và kiểm lại trong deadline `op_timeout_sec`; hết deadline ⇒ `False` (không put mù, không báo thành công giả).
+- RAM: chỉ vai trò reader sở hữu **thread nền riêng** `NatsSpeedViewIncidents` (mặc định 2s) refresh độc lập GPS; `load_incidents()` chỉ trả bản sao RAM (không I/O trên thread HTTP). Lỗi refresh ⇒ giữ snapshot cũ + tuổi nguồn gốc và báo `incidents_backend_error`; snapshot rỗng hợp lệ khác "chưa đọc được" (`None`); key chưa tồn tại ⇒ `None`, không phải lỗi. `close()` dừng thread refresh trước khi đóng transport.
+- Kiểm tra:
+  - `pytest tests/eta/test_speed_nats_*` với cụm thật ⇒ **34 passed** (13 T02 + 4 T03 + 8 T04 + 9 T05); không broker ⇒ **10 passed, 24 skipped**.
+  - T05 test: nguồn cũ bị từ chối và reader mới tinh nhận bản mới nhất; equal-timestamp đổi nội dung/rỗng vẫn truyền, epoch gốc không đổi sau nhiều lần đọc; thiếu/sai timestamp không thay bản có timestamp; **CAS conflict thật với broker** (update bằng revision cũ bị chặn + hai writer đua cùng timestamp đều hoàn tất trong deadline); snapshot rỗng ≠ chưa đọc; refresh lỗi giữ bản cũ + báo backend error; GPS lỗi không dừng vòng incident; chỉ reader có thread refresh và `close()` dừng nó.
+  - Hồi quy `test_speed_serving_audit_fixes.py` (F01/F04/codex1) + 3 file Speed còn lại ⇒ **29 passed, 2 deselected**.
+- Chưa làm ở T05: nối `save_incidents`/`load_incidents` vào poller/Serving (T07/T10 — DoD mức poller "HF/persist lỗi không dừng GPS" đã có test audit F05 với store raise, adapter NATS chỉ trả `False`/raise có hạn); `save_health`/`load_health` vẫn là stub T06.
 
 ### T06 — Heartbeat, membership và ghi health an toàn (B1/B2)
 
