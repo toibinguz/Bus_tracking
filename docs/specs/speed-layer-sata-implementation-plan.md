@@ -92,21 +92,36 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 
 **AC**
 
-- [ ] Ba broker độc lập đúng config, storage thật; GPS và hai KV đều R=3; TTL/no-TTL đúng mục đích.
-- [ ] Provision lại không mất dữ liệu/generation; app user không có quyền purge/delete business data.
-- [ ] B/C giao tiếp khi A vắng; seed/advertise profile một máy dùng được trong network.
+- [x] Ba broker độc lập đúng config, storage thật; GPS và hai KV đều R=3; TTL/no-TTL đúng mục đích.
+- [x] Provision lại không mất dữ liệu/generation; app user không có quyền purge/delete business data.
+- [x] B/C giao tiếp khi A vắng; seed/advertise profile một máy dùng được trong network.
 
 **DoD**
 
-- [ ] Lưu lệnh compose/provision/inspect, config pin và kết quả smoke với broker thật.
-- [ ] Không có secret thật, port LAN ngoài profile hoặc thay đổi HDFS trong diff. Nếu Docker không có, ghi chưa chạy và chưa đóng T01.
+- [x] Lưu lệnh compose/provision/inspect, config pin và kết quả smoke với broker thật.
+- [x] Không có secret thật, port LAN ngoài profile hoặc thay đổi HDFS trong diff. Nếu Docker không có, ghi chưa chạy và chưa đóng T01.
 
 **T01 implementation notes (2026-12-09)**
 
-- Files: `docker-compose.speed.yml`, `infra/speed/nats/nats.conf`, `requirements-speed-nats.txt`, `scripts/provision_speed_nats.py`.
-- Compose pins `nats:2.11.0-alpine`, uses three independent named volumes and three explicit peer routes on the private `speed-net`; no NATS ports are published. Client/route/provision/worker/reader credentials are separate environment variables; use untracked `.env` values, never production secrets in Git.
-- Provisioning pins `nats-py==2.11.0`; run once with provision credentials, then `--verify-only`. Existing mismatched stores fail without update/purge/recreate. SPEED_GPS is File/Limits/R=3/MaxAge=3600s/DiscardNew, max message 1 MiB and max bytes 1 GiB. 1 MiB is a bounded ceiling (fixture payloads absent from repo); 1 GiB per replica bounds the demo volume at 2 GiB configured capacity per broker including the JetStream store ceiling. Revisit from measured production batch sizes before deployment.
-- Local checks: Docker Engine 29.9.2 and Compose v5.6.1 available. Initial real-container smoke exposed route URL interpolation errors (`nats-server` logged `missing port in address`, then `lookup for host "$PEER_A"`); these were configuration defects, not architecture blockers. They are being corrected and must be re-smoked before T01 acceptance. No secrets are included in this note.
+- Files: `docker-compose.speed.yml`, `infra/speed/nats/common.conf`, `infra/speed/nats/nats-a.conf`, `infra/speed/nats/nats-b.conf`, `infra/speed/nats/nats-c.conf`, `infra/speed/nats/.env.example`, `requirements-speed-nats.txt`, `scripts/provision_speed_nats.py`.
+- Pins & topology: Compose project `bus-tracking-speed` pins `nats:2.11.0-alpine` across `nats-a`, `nats-b`, `nats-c` on private bridge `speed-net` with three named volumes (`nats-a-data`, `nats-b-data`, `nats-c-data` -> `/data/jetstream`), zero published ports, and JetStream store ceiling `max_memory_store: 256MB`, `max_file_store: 2GB`, `max_payload: 2MB`. Route auth (`$SPEED_NATS_ROUTE_USER`/`$SPEED_NATS_ROUTE_PASSWORD`) is separated from four client accounts (`provision`, `worker0`, `worker1`, `reader`) via env-injected `SPEED_NATS_ROUTE_<A|B|C>` route URLs (unquoted in `nats-*.conf`). `worker0` may write only `$KV.SPEED_WORKERS.speed-0` and `worker1` only `$KV.SPEED_WORKERS.speed-1` (plus shared `speed.gps.*` and `$KV.SPEED_INCIDENTS.latest`); dev defaults only, no production secrets in Git.
+- Measured sizes (`data/speed_view.db` read-only over 530.4s span) & store limits (`nats-py==2.17.0`):
+  - `busmap_route`: 957 batches, min 311 B, avg 1,622.3 B, max 5,636 B, total 1,552,517 B.
+  - `timbus_hit`: 1,009 batches, min 440 B, avg 448.7 B, max 499 B, total 452,713 B (~13.6 MiB/h raw combined).
+  - `live_incidents_snapshot`: max 126,964 B (~124 KiB).
+  - `SPEED_GPS`: File / Limits / R=3 / `max_age=3600s` / `discard=new` / `max_msg_size=1,048,576` (1 MiB) / `max_bytes=536,870,912` (512 MiB, ~17× measured hourly raw volume, within the 2 GiB per-broker file store cap).
+  - `KV_SPEED_INCIDENTS`: File / Limits / R=3 / `history=1` / no TTL (`max_age=0`) / `max_value_size=1,048,576` (1 MiB) / `max_bytes=16,777,216` (16 MiB) / `allow_direct=true`.
+  - `KV_SPEED_WORKERS`: File / Limits / R=3 / `history=1` / `ttl=20s` / `max_value_size=65,536` (64 KiB) / `max_bytes=16,777,216` (16 MiB) / `allow_direct=true`.
+  - `scripts/provision_speed_nats.py` is idempotent, checks both config and Raft cluster/leader/replica health (quorum `>= 2/3` by default, `3/3` with `--require-all-replicas`), and fails non-zero on config mismatch or missing leader/quorum without updating, purging, deleting, or recreating streams/buckets.
+- Commands (single-host `speed-net` profile):
+  - Validate & start: `docker compose -f docker-compose.speed.yml config --quiet && docker compose -f docker-compose.speed.yml up -d`
+  - Provision / verify inside `bus-tracking-speed_speed-net`: `python /workspace/scripts/provision_speed_nats.py --require-all-replicas`, `python /workspace/scripts/provision_speed_nats.py --verify-only --require-all-replicas` (3/3), or `--verify-only` (quorum >= 2/3)
+  - Inspect cluster routes/JetStream inside network: `http://nats-a:8222/routez`, `http://nats-a:8222/jsz`
+- Real-broker smoke results (Docker Engine 29.9.2, Compose v5.6.1, `nats:2.11.0-alpine`, `nats-py==2.17.0`):
+  - Cluster & initial provision (`--require-all-replicas`): `SPEED_GPS` (leader `nats-b`), `KV_SPEED_INCIDENTS` (leader `nats-c`), and `KV_SPEED_WORKERS` (leader `nats-b`) all created with `R=3`, File storage, and 2 current followers (`3/3` healthy voters); exit code 0. Synthetic `StreamInfo` check also confirmed `_check_stream_health` rejects `cluster=None`, `leader=None`, and `1/3` voters.
+  - Write, read & idempotency: `worker0` published `speed.gps.01` (`PubAck seq=1`), put `$KV.SPEED_INCIDENTS.latest` (`rev=1`), and put `$KV.SPEED_WORKERS.speed-0` (`rev=1`); `worker1` put `$KV.SPEED_WORKERS.speed-1` (`rev=2`); `reader` fetched GPS `seq=1` via ephemeral pull consumer (`AckPolicy.NONE`) and read `SPEED_INCIDENTS/latest` and `SPEED_WORKERS/{speed-0,speed-1}`. Re-running provision and `--verify-only --require-all-replicas` returned `action="verified"`, unchanged `created` timestamps, and retained counts (`SPEED_GPS=1`, `KV_SPEED_INCIDENTS=1`, `KV_SPEED_WORKERS=2`).
+  - ACL negative checks (real uppercase subjects + `error_cb` `Permissions Violation` verified): `worker0` denied `$KV.SPEED_WORKERS.speed-1`, `$JS.API.STREAM.PURGE.SPEED_GPS`, `$JS.API.STREAM.DELETE.SPEED_GPS`, `$JS.API.STREAM.DELETE.KV_SPEED_INCIDENTS`; `worker1` denied `$KV.SPEED_WORKERS.speed-0`; `reader` denied `speed.gps.01`, `$KV.SPEED_INCIDENTS.latest`, `$KV.SPEED_WORKERS.speed-0`, `$JS.API.STREAM.PURGE.SPEED_GPS`, `$JS.API.STREAM.DELETE.SPEED_GPS` (note: NATS server `-ERR` text lowercases the subject string in `error_cb` while enforcing exact ACL case).
+  - Node A absent from startup: stopped all 3, started only `nats-b` and `nats-c` (`nats-a` stayed `Exited (0)`); `nats-b` `/routez` showed `nats-c` and `/jsz` reported `meta_cluster` leader `nats-b`; `--verify-only` passed (exit 0: `SPEED_GPS` leader `nats-c` + `nats-b` current, `KV_SPEED_INCIDENTS` leader `nats-b` + `nats-c` current, `KV_SPEED_WORKERS` leader `nats-b` + `nats-c` current, `nats-a` offline), while `--verify-only --require-all-replicas` failed with `EXIT_CODE=1` listing all 3 stores as `current_voters=2, required_voters=3`; `worker1` published `speed.gps.02` (`PubAck seq=2`), updated `SPEED_INCIDENTS/latest` (`rev=2`) and `SPEED_WORKERS/speed-1` (`rev=3`), and `reader` fetched GPS `[seq=1, seq=2]`, `SPEED_INCIDENTS` `rev=2`, and `SPEED_WORKERS/speed-1` `rev=3`. Stack stopped cleanly with `docker compose -f docker-compose.speed.yml down -v`.
 
 ### T02 — Transport đồng bộ và chọn backend (B1)
 

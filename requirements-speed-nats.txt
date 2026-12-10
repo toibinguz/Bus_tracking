@@ -1,0 +1,3 @@
+# Optional NATS client dependency for SATA-Speed external mode.
+# Not required when SPEED_VIEW_BACKEND is sqlite or SPEED_LAYER_MODE is disabled/embedded.
+nats-py==2.17.0
