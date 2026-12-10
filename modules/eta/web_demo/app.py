@@ -28,11 +28,8 @@ from modules.eta.serving import (
     normalize_direction,
 )
 from modules.eta.serving.speed_poller import SpeedLayerPoller
-from modules.eta.serving.speed_view_store import (
-    SpeedViewStore,
-    SpeedViewSyncer,
-    default_speed_view_db_path,
-)
+from modules.eta.serving.speed_view_backend import create_speed_view
+from modules.eta.serving.speed_view_store import SpeedViewSyncer
 
 
 def _resolve_speed_layer_mode() -> str:
@@ -48,7 +45,7 @@ def _resolve_speed_layer_mode() -> str:
 _SERVING_DB_PATH = os.environ.get("SERVING_DB_PATH") or None
 _SPEED_LAYER_MODE = _resolve_speed_layer_mode()
 speed_view_store = (
-    SpeedViewStore(default_speed_view_db_path(_SERVING_DB_PATH), read_only=True)
+    create_speed_view(role="reader", serving_db_path=_SERVING_DB_PATH)
     if _SPEED_LAYER_MODE == "external"
     else None
 )

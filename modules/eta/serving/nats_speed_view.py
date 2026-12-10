@@ -365,6 +365,12 @@ class NatsSpeedView:
         self._incidents_backend_error: Optional[str] = None
         self._incidents_stop = threading.Event()
         self._incidents_thread: Optional[threading.Thread] = None
+        #: Worker metadata cho Serving: đọc từ bucket, không cần cấu hình worker ID.
+        self._workers_lock = threading.Lock()
+        self._workers_ram: Dict[str, Any] = {}
+        self._workers_seen: Dict[str, Any] = {}
+        self._workers_backend_error: Optional[str] = None
+        self._workers_epoch: Optional[float] = None
         if config.role == ROLE_READER:
             self._incidents_thread = threading.Thread(
                 target=self._incidents_refresh_loop, name="NatsSpeedViewIncidents", daemon=True
@@ -1087,7 +1093,10 @@ class NatsSpeedView:
             logger.warning("Refresh snapshot incidents lỗi (giữ bản RAM cũ): %s", message)
 
     def _incidents_refresh_loop(self) -> None:
-        """Vòng nền độc lập với GPS fetch/apply: lỗi giữ nguyên bản RAM cũ và báo backend error."""
+        """Vòng nền độc lập với GPS fetch/apply: lỗi giữ nguyên bản RAM cũ và báo backend error.
+
+        Refresh incident và worker metadata tách nhau nên lỗi một phần không chặn phần còn lại.
+        """
         while not self._incidents_stop.is_set():
             try:
                 entry = self._read_incidents_entry()
@@ -1099,13 +1108,164 @@ class NatsSpeedView:
                 else:
                     _kv_entry, payload, receive_epoch = entry
                     self._set_incidents_ram((payload, receive_epoch))
+            self._refresh_worker_records()
             self._incidents_stop.wait(float(self.config.incidents_refresh_sec))
+
+    async def _list_worker_records_op(self, client: Any) -> Dict[str, Any]:
+        """Liệt kê key worker trong bucket (Serving không cần cấu hình ID) rồi đọc từng record."""
+        kv = await client.jetstream(timeout=float(self.config.op_timeout_sec)).key_value(
+            self.config.workers_bucket
+        )
+        records: Dict[str, Any] = {}
+        for key in await kv.keys():
+            try:
+                entry = await kv.get(key)
+            except (nats_js_errors.KeyNotFoundError, nats_js_errors.KeyDeletedError):
+                continue
+            try:
+                decoded = json.loads(entry.value.decode("utf-8"))
+            except Exception:  # noqa: BLE001 - record hỏng không làm hỏng cả lượt đọc
+                continue
+            if isinstance(decoded, dict):
+                records[str(key)] = decoded
+        return records
+
+    def _refresh_worker_records(self) -> None:
+        """Vòng nền: lỗi operation/quorum báo ngay trong RAM, không chờ stale 120s."""
+        try:
+            records = self._transport.submit(self._list_worker_records_op)
+        except Exception as exc:  # noqa: BLE001
+            message = f"{type(exc).__name__}: {exc}"
+            with self._workers_lock:
+                should_log = self._workers_backend_error != message
+                self._workers_backend_error = message
+            if should_log:
+                logger.warning("Refresh worker metadata lỗi (giữ cache cũ): %s", message)
+            return
+        with self._workers_lock:
+            self._workers_ram = records
+            self._workers_backend_error = None
+            self._workers_epoch = self._now_fn()
+            for key, record in records.items():
+                self._workers_seen[key] = record
 
     def load_health(
         self,
         now_epoch: float,
         stale_after_sec: float = DEFAULT_HEALTH_STALE_SEC,
     ) -> Dict[str, Any]:
-        raise NotImplementedError(
-            "NatsSpeedView.load_health (tổng hợp schema API từ frame/cache) được cài ở T10"
-        )
+        """Tổng hợp health từ RAM (không I/O mạng trên thread gọi).
+
+        Counters chỉ lấy từ session đang sống; progress lấy theo worker chậm nhất đang phủ tuyến;
+        circuit OPEN tổng chỉ để chẩn đoán; incident lấy từ snapshot chung nên không bị worker
+        không nhận HF ghi đè thành 0.
+        """
+        from modules.eta.serving.speed_poller import is_operating_hours
+
+        now = float(now_epoch)
+        with self._workers_lock:
+            records = copy.deepcopy(self._workers_ram)
+            seen = copy.deepcopy(self._workers_seen)
+            backend_error = self._workers_backend_error
+        incidents_error = self.incidents_backend_error
+        with self._incidents_lock:
+            incidents_snapshot = self._incidents_ram
+
+        live_ids = sorted(records)
+        workers_detail: Dict[str, Any] = {}
+        counts_total: Dict[str, int] = {}
+        last_cycle_candidates = []
+        newest_pulse: Optional[float] = None
+        slowest_last_error = None
+        circuit_open = False
+        error_streak = 0
+        for worker_id in sorted(set(seen) | set(live_ids)):
+            record = records.get(worker_id) or seen.get(worker_id) or {}
+            health = record.get("business_health") if isinstance(record.get("business_health"), dict) else {}
+            pulse = record.get("pulse_epoch")
+            age = round(max(0.0, now - float(pulse)), 1) if isinstance(pulse, (int, float)) else None
+            is_live = worker_id in records
+            workers_detail[worker_id] = {
+                "worker_id": worker_id,
+                "live": is_live,
+                "writer_session_id": record.get("writer_session_id"),
+                "worker_pid": record.get("pid"),
+                "pulse_epoch": pulse,
+                "heartbeat_age_sec": age,
+                "business_epoch": record.get("business_epoch"),
+                "status": health.get("status"),
+                "cycle_count": health.get("cycle_count", 0),
+                "last_cycle_epoch": health.get("last_cycle_epoch"),
+                "counts": dict(health.get("counts") or {}),
+                "last_error": health.get("last_error"),
+            }
+            if not is_live:
+                continue
+            for key, value in (health.get("counts") or {}).items():
+                counts_total[key] = counts_total.get(key, 0) + int(value or 0)
+            last_cycle_candidates.append(health.get("last_cycle_epoch"))
+            if isinstance(pulse, (int, float)):
+                newest_pulse = pulse if newest_pulse is None else max(newest_pulse, float(pulse))
+            if health.get("circuit_state") == "OPEN":
+                circuit_open = True
+            error_streak = max(error_streak, int(health.get("error_streak") or 0))
+            if slowest_last_error is None and health.get("last_error"):
+                slowest_last_error = health.get("last_error")
+
+        known_cycles = [value for value in last_cycle_candidates if value is not None]
+        base: Dict[str, Any] = {
+            "mode": "external",
+            "status": "degraded",
+            "operating_hours": is_operating_hours(now),
+            "cycle_count": sum(workers_detail[wid]["cycle_count"] or 0 for wid in live_ids),
+            "last_cycle_epoch": min(known_cycles) if known_cycles else None,
+            "last_cycle_age_sec": None,
+            "last_cycle_duration_sec": None,
+            "heartbeat_epoch": newest_pulse,
+            "heartbeat_age_sec": (
+                round(max(0.0, now - newest_pulse), 1) if newest_pulse is not None else None
+            ),
+            "circuit_state": "OPEN" if circuit_open else "CLOSED",
+            "circuit_remaining_sec": 0.0,
+            "error_streak": error_streak,
+            "last_error": backend_error or slowest_last_error,
+            "counts": counts_total,
+            "gap_routes_top": {},
+            "incidents": {"fetched_at": None, "count": 0, "last_sync_epoch": None, "error": incidents_error},
+            "workers": workers_detail,
+            "backend_status": {"state": "error" if backend_error else "ok", "error": backend_error},
+            "bootstrap": {
+                "target_seq": self._reader_target_seq,
+                "scanned_seq": self._reader_scanned_seq,
+                "exhausted": self._reader_exhausted,
+            },
+        }
+        representative = live_ids[0] if live_ids else None
+        if representative is not None:
+            base["writer_session_id"] = workers_detail[representative]["writer_session_id"]
+            base["worker_pid"] = workers_detail[representative]["worker_pid"]
+        if base["last_cycle_epoch"] is not None:
+            base["last_cycle_age_sec"] = round(max(0.0, now - float(base["last_cycle_epoch"])), 1)
+
+        if incidents_snapshot is not None:
+            payload, receive_epoch = incidents_snapshot
+            base["incidents"] = {
+                "fetched_at": payload.get("fetched_at"),
+                "count": len(payload.get("incidents") or []),
+                "last_sync_epoch": receive_epoch,
+                "error": incidents_error,
+            }
+
+        if not live_ids:
+            base["status"] = "degraded"  # mọi worker vắng/chưa có membership
+        elif backend_error:
+            base["status"] = "degraded"  # lỗi operation/quorum phản ánh ngay, không chờ stale 120s
+        elif not base["operating_hours"]:
+            base["status"] = "off_hours"  # backend khỏe + còn worker sống
+        elif any(value is None for value in last_cycle_candidates):
+            base["status"] = "starting"  # chưa có cycle thì chưa coi là thu khỏe
+        elif base["heartbeat_age_sec"] is not None and base["heartbeat_age_sec"] > float(stale_after_sec):
+            base["status"] = "stale"
+        else:
+            base["status"] = "running"
+        return base

@@ -667,8 +667,8 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 **AC**
 
 - [x] Drain tới target khi khỏe; phân biệt complete rỗng/filter với incomplete lỗi.
-- [ ] Buffer/time hữu hạn; incident vẫn cập nhật; first request dùng history khi đủ.
-- [ ] Incomplete không chặn Serving độc lập; replay không sửa live cache/time nguồn.
+- [x] Buffer/time hữu hạn; incident vẫn cập nhật; first request dùng history khi đủ.
+- [x] Incomplete không chặn Serving độc lập; replay không sửa live cache/time nguồn.
 
 **DoD**
 
@@ -683,6 +683,7 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 - Kiểm tra: `pytest tests/eta/test_speed_nats_bootstrap_drain.py` với broker thật ⇒ **6 passed**: multi-page tới target (page_size=2, 5 record, ≥3 lượt); target0 với metadata thành công complete sau một lượt còn metadata lỗi **không** giả thành target0; cả page bị `min_epoch` lọc ⇒ `replayed=0` mà cursor vẫn tiến và vẫn complete khi tới target; prefix hợp lệ + poison ⇒ incomplete và cursor dừng trước poison (record poison vẫn được trả lại đúng seq); producer append trong drain ⇒ số lượt hữu hạn và tail nền nhận phần mới với cùng generation; hết budget 0.1s ⇒ incomplete rồi background phục hồi hết log. Đỏ→xanh: tắt marker ⇒ ca multi-page FAILED (`assert 2 == 5`).
 - Hồi quy nhóm Serving/poller/audit/acceptance (SQLite đường cũ, gồm F02/F03/codex2/DoD-1/DoD-7) ⇒ **37 passed, 2 deselected**.
 - **Pending T10** (Prompt G1 bước 6 sẽ khép trước bàn giao): incident refresh trong lúc bootstrap, "first request dùng history khi đủ", và Serving vẫn phục vụ live khi bootstrap incomplete — đều cần health/app wiring nên kiểm bằng smoke worker→kho→Serving ở T10.
+- **Khép ở T10 (2026-12-10):** smoke worker→kho→Serving xác nhận Serving (external + NATS) bootstrap đọc hết log (`target=97`, `scanned=97`, `exhausted=true`), `/api/health` báo `workers=[speed-0]`, `backend_status=ok`, `incidents.count=1`, và `/api/debug/incidents` trả đúng snapshot `t10-smoke` từ kho chung; Serving vẫn phục vụ khi stream còn record poison (drain incomplete không chặn app). Replay vẫn dùng `update_live_cache=False` như cũ; đối chiếu đầy đủ history→features/ETA với SQLite để T11.
 
 ### T10 — App wiring và health RAM tương thích (B3)
 
@@ -715,14 +716,26 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 
 **AC**
 
-- [ ] Transparency đúng: Serving chỉ biết interface/seeds, không cần biết producer.
-- [ ] API schema cũ dùng được; health không khỏe giả do pulse hoặc TCP-only.
-- [ ] HTTP đọc snapshot RAM, fallback/replay/live priority giữ đúng.
+- [x] Transparency đúng: Serving chỉ biết interface/seeds, không cần biết producer.
+- [x] API schema cũ dùng được; health không khỏe giả do pulse hoặc TCP-only.
+- [x] HTTP đọc snapshot RAM, fallback/replay/live priority giữ đúng.
 
 **DoD**
 
-- [ ] DoD-3/4/5/6, first-station ETA và test audit liên quan đạt cho đường backend tương ứng.
-- [ ] Mất quorum báo degraded có bằng chứng; SQLite thiếu kho/startup lỗi vẫn khởi động/phục hồi theo hợp đồng cũ.
+- [x] DoD-3/4/5/6, first-station ETA và test audit liên quan đạt cho đường backend tương ứng.
+- [x] Mất quorum báo degraded có bằng chứng; SQLite thiếu kho/startup lỗi vẫn khởi động/phục hồi theo hợp đồng cũ.
+
+**T10 implementation notes (2026-12-10)**
+
+- Files: `modules/eta/web_demo/app.py` (external dùng `create_speed_view(role="reader")`), `modules/eta/serving/nats_speed_view.py` (refresh worker metadata từ bucket, `load_health` tổng hợp RAM), `infra/speed/nats/common.conf` (reader thêm API đọc/quản consumer cho `KV_SPEED_WORKERS`); mới `tests/eta/test_speed_nats_serving_health.py`.
+- Wiring: external chọn backend qua factory (SQLite read-only giữ nguyên hợp đồng, NATS dùng adapter); embedded/disabled vẫn `speed_view_store = None` nên **không** khởi chạy producer/refresh NATS. Serving **không** cấu hình worker ID/list: adapter tự liệt kê key trong `SPEED_WORKERS` (thêm đúng `$JS.API.CONSUMER.*` cho reader trên bucket worker — không cấp quyền ghi business data, không dùng credential provision). Adapter khởi tạo không chờ broker (thread nền) nên import app không bị treo.
+- Health RAM: `load_health` chỉ đọc cache (`workers`, `incidents`, `backend_status`, `bootstrap`), không I/O. Counters chỉ cộng từ session đang sống; `last_cycle_epoch` lấy theo worker chậm nhất, có worker chưa cycle ⇒ `starting` (không coi khỏe); expired key rời membership (chỉ còn trong `workers` với `live=false`); circuit OPEN tổng chỉ chẩn đoán; scalar `writer_session_id`/`worker_pid` lấy worker sống ID nhỏ nhất; `incidents` lấy snapshot chung nên worker không nhận HF không ghi đè thành 0. Lỗi operation/quorum ⇒ `degraded` ngay sau timeout (nhịp refresh 2s + op timeout), off_hours chỉ khi backend khỏe **và** còn worker.
+- Kiểm tra:
+  - `pytest tests/eta/test_speed_nats_serving_health.py` (broker thật) ⇒ **2 passed**: hai `load` method **không** gọi network trên thread gọi (instrument `submit` đếm theo thread); tổng hợp hai worker sống ⇒ đại diện ID nhỏ nhất, counters cộng đúng, `starting` khi một worker chưa cycle, incident lấy snapshot chung (1) không bị zero.
+  - **Mất quorum** (dừng nats-a+nats-b, TCP vẫn tới nats-c): trước `status=running`, `backend=ok`, `workers=[speed-0]`; trong lúc mất quorum **`tcp_connected=true`** nhưng `status=degraded`, `backend.error` set (`UnexpectedEOF`/vượt deadline 2s), workers giữ cache chẩn đoán; sau khi start lại ⇒ `running`/`ok` — không khỏe giả do TCP-only/pulse.
+  - **Smoke worker→kho→Serving** (uvicorn + worker NATS thật): `/api/health` `mode=external`, `workers=[speed-0]`, `backend=ok`, `bootstrap={97,97,true}`, `incidents.count=1`; `/api/debug/incidents` trả `t10-smoke`; app phục vụ trong khi stream còn record poison. Worker thoát mã 0; app thoát trong 20s dưới CTRL_BREAK (mã 3 trên Windows — cùng loại dung sai DoD-7 ghi nhận cho tiến trình web).
+  - Hồi quy tổng hợp 13 file speed ⇒ **94 passed, 2 deselected** (gồm DoD-1/DoD-3/4/5/6/DoD-7, first-station ETA, F01–F06, codex1/2, T02–T10).
+- Chưa làm ở T10: chứng minh hai worker chia tuyến theo dữ liệu mới, cross-check log SQLite↔NATS và các phép đo budget thuộc T11/T14; app chạy LAN thật thuộc T13.
 
 ### T11 — Kiểm chứng nhiều process và logic xuyên lớp (B4)
 
@@ -919,6 +932,21 @@ Phần này là **khung cần điền ở T08/T12/T13/T14**, chưa phải lệnh
 .venv\Scripts\python.exe scripts/run_speed_layer.py --interval 45
 # stop: một tín hiệu Ctrl+C/SIGTERM/SIGBREAK cho mỗi process; NATS chặn heartbeat/final-health put
 #       nên record worker hết TTL 20s phía broker, không gia hạn sau khi dừng.
+```
+
+**Lệnh Serving (T10 — external + NATS):**
+
+```text
+# bắt buộc: SPEED_LAYER_MODE=external
+#           SPEED_VIEW_BACKEND=nats
+#           SPEED_NATS_URLS=<seed1,seed2,seed3>
+#           SPEED_NATS_USER/SPEED_NATS_PASSWORD  -> reader_user (chỉ đọc business data/KV,
+#           tự liệt kê worker key; không cấu hình worker ID/list ở Serving)
+# Serving KHÔNG nhận SPEED_WORKER_ID/SPEED_WORKER_IDS.
+.venv\Scripts\python.exe -m uvicorn modules.eta.web_demo.app:app --host 0.0.0.0 --port 8000
+# kiểm: GET /api/health -> poller.mode=external, poller.workers, poller.backend_status, poller.bootstrap
+#       GET /api/debug/incidents -> snapshot incident từ kho chung
+# SQLite/embedded/disabled giữ nguyên cách chạy cũ (không khởi chạy NATS producer/refresh).
 ```
 
 ### 4.2. Bảng kết quả cần điền
