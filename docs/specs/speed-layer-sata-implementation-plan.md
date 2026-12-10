@@ -755,6 +755,15 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 
 ### T11 — Kiểm chứng nhiều process và logic xuyên lớp (B4)
 
+**T11 implementation notes (2026-12-10)**
+
+- Files: mới `tests/eta/test_speed_t11_multi_process.py` (harness 2 writer process thật + 2 reader độc lập + Serving thật); sửa `tests/eta/test_speed_nats_gps_reader.py` để các ca cũ không phụ thuộc record/poison còn lại trên stream dùng chung.
+- **Khép 2 điểm mở của G1:** (a) 5 ca phụ thuộc stream đã cô lập cursor — `test_speed_nats_gps_reader.py` nay **8 passed** (bắt đầu đọc từ `seq_before-1`/`seq_old-1`/`seq_g1-1` thay vì 0, bỏ phụ thuộc `_reader_exhausted` của live head); (b) harness T11 xác nhận luôn `/api/health` (workers + backend + bootstrap), `/api/debug/incidents`, và Serving dừng sạch (giải phóng port).
+- Harness T11 (broker thật): hai worker process `speed-0`/`speed-1` với credential riêng, hai reader độc lập cùng drain toàn log (tập seq của reader sau ⊇ reader trước, không chia đôi, `reset` không xảy ra), record phải giữ kind/route/direction/observed_epoch và **có session của worker thật**; kill `speed-0` ⇒ sau TTL membership chỉ còn `speed-1` (`live=false` cho peer, `workers` giữ chẩn đoán); spawn lại ⇒ chia lại và session mới; Serving thật trả health/incident rồi thoát sạch.
+- **Kiểm:** harness chạy riêng ⇒ **1 passed (36,5s)**. Hồi quy 14 file trên broker thật (cụm mới, `-rf`): **101 passed, 3 failed** — hai ca launcher PowerShell quá 15s là lỗi môi trường nền (đã ghi từ T02/T03) và **một ca là chính harness T11 khi chạy chung suite**.
+- **Blocker T11 chưa khép:** harness T11 **pass khi chạy riêng nhưng fail khi chạy sau 13 file khác trong cùng phiên**. Giả thuyết chưa xác nhận: tương tác với log dùng chung đã phình to (drain có cap `max_calls`/`page_size`) và/hoặc process/thread còn sót từ các file trước ảnh hưởng tới `grew`/session đối chiếu. Chưa tìm được nguyên nhân trong ngân sách lượt này; **chưa chốt T11**, cần cô lập tiếp (ví dụ: chạy harness trên stream sạch hoặc tách phiên) rồi mới đóng AC/DoD T11.
+- **AC/DoD T11:** chưa tick — chờ khép blocker trên.
+
 **Đầu vào:** T01–T10 đạt kiểm tra tập trung. Chưa cần host LAN để đóng phần cross-process.
 
 ```text

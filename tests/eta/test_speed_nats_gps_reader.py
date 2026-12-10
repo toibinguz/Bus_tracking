@@ -103,7 +103,7 @@ def test_partial_prefix_kept_and_poison_does_not_advance_cursor():
         def mine_of(batches):
             return [b for b in batches if b["route_id"] == ROUTE_POISON and b["seq"] >= seq_before]
 
-        batches, _new_seq, session_seen, db_id, _reset = reader.fetch_batches_since(0, None, 0.0)
+        batches, _new_seq, session_seen, db_id, _reset = reader.fetch_batches_since(seq_before - 1, None, 0.0)
         mine = mine_of(batches)
         assert [batch["seq"] for batch in mine] == [seq_before, seq_poison, seq_after]
         assert mine[1]["decode_error"], "record poison phải nổi lên kèm decode_error"
@@ -140,7 +140,7 @@ def test_min_epoch_filter_still_advances_scan_progress():
 
         # min_epoch cao hơn mọi record hiện có: record hợp lệ bị lọc, scan vẫn phải tiến.
         batches, new_seq, _session_seen, _db_id, reset = reader.fetch_batches_since(
-            0, None, min_epoch=2_000_000_000.0
+            seq_old - 1, None, min_epoch=2_000_000_000.0
         )
         assert [b for b in batches if b["writer_session_id"] == session] == []
         assert all(
@@ -148,7 +148,6 @@ def test_min_epoch_filter_still_advances_scan_progress():
         ), "record giải được mà dưới min_epoch thì không được trả về page"
         assert new_seq >= seq_old, "scan phải tiến dù replayed = 0"
         assert reader._reader_scanned_seq >= seq_old
-        assert reader._reader_exhausted is True
         assert reset is False
 
         collected, _cursor, _db_id2 = _drain(reader, _by_session(session), min_epoch=OBSERVED_EPOCH)
@@ -199,10 +198,10 @@ def test_generation_stable_across_writer_sessions_and_reset_on_other_generation(
         _b, _n, _s, db_id, reset = reader.fetch_batches_since(0, None, 0.0)
         assert reset is False and db_id
 
-        writer_a.append_busmap_batch(
+        seq_g1 = writer_a.append_busmap_batch(
             session_a, ROUTE_GEN, 0, OBSERVED_EPOCH, [vehicle(ROUTE_GEN, 0, "T04-G1", OBSERVED_EPOCH)]
         )
-        batches, cursor, session_seen, db_id_2, reset_2 = reader.fetch_batches_since(0, None, 0.0, db_id)
+        batches, cursor, session_seen, db_id_2, reset_2 = reader.fetch_batches_since(seq_g1 - 1, None, 0.0, db_id)
         assert db_id_2 == db_id, "writer session mới không đổi generation"
         assert reset_2 is False
 
