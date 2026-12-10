@@ -1,0 +1,45 @@
+# Host D (example 192.168.10.20): Serving/reader only. NOT a coordinator.
+#
+# Serving has no worker ID/list configuration. It reads the shared NATS stores
+# through the reader credential and its own consumer. It publishes only HTTP
+# 8000 to the LAN user; it does not publish any NATS port.
+#
+# Run with:
+#   docker compose --env-file infra/speed/lan/.env.host-d \
+#     -f infra/speed/lan/compose.host-d.yml up -d
+name: bus-tracking-speed-d
+
+services:
+  serving:
+    image: ${SPEED_APP_IMAGE:-bus-tracking-speed-app:t12-local}
+    networks: [speed-net]
+    restart: unless-stopped
+    environment:
+      SPEED_LAYER_MODE: external
+      SPEED_VIEW_BACKEND: nats
+      SPEED_NATS_URLS: ${SPEED_NATS_URLS:?set in .env.host-d}
+      SPEED_NATS_USER: ${SPEED_NATS_READER_USER:?set in .env.host-d}
+      SPEED_NATS_PASSWORD: ${SPEED_NATS_READER_PASSWORD:?set in .env.host-d}
+      SERVING_DB_PATH: /app/data/serving_bus_system.db
+    ports:
+      - "8000:8000"   # HTTP API/UI to LAN users
+    volumes:
+      - ../../../data/serving_bus_system.db:/app/data/serving_bus_system.db:ro
+      - ../../../data/models:/app/data/models:ro
+      - ../../../data/metadata:/app/data/metadata:ro
+      - ../../../data/ground_truth:/app/data/ground_truth:ro
+    command:
+      - python
+      - -m
+      - uvicorn
+      - modules.eta.web_demo.app:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --timeout-graceful-shutdown
+      - "5"
+
+networks:
+  speed-net:
+    driver: bridge

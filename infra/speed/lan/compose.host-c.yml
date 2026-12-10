@@ -1,0 +1,46 @@
+# Host C (example 192.168.10.13): nats-c only (no Speed/Serving process).
+#
+# LAN profile. No provision service / blocking startup dependency: C must start
+# and join the cluster even when host A is absent from the beginning. Provision
+# is a separate one-off command run when the cluster has quorum.
+#
+# Run with:
+#   docker compose --env-file infra/speed/lan/.env.host-c \
+#     -f infra/speed/lan/compose.host-c.yml up -d
+name: bus-tracking-speed-c
+
+x-nats-env: &nats-env
+  SPEED_NATS_ROUTE_USER: ${SPEED_NATS_ROUTE_USER:?set in .env.host-c}
+  SPEED_NATS_ROUTE_PASSWORD: ${SPEED_NATS_ROUTE_PASSWORD:?set in .env.host-c}
+  SPEED_NATS_ROUTE_PEER1: ${SPEED_NATS_ROUTE_PEER1:?set in .env.host-c}
+  SPEED_NATS_ROUTE_PEER2: ${SPEED_NATS_ROUTE_PEER2:?set in .env.host-c}
+  SPEED_NATS_PROVISION_USER: ${SPEED_NATS_PROVISION_USER:?set in .env.host-c}
+  SPEED_NATS_PROVISION_PASSWORD: ${SPEED_NATS_PROVISION_PASSWORD:?set in .env.host-c}
+  SPEED_NATS_WORKER0_USER: ${SPEED_NATS_WORKER0_USER:?set in .env.host-c}
+  SPEED_NATS_WORKER0_PASSWORD: ${SPEED_NATS_WORKER0_PASSWORD:?set in .env.host-c}
+  SPEED_NATS_WORKER1_USER: ${SPEED_NATS_WORKER1_USER:?set in .env.host-c}
+  SPEED_NATS_WORKER1_PASSWORD: ${SPEED_NATS_WORKER1_PASSWORD:?set in .env.host-c}
+  SPEED_NATS_READER_USER: ${SPEED_NATS_READER_USER:?set in .env.host-c}
+  SPEED_NATS_READER_PASSWORD: ${SPEED_NATS_READER_PASSWORD:?set in .env.host-c}
+
+services:
+  nats-c:
+    image: nats:2.11.0-alpine@sha256:a2a140d1b80479cbd5b38a8b7eca32d2876eefbae8cb8de3c64bc9663fd7039f
+    hostname: nats-c
+    command: ["-c", "/etc/nats/nats-server.conf"]
+    environment: *nats-env
+    ports:
+      - "4222:4222"
+      - "6222:6222"
+    volumes:
+      - ../nats/common.conf:/etc/nats/common.conf:ro
+      - ../nats/nats-c.lan.conf:/etc/nats/nats-server.conf:ro
+      - nats-c-data:/data/jetstream
+    networks: [speed-net]
+
+networks:
+  speed-net:
+    driver: bridge
+
+volumes:
+  nats-c-data:

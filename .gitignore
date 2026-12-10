@@ -3,6 +3,11 @@ Test_tomtom/TOMTOM_API_KEY.txt
 config/TOMTOM_API_KEY.txt
 archive/**/TOMTOM_API_KEY.txt
 access_token_hf.txt
+# SATA-Speed deployment env: real values stay untracked, keep *.example
+/.env
+infra/speed/nats/.env
+infra/speed/lan/.env.host-*
+!infra/speed/lan/.env.host-*.example
 
 # Databases & Large Data (Raw Data)
 *.db

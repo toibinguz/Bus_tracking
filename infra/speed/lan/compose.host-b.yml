@@ -1,0 +1,70 @@
+# Host B (example 192.168.10.12): nats-b + speed-1.
+#
+# LAN profile. No provision service / blocking startup dependency: B must start
+# and run even when host A is absent from the beginning. Provision happens once
+# separately when the cluster has quorum (see plan section 4).
+#
+# Run with:
+#   docker compose --env-file infra/speed/lan/.env.host-b \
+#     -f infra/speed/lan/compose.host-b.yml up -d
+name: bus-tracking-speed-b
+
+x-speed-app: &speed-app
+  image: ${SPEED_APP_IMAGE:-bus-tracking-speed-app:t12-local}
+  networks: [speed-net]
+
+x-nats-env: &nats-env
+  SPEED_NATS_ROUTE_USER: ${SPEED_NATS_ROUTE_USER:?set in .env.host-b}
+  SPEED_NATS_ROUTE_PASSWORD: ${SPEED_NATS_ROUTE_PASSWORD:?set in .env.host-b}
+  SPEED_NATS_ROUTE_PEER1: ${SPEED_NATS_ROUTE_PEER1:?set in .env.host-b}
+  SPEED_NATS_ROUTE_PEER2: ${SPEED_NATS_ROUTE_PEER2:?set in .env.host-b}
+  SPEED_NATS_PROVISION_USER: ${SPEED_NATS_PROVISION_USER:?set in .env.host-b}
+  SPEED_NATS_PROVISION_PASSWORD: ${SPEED_NATS_PROVISION_PASSWORD:?set in .env.host-b}
+  SPEED_NATS_WORKER0_USER: ${SPEED_NATS_WORKER0_USER:?set in .env.host-b}
+  SPEED_NATS_WORKER0_PASSWORD: ${SPEED_NATS_WORKER0_PASSWORD:?set in .env.host-b}
+  SPEED_NATS_WORKER1_USER: ${SPEED_NATS_WORKER1_USER:?set in .env.host-b}
+  SPEED_NATS_WORKER1_PASSWORD: ${SPEED_NATS_WORKER1_PASSWORD:?set in .env.host-b}
+  SPEED_NATS_READER_USER: ${SPEED_NATS_READER_USER:?set in .env.host-b}
+  SPEED_NATS_READER_PASSWORD: ${SPEED_NATS_READER_PASSWORD:?set in .env.host-b}
+
+services:
+  nats-b:
+    image: nats:2.11.0-alpine@sha256:a2a140d1b80479cbd5b38a8b7eca32d2876eefbae8cb8de3c64bc9663fd7039f
+    hostname: nats-b
+    command: ["-c", "/etc/nats/nats-server.conf"]
+    environment: *nats-env
+    ports:
+      - "4222:4222"
+      - "6222:6222"
+    volumes:
+      - ../nats/common.conf:/etc/nats/common.conf:ro
+      - ../nats/nats-b.lan.conf:/etc/nats/nats-server.conf:ro
+      - nats-b-data:/data/jetstream
+    networks: [speed-net]
+
+  speed-1:
+    <<: *speed-app
+    restart: unless-stopped
+    environment:
+      SPEED_LAYER_MODE: external
+      SPEED_VIEW_BACKEND: nats
+      SPEED_NATS_URLS: ${SPEED_NATS_URLS:?set in .env.host-b}
+      SPEED_WORKER_ID: speed-1
+      SPEED_WORKER_IDS: speed-0,speed-1
+      SPEED_NATS_USER: ${SPEED_NATS_WORKER1_USER:?set in .env.host-b}
+      SPEED_NATS_PASSWORD: ${SPEED_NATS_WORKER1_PASSWORD:?set in .env.host-b}
+      SERVING_DB_PATH: /app/data/serving_bus_system.db
+    volumes:
+      - ../../../data/serving_bus_system.db:/app/data/serving_bus_system.db:ro
+      - ../../../data/metadata:/app/data/metadata:ro
+      - ../../../data/ground_truth:/app/data/ground_truth:ro
+    command: ["python", "-m", "modules.eta.serving.speed_worker", "--interval", "45"]
+    depends_on:
+      - nats-b
+
+networks:
+  speed-net:
+    driver: bridge
+
+volumes:
+  nats-b-data:

@@ -880,14 +880,26 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 
 **AC**
 
-- [ ] Có cấu hình đa máy cụ thể, không phụ thuộc DNS bridge xuyên engine hoặc một seed duy nhất.
-- [ ] Tất cả advertised endpoint cần thiết truy cập được trong LAN khi chạy thật.
-- [ ] Serving không cấu hình worker; worker/host đổi không sửa core/interface.
+- [x] Có cấu hình đa máy cụ thể, không phụ thuộc DNS bridge xuyên engine hoặc một seed duy nhất.
+- [ ] Tất cả advertised endpoint cần thiết truy cập được trong LAN khi chạy thật. — CHƯA kiểm: LAN thật chưa chạy.
+- [x] Serving không cấu hình worker; worker/host đổi không sửa core/interface.
 
 **DoD**
 
-- [ ] Có inventory mẫu và lệnh vận hành/rollback đầy đủ trong hai tài liệu.
-- [ ] Kết quả config review, kiểm mạng thật và chưa chạy được tách rõ; không đóng nghiệm thu LAN bằng container.
+- [x] Có inventory mẫu và lệnh vận hành/rollback đầy đủ trong hai tài liệu.
+- [x] Kết quả config review, kiểm mạng thật và chưa chạy được tách rõ; không đóng nghiệm thu LAN bằng container.
+
+**T13 implementation notes (2026-12-10) — cấu hình đã review, LAN thật CHƯA chạy**
+
+- **File mới:** `infra/speed/lan/compose.host-{a,b,c,d}.yml`, `infra/speed/lan/.env.host-{a,b,c,d}.example`, `infra/speed/nats/nats-{a,b,c}.lan.conf`; thêm `.gitignore` cho `.env` thật (giữ `*.example`). Không sửa core; không tạo Markdown thiết kế thứ ba; không đụng `.dockerignore` gốc/HDFS.
+- **Vai trò host:** A = `nats-a + speed-0`; B = `nats-b + speed-1`; C = `nats-c`; D = `serving/reader` (không phải coordinator, không cấu hình worker ID/list).
+- **Advertise/routes LAN:** `client_advertise`/`cluster.advertise` đặt IP LAN ví dụ (`192.168.10.11/12/13`), tuyệt đối không loopback/`0.0.0.0`/DNS bridge Docker. Explicit routes qua `SPEED_NATS_ROUTE_PEER1/PEER2` (mỗi host trỏ đúng hai peer), cùng `cluster.name=speed-sata`, `server_name`/volume riêng. Seed list dùng chung `nats://<A>:4222,<B>:4222,<C>:4222`.
+- **Cổng/firewall:** A/B/C publish `4222`+`6222`; D chỉ publish `8000`; 8222 không publish. Bảng flow: app(A/B/D)→broker 4222; broker↔broker 6222; user→D 8000; Speed→BusMap/HF 443, TimBus 9149 (outbound hiện có). Kèm lệnh `nc`/`Test-NetConnection` kiểm cả 3 seed từ mỗi host.
+- **Auth tách biệt:** route auth (`SPEED_NATS_ROUTE_USER/PASSWORD`) tách khỏi client role (`provision`, `worker0`, `worker1`, `reader`). Secret thật nằm trong `.env.host-*` (đã gitignore); repo chỉ chứa `.example` với giá trị `dev_*` lab.
+- **Provision không chặn startup:** compose từng host **không** có service `provision` và **không** có `depends_on: service_completed_successfully`; provision/verify là lệnh `docker run` một lần khi cụm đủ quorum. Vì vậy B/C vẫn khởi động và join được khi A vắng từ đầu; app không tự provision/purge/recreate.
+- **Cùng image/artifact/digest:** `SPEED_APP_IMAGE` pin tag; phân phối `docker save`/`load` hoặc private registry và đối chiếu `docker image inspect .Id` trên 4 host. Artifact DB/model/metadata/ground_truth cùng revision; model tự validate SHA-256 theo manifest khi khởi động; ghi sha256 DB khi copy.
+- **Đã validate:** `docker compose config` với `--env-file` cho **cả 4 host**: exit 0, không warning; `nats-server -t` cho **cả 3 broker**: hợp lệ. Render xác nhận: A/B/C chỉ publish `4222`+`6222`, D chỉ `8000`; A `SPEED_WORKER_ID=speed-0`/B `speed-1` cùng `SPEED_WORKER_IDS=speed-0,speed-1`; D (serving) không có worker config; **0** `service_completed_successfully` (không provision dependency).
+- **Giới hạn (trung thực):** **LAN thật chưa chạy** — không có host/IP/firewall/secret thật trong phiên này. Không đánh dấu AC "advertised endpoint truy cập được" và không đóng nghiệm thu bằng container một máy. Việc deploy/tắt host A/B/C thật thuộc T14 (khi có môi trường).
 
 ### T14 — Thử lỗi, đo SATA và kết luận (B4)
 
@@ -945,7 +957,7 @@ Không kiểm mọi interleaving/exact-once hoặc phục hồi toàn state. Kh�
 
 ## 4. Vận hành và evidence sau triển khai
 
-Phần này là **khung cần điền ở T08/T12/T13/T14**. Lệnh worker/Serving (T08/T10) và demo Docker một máy (T12) đã có dưới đây; lệnh nhiều máy (T13) và evidence đo (T14) còn để trống. Không chạy lệnh NATS app trước khi các phần tương ứng đã làm xong.
+Phần này là **khung cần điền ở T08/T12/T13/T14**. Lệnh worker/Serving (T08/T10), demo Docker một máy (T12) và cấu hình/lệnh cụm LAN (T13 — mới review, LAN thật chưa chạy) đã có dưới đây; evidence đo (T14) còn để trống. Không chạy lệnh NATS app trước khi các phần tương ứng đã làm xong.
 
 ### 4.1. Thứ tự vận hành phải được ghi thành lệnh cụ thể
 
@@ -1032,6 +1044,83 @@ docker compose -f docker-compose.speed.yml down -v
 - Publish: chỉ `serving` `127.0.0.1:8000:8000`; NATS/6222/8222 không publish ra host.
 - Serving DB mở `mode=ro` nên không cần bản writable; không sửa core để ép read-only.
 
+### 4.1b. Cụm LAN nhiều máy (T13 — cấu hình đã review; LAN thật CHƯA chạy)
+
+**Inventory mẫu (thay bằng IP/DNS LAN thật):**
+
+| Host | IP ví dụ | Thành phần | Cổng vào |
+|---|---|---|---|
+| A | `192.168.10.11` | nats-a, speed-0 | TCP 4222 (client), TCP 6222 (peer) |
+| B | `192.168.10.12` | nats-b, speed-1 | TCP 4222 (client), TCP 6222 (peer) |
+| C | `192.168.10.13` | nats-c | TCP 4222 (client), TCP 6222 (peer) |
+| D | `192.168.10.20` | Serving/reader (không phải coordinator) | HTTP 8000 (người dùng); NATS outbound |
+
+**File cấu hình mẫu:** `infra/speed/lan/compose.host-{a,b,c,d}.yml`, `infra/speed/lan/.env.host-{a,b,c,d}.example`, và broker `infra/speed/nats/nats-{a,b,c}.lan.conf`. Chỉ copy `.env` mẫu thành `.env.host-*` (đã gitignore), điền secret thật; sửa `client_advertise`/`cluster.advertise` trong `nats-*.lan.conf` thành IP/DNS LAN thật (không dùng `127.0.0.1`, `0.0.0.0`, tên DNS bridge Docker). Explicit routes lấy từ `SPEED_NATS_ROUTE_PEER1/PEER2` (full URL `nats-route://<route-user>:<secret>@<peer-ip>:6222`), mỗi host trỏ đúng hai peer còn lại, cùng `cluster.name=speed-sata`, `server_name`/volume riêng.
+
+**Chuẩn bị image/artifact (cùng digest trên 4 host):**
+
+```bash
+# Build 1 lần trên build-host rồi phân phối (hoặc private registry), cùng tag/ID.
+docker save bus-tracking-speed-app:t12-local -o speed-app-t12.tar
+# trên từng host: docker load -i speed-app-t12.tar
+docker image inspect bus-tracking-speed-app:t12-local --format '{{.Id}}'   # phải giống nhau
+# Artifact local cùng revision: data/serving_bus_system.db, data/models,
+# data/metadata, data/ground_truth. Ghi sha256; model tự kiểm hash theo manifest.
+```
+
+**Lệnh per-host (broker A/B/C dựng trước, B/C phải lên được khi A vắng):**
+
+```bash
+# host A (nats-a + speed-0). B/C tương tự với compose/env tương ứng.
+cp infra/speed/lan/.env.host-a.example infra/speed/lan/.env.host-a   # điền secret thật
+docker compose --env-file infra/speed/lan/.env.host-a \
+  -f infra/speed/lan/compose.host-a.yml up -d
+# host B: compose.host-b.yml (nats-b + speed-1); host C: compose.host-c.yml (nats-c)
+# host D: compose.host-d.yml (serving) -> docker compose ... up -d serving
+
+# PROVISION: lệnh RIÊNG, một lần, khi đủ 3 broker + quorum. KHÔNG phải dependency startup.
+docker run --rm --env-file infra/speed/lan/.env.host-d \
+  bus-tracking-speed-app:t12-local \
+  python scripts/provision_speed_nats.py --require-all-replicas
+# VERIFY (không tạo/sửa): thêm --verify-only
+docker run --rm --env-file infra/speed/lan/.env.host-d \
+  bus-tracking-speed-app:t12-local \
+  python scripts/provision_speed_nats.py --require-all-replicas --verify-only
+
+# APP START / STOP / RESTART (ví dụ host A/D; host B đổi service sang speed-1)
+docker compose --env-file infra/speed/lan/.env.host-a -f infra/speed/lan/compose.host-a.yml up -d speed-0
+docker compose --env-file infra/speed/lan/.env.host-a -f infra/speed/lan/compose.host-a.yml stop speed-0
+docker compose --env-file infra/speed/lan/.env.host-a -f infra/speed/lan/compose.host-a.yml restart speed-0
+
+# ROLLBACK code/image: GIỮ volume/kho; đổi SPEED_APP_IMAGE về tag cũ rồi up -d.
+# Không purge JetStream volume, không copy log NATS sang SQLite để "che" rollback.
+# 1) edit .env.host-x: SPEED_APP_IMAGE=<previous-tag>   2) compose ... up -d
+```
+
+**Firewall flows (chỉ mở đúng các đường này):**
+
+| Nguồn | Đích | Proto/Port | Mục đích |
+|---|---|---|---|
+| A/B (speed), D (serving) | A/B/C | TCP 4222 | JetStream client (GPS/incident/health/consumer) |
+| A/B/C | A/B/C | TCP 6222 | Đồng bộ cluster/replication |
+| Người dùng (subnet lab) | D | TCP 8000 | HTTP API/UI/ETA |
+| A/B | BusMap/HF (443), TimBus (9149) | TCP outbound | Nguồn live/gap-fill hiện có, nếu egress được cấp |
+
+Không mở 8222 ra LAN (chỉ quản trị local); không Internet-facing; không advertise địa chỉ bridge/loopback.
+
+**Kiểm kết nối tới cả 3 seed (chạy trên A/B/D trước khi start app):**
+
+```bash
+for ip in 192.168.10.11 192.168.10.12 192.168.10.13; do
+  nc -z -w3 "$ip" 4222 && echo "$ip:4222 OK" || echo "$ip:4222 FAIL"
+done
+# Windows PowerShell:
+# foreach ($ip in "192.168.10.11","192.168.10.12","192.168.10.13") {
+#   "$ip: " + (Test-NetConnection $ip -Port 4222 -InformationLevel Quiet) }
+```
+
+**Trạng thái T13:** cấu hình đã review và validate `docker compose config` cho cả 4 host (exit 0, không warning) + `nats-server -t` hợp lệ cho 3 broker. **LAN thật CHƯA chạy**: không có host/IP/firewall/secret thật trong phiên này, nên **không** đánh dấu AC "advertised endpoint truy cập được" hay "tắt host A/B/C thật"; không dùng container một máy để đóng nghiệm thu LAN.
+
 ### 4.2. Bảng kết quả cần điền
 
 | Hạng mục | Môi trường | Kết quả hiện tại | Evidence cần bổ sung |
@@ -1042,7 +1131,7 @@ docker compose -f docker-compose.speed.yml down -v
 | Hai process chia tuyến/HF | Process + broker thật (T11/T12) | PASS chia tuyến 24/24 phủ 48 và takeover phủ 48; incident monotonic qua kho chung ở T11. Docker: HF `incidents=ERR` do cố ý không ship token (thuộc T14) | note T11, note T12 |
 | Bootstrap/health/interface | App + broker thật (T10–T12) | PASS: `/api/health` external + `model_available`; `/api/debug/incidents`; bootstrap scanned; 104 passed | note T11, note T12 |
 | Demo một máy | Docker một host (T12) | PASS: config/build/up/health; hai worker ghi 24/24 phủ 48; stop `speed-0+nats-a` survivor phủ 48 tuyến; stop riêng `nats-b`/`nats-c` vẫn healthy; `db_id` không đổi | note T12; CHƯA phải tắt host LAN thật |
-| Chạy và tắt host A/B/C | LAN nhiều máy | Chưa chạy | Inventory/mạng, lỗi/tự tiếp quản/data mới |
+| Chạy và tắt host A/B/C | LAN nhiều máy | CHƯA CHẠY (thiếu host LAN thật): cấu hình 4 host đã review, `docker compose config` (4/4) và `nats-server -t` (3/3) pass | note T13; cần IP/firewall/secret thật + deploy rồi đo/tắt host thật |
 | Budget45/10/30/150s | Profile1N công bố | Chưa đo | Thời điểm/số mẫu/ít nhất3 lượt chính |
 
 Review và diagram không thay bằng chứng runtime. Đã chốt thiết kế không đồng nghĩa đã đạt SATA hoặc đã có quyền tự triển khai các máy thật.
