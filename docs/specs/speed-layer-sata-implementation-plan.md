@@ -315,7 +315,7 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 - Files: `modules/eta/serving/nats_speed_view.py` (`save_incidents`, `load_incidents`, vòng refresh nền + helper; config `incidents_refresh_sec=2.0`); mới `tests/eta/test_speed_nats_incidents.py`.
 - Kho `SPEED_INCIDENTS/latest` (không TTL, không ghi `msg_ttl`) lưu envelope `{"payload": <payload gốc>, "receive_epoch": <epoch>}` ⇒ giữ payload và **receive epoch gốc**; đọc lại không làm mới epoch.
 - Guard source-time dùng đúng `parse_strict_incident_epoch` (import trễ để đường NATS không kéo stack Serving) + luật monotonic của `SpeedViewStore.save_incidents`: payload không phải dict ⇒ `False`; `fetched_at` sai ⇒ `False` (không fallback sang `updated_epoch`); thiếu `fetched_at` không thay bản có timestamp; nguồn cũ hơn ⇒ `False`; **bằng timestamp vẫn nhận** kể cả nội dung rỗng.
-- CAS: `get` revision → kiểm guard → `update(last=revision)`; key chưa có ⇒ `create`; conflict `KeyWrongLastSequenceError` ⇒ đọc lại và kiểm lại trong deadline `op_timeout_sec`; hết deadline ⇒ `False` (không put mù, không báo thành công giả).
+- CAS: `get` revision → kiểm guard → `update(last=revision)`; key chưa có ⇒ `create`; conflict `KeyWrongLastSequenceError` ⇒ đọc lại và kiểm lại trong deadline `op_timeout_sec`; hết deadline ⇒ `raise` (không put mù, không báo thành công giả).
 - RAM: chỉ vai trò reader sở hữu **thread nền riêng** `NatsSpeedViewIncidents` (mặc định 2s) refresh độc lập GPS; `load_incidents()` chỉ trả bản sao RAM (không I/O trên thread HTTP). Lỗi refresh ⇒ giữ snapshot cũ + tuổi nguồn gốc và báo `incidents_backend_error`; snapshot rỗng hợp lệ khác "chưa đọc được" (`None`); key chưa tồn tại ⇒ `None`, không phải lỗi. `close()` dừng thread refresh trước khi đóng transport.
 - Kiểm tra:
   - `pytest tests/eta/test_speed_nats_*` với cụm thật ⇒ **34 passed** (13 T02 + 4 T03 + 8 T04 + 9 T05); không broker ⇒ **10 passed, 24 skipped**.
@@ -360,14 +360,29 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 
 **AC**
 
-- [ ] Heartbeat/save_health không ghi lùi snapshot do race; pulse không giả progress.
-- [ ] Membership không phụ thuộc clock worker; not-found khác lỗi; self thiếu thì không có assignment hợp lệ.
-- [ ] Heartbeat chạy ngoài giờ và dừng khi worker dừng, không gia hạn sau final health.
+- [x] Heartbeat/save_health không ghi lùi snapshot do race; pulse không giả progress.
+- [x] Membership không phụ thuộc clock worker; not-found khác lỗi; self thiếu thì không có assignment hợp lệ.
+- [x] Heartbeat chạy ngoài giờ và dừng khi worker dừng, không gia hạn sau final health.
 
 **DoD**
 
-- [ ] Test race có barrier/event ép heartbeat và save_health xen nhau, không chỉ sleep hy vọng gặp race.
-- [ ] Test TTL với broker thật và client clock offset; lỗi membership đọc/ghi, stop/final-health được kiểm tra. Không thay giờ OS.
+- [x] Test race có barrier/event ép heartbeat và save_health xen nhau, không chỉ sleep hy vọng gặp race.
+- [x] Test TTL với broker thật và client clock offset; lỗi membership đọc/ghi, stop/final-health được kiểm tra. Không thay giờ OS.
+
+**T06 implementation notes (2026-12-10)**
+
+- Files: `modules/eta/serving/nats_speed_view.py` (`save_health` thật, `begin_shutdown`, heartbeat nền, `read_membership_frame`, `cached_membership_frame`, `compute_assignment`, helper KV workers; config `heartbeat_interval_sec=5.0`); mới `tests/eta/test_speed_nats_workers.py`.
+- Record worker ở KV `SPEED_WORKERS/<worker_id>` chứa `{worker_id, writer_session_id, pid, pulse_epoch, business_epoch, business_health}`; TTL 20s **do bucket broker quản** (`kv.put`, không `msg_ttl`, không create-only TTL) nên mỗi nhịp/heartbeat làm mới hạn phía broker.
+- **Một lock chung** cho `save_health` và heartbeat, bao trọn "cập nhật `_business_health` → dựng record → put → chờ ACK" nên heartbeat không thể ghi bản business cũ sau bản mới. Heartbeat chỉ đổi `pulse_epoch` và giữ nguyên `business_health`/`business_epoch` (pulse không giả progress); put lỗi ⇒ giữ bản business mới nhất cho nhịp sau thử lại.
+- Không giữ `poller._state_lock` khi chờ NATS: các call site trong poller gọi `save_health` ngoài vùng lock, adapter chỉ dùng lock riêng + transport, callback event-loop không chờ lock của caller.
+- Frame trước lượt: `read_membership_frame()` ACK heartbeat của mình rồi đọc đúng các ID đã cấu hình; `get` thành công = sống, not-found/hết TTL = vắng, lỗi = **frame lỗi** (một key lỗi KHÔNG được biến thành peer vắng); self thiếu ⇒ frame không hợp lệ ⇒ không assignment. Frame cuối được cache (`cached_membership_frame`) cho chẩn đoán/T10, không I/O.
+- `compute_assignment(live_worker_ids, route_ids)`: `R=sorted(route_ids)`, `L=sorted(live)`; tuyến `R[i]` thuộc `L[i mod len(L)]`; HF cho ID nhỏ nhất; self không sống ⇒ `([], False)`; không sửa catalog của service.
+- Shutdown: `begin_shutdown()` chặn put heartbeat/final-health mới và dừng thread nền hữu hạn (không delete key, chờ TTL); `close()` gọi nó trước khi đóng transport. `load_health` (tổng hợp schema API từ frame/cache) **để T10** theo đúng bước 8 của T06.
+- Kiểm tra:
+  - `pytest tests/eta/test_speed_nats_*` với cụm thật ⇒ **44 passed** (13 T02 + 4 T03 + 8 T04 + 12 T05 + 7 T06); không broker ⇒ **11 passed, 32 skipped**.
+  - T06 test: record + heartbeat chỉ đổi pulse (tiến độ nghiệp vụ giữ nguyên); **race bằng event gate** ép heartbeat đang giữ put trong khi `save_health` phải chờ lock nên bản mới không bị ghi đè; frame phân biệt vắng/lỗi và đòi self; **TTL broker-side** (peer hết TTL sau 21s dù đồng hồ client lệch +1h, không đổi giờ OS); shutdown chặn final-health (pulse không đổi); put lỗi giữ bản business mới nhất để nhịp sau thử lại; assignment sort/modulo + cờ HF (kể cả survivor).
+  - Hồi quy `test_speed_layer_decoupling.py` + `test_speed_serving_audit_fixes.py` + `test_speed_view_acceptance.py` + `test_speed_poller_and_feedback.py` ⇒ **29 passed, 2 deselected**.
+- Chưa làm ở T06: nối frame/assignment vào `run_once` (T07) và schema API health (T10).
 
 ### T07 — Gắn phân công vào poller, HF và skip 5s (B2)
 

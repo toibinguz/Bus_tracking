@@ -21,6 +21,7 @@ import os
 import threading
 import time
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
+from uuid import uuid4
 
 try:  # dependency tùy chọn; chỉ cần khi SPEED_VIEW_BACKEND=nats
     import nats
@@ -77,6 +78,8 @@ class NatsSpeedViewConfig:
     page_size: int = 200
     #: Nhịp refresh snapshot incident trong RAM (độc lập GPS), khớp nhịp sync ~2s.
     incidents_refresh_sec: float = 2.0
+    #: Nhịp heartbeat nền của worker; TTL 20s do bucket broker quản (không dùng TTL host/per-key).
+    heartbeat_interval_sec: float = 5.0
     gps_stream: str = "SPEED_GPS"
     incidents_bucket: str = "SPEED_INCIDENTS"
     workers_bucket: str = "SPEED_WORKERS"
@@ -356,6 +359,24 @@ class NatsSpeedView:
                 target=self._incidents_refresh_loop, name="NatsSpeedViewIncidents", daemon=True
             )
             self._incidents_thread.start()
+        # --- Heartbeat / membership (vai trò worker). Một lock cục bộ cho record của writer.
+        self._now_fn: Callable[[], float] = time.time
+        self._stopping = threading.Event()
+        self._health_lock = threading.Lock()
+        self._business_health: Optional[Dict[str, Any]] = None
+        self._business_epoch: Optional[float] = None
+        self._process_session = uuid4().hex
+        self._writer_session_id = self._process_session
+        self._pid = os.getpid()
+        self._heartbeat_stop = threading.Event()
+        self._heartbeat_thread: Optional[threading.Thread] = None
+        self._frame_lock = threading.Lock()
+        self._frame_cache: Optional[Dict[str, Any]] = None
+        if config.role == ROLE_WRITER:
+            self._heartbeat_thread = threading.Thread(
+                target=self._heartbeat_loop, name="NatsSpeedViewHeartbeat", daemon=True
+            )
+            self._heartbeat_thread.start()
 
     # ----------------------------------------------------------- lifecycle
     def wait_ready(self, timeout: Optional[float] = None) -> bool:
@@ -406,13 +427,8 @@ class NatsSpeedView:
         return self._transport.submit(_op)
 
     def close(self) -> None:
-        """Idempotent: ngừng thread refresh incident trước, rồi ngừng task/loop/thread transport."""
-        self._incidents_stop.set()
-        thread = self._incidents_thread
-        if thread is not None and thread.is_alive():
-            thread.join(timeout=3.0)
-        if thread is None or not thread.is_alive():
-            self._incidents_thread = None
+        """Idempotent: chặn put mới + dừng thread nền trước, rồi ngừng task/loop/thread transport."""
+        self.begin_shutdown()
         self._transport.close()
 
     # ----------------------------------------------------------- writes (Speed worker)
@@ -503,7 +519,166 @@ class NatsSpeedView:
         snapshot: Dict[str, Any],
         heartbeat_epoch: float,
     ) -> None:
-        raise NotImplementedError("NatsSpeedView.save_health được cài ở T06")
+        """Ghi record worker (session, pulse, health nghiệp vụ mới nhất) qua cùng lock với heartbeat.
+
+        Lock bao trọn "cập nhật business → dựng record → put → chờ ACK" nên heartbeat không thể
+        chen vào ghi bản business cũ sau bản mới. Sau stop guard thì không put mới (không gia hạn TTL).
+        """
+        if self._stopping.is_set():
+            return
+        with self._health_lock:
+            if self._stopping.is_set():
+                return
+            self._writer_session_id = str(writer_session_id) if writer_session_id else self._process_session
+            self._pid = int(pid)
+            self._business_health = copy.deepcopy(snapshot) if isinstance(snapshot, dict) else {}
+            self._business_epoch = float(heartbeat_epoch)
+            self._put_worker_record(float(heartbeat_epoch), self._now_fn())
+
+    def begin_shutdown(self) -> None:
+        """Chặn heartbeat/final-health put mới và dừng thread nền hữu hạn (không delete key, chờ TTL)."""
+        self._stopping.set()
+        self._heartbeat_stop.set()
+        self._incidents_stop.set()
+        for attr in ("_heartbeat_thread", "_incidents_thread"):
+            thread = getattr(self, attr)
+            if thread is not None and thread.is_alive():
+                thread.join(timeout=3.0)
+            if thread is None or not thread.is_alive():
+                setattr(self, attr, None)
+
+    def _build_worker_record(self, pulse_epoch: float, heartbeat_epoch: float) -> bytes:
+        return json.dumps(
+            {
+                "worker_id": self.config.worker_id,
+                "writer_session_id": self._writer_session_id,
+                "pid": int(self._pid),
+                "pulse_epoch": float(pulse_epoch),
+                "business_epoch": float(heartbeat_epoch),
+                "business_health": self._business_health,
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+
+    def _put_worker_record(self, heartbeat_epoch: float, pulse_epoch: float) -> None:
+        """Gọi trong `_health_lock`: dựng record từ health nghiệp vụ mới nhất rồi put và chờ ACK."""
+        key = self.config.worker_id
+        if not key:
+            raise NatsSpeedViewError("Vai trò writer cần SPEED_WORKER_ID để ghi heartbeat")
+        value = self._build_worker_record(pulse_epoch, heartbeat_epoch)
+        self._transport.submit(lambda client: self._workers_put_op(client, key, value))
+
+    def _heartbeat_once(self) -> None:
+        """Một nhịp heartbeat: chỉ đổi pulse và gắn health nghiệp vụ mới nhất (không giả progress)."""
+        if self._stopping.is_set():
+            return
+        with self._health_lock:
+            if self._stopping.is_set():
+                return
+            self._pid = int(self._pid)
+            self._put_worker_record(self._business_epoch or 0.0, self._now_fn())
+
+    def _heartbeat_loop(self) -> None:
+        while not self._heartbeat_stop.wait(float(self.config.heartbeat_interval_sec)):
+            try:
+                self._heartbeat_once()
+            except Exception as exc:  # noqa: BLE001 - nhịp sau thử lại, không làm chết thread
+                logger.debug("Heartbeat NATS lỗi (thử lại nhịp sau): %s", exc)
+
+    def read_membership_frame(self) -> Dict[str, Any]:
+        """Frame trước lượt: ACK heartbeat của mình rồi đọc các worker ID đã cấu hình.
+
+        `get` thành công = sống; not-found/hết TTL = vắng; lỗi = frame lỗi (một key lỗi KHÔNG
+        được biến thành danh sách peer vắng). Self phải tồn tại thì frame mới hợp lệ.
+        """
+        frame: Dict[str, Any] = {
+            "valid": False,
+            "worker_ids": [],
+            "workers": {},
+            "self_present": False,
+            "error": None,
+        }
+        if not self.config.worker_id or self._stopping.is_set():
+            frame["error"] = "no_worker_id" if not self.config.worker_id else "stopping"
+            self._cache_frame(frame)
+            return frame
+        try:
+            self._heartbeat_once()  # ACK heartbeat của chính mình trước
+        except Exception as exc:  # noqa: BLE001
+            frame["error"] = f"heartbeat: {type(exc).__name__}: {exc}"
+            self._cache_frame(frame)
+            return frame
+
+        ids = tuple(self.config.worker_ids) or (self.config.worker_id,)
+        workers: Dict[str, Any] = {}
+        errors: List[str] = []
+        for worker_id in ids:
+            try:
+                record = self._read_worker_record(worker_id)
+            except Exception as exc:  # noqa: BLE001 - lỗi đọc KHÁC vắng mặt
+                errors.append(f"{worker_id}: {type(exc).__name__}: {exc}")
+                continue
+            if record is not None:
+                workers[worker_id] = record
+
+        frame["workers"] = workers
+        frame["worker_ids"] = sorted(workers)
+        frame["self_present"] = self.config.worker_id in workers
+        if errors:
+            frame["error"] = "; ".join(errors)
+        else:
+            frame["valid"] = frame["self_present"]
+            if not frame["self_present"]:
+                frame["error"] = "self_missing"
+        self._cache_frame(frame)
+        return frame
+
+    def _cache_frame(self, frame: Dict[str, Any]) -> None:
+        with self._frame_lock:
+            self._frame_cache = copy.deepcopy(frame)
+
+    def cached_membership_frame(self) -> Optional[Dict[str, Any]]:
+        """Bản sao frame gần nhất trong RAM (cho health/chẩn đoán, không I/O)."""
+        with self._frame_lock:
+            return copy.deepcopy(self._frame_cache) if self._frame_cache is not None else None
+
+    def compute_assignment(
+        self, live_worker_ids: Any, route_ids: Any
+    ) -> Tuple[List[int], bool]:
+        """`R=sorted(route_ids)`, `L=sorted(live)`: tuyến `R[i]` thuộc `L[i mod len(L)]`; HF cho ID nhỏ nhất."""
+        live = sorted(str(w) for w in live_worker_ids)
+        routes = sorted(int(r) for r in route_ids)
+        me = self.config.worker_id
+        if not live or me not in live:
+            return [], False
+        assigned = [route for index, route in enumerate(routes) if live[index % len(live)] == me]
+        return assigned, live[0] == me
+
+    async def _workers_put_op(self, client: Any, key: str, value: bytes) -> None:
+        kv = await client.jetstream(timeout=float(self.config.op_timeout_sec)).key_value(
+            self.config.workers_bucket
+        )
+        await kv.put(key, value)  # TTL 20s do bucket quản, không set msg_ttl
+
+    async def _workers_get_op(self, client: Any, key: str) -> Optional[bytes]:
+        kv = await client.jetstream(timeout=float(self.config.op_timeout_sec)).key_value(
+            self.config.workers_bucket
+        )
+        try:
+            entry = await kv.get(key)
+        except (nats_js_errors.KeyNotFoundError, nats_js_errors.KeyDeletedError):
+            return None
+        return entry.value
+
+    def _read_worker_record(self, worker_id: str) -> Optional[dict]:
+        raw = self._transport.submit(lambda client: self._workers_get_op(client, worker_id))
+        if raw is None:
+            return None
+        decoded = json.loads(raw.decode("utf-8"))
+        if not isinstance(decoded, dict):
+            raise NatsSpeedViewError(f"Record worker {worker_id!r} không phải JSON object")
+        return decoded
 
     def prune_expired(
         self,
@@ -889,4 +1064,6 @@ class NatsSpeedView:
         now_epoch: float,
         stale_after_sec: float = DEFAULT_HEALTH_STALE_SEC,
     ) -> Dict[str, Any]:
-        raise NotImplementedError("NatsSpeedView.load_health được cài ở T06")
+        raise NotImplementedError(
+            "NatsSpeedView.load_health (tổng hợp schema API từ frame/cache) được cài ở T10"
+        )
