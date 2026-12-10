@@ -15,9 +15,21 @@ x-nats-env: &nats-env
   SPEED_NATS_READER_USER: ${SPEED_NATS_READER_USER:-reader_user}
   SPEED_NATS_READER_PASSWORD: ${SPEED_NATS_READER_PASSWORD:-dev_reader_change_me}
 
+# One app image (same code revision) for both Speed workers and Serving; the
+# command/env differ per service. Image tag is pinned; built with BuildKit so
+# infra/speed/Dockerfile.dockerignore applies.
+x-speed-app: &speed-app
+  build:
+    context: .
+    dockerfile: infra/speed/Dockerfile
+  image: ${SPEED_APP_IMAGE:-bus-tracking-speed-app:t12-local}
+  networks: [speed-net]
+
+x-nats-urls: &nats-urls "nats://nats-a:4222,nats://nats-b:4222,nats://nats-c:4222"
+
 services:
   nats-a:
-    image: nats:2.11.0-alpine
+    image: nats:2.11.0-alpine@sha256:a2a140d1b80479cbd5b38a8b7eca32d2876eefbae8cb8de3c64bc9663fd7039f
     hostname: nats-a
     command: ["-c", "/etc/nats/nats-server.conf"]
     environment: *nats-env
@@ -28,7 +40,7 @@ services:
     networks: [speed-net]
 
   nats-b:
-    image: nats:2.11.0-alpine
+    image: nats:2.11.0-alpine@sha256:a2a140d1b80479cbd5b38a8b7eca32d2876eefbae8cb8de3c64bc9663fd7039f
     hostname: nats-b
     command: ["-c", "/etc/nats/nats-server.conf"]
     environment: *nats-env
@@ -39,7 +51,7 @@ services:
     networks: [speed-net]
 
   nats-c:
-    image: nats:2.11.0-alpine
+    image: nats:2.11.0-alpine@sha256:a2a140d1b80479cbd5b38a8b7eca32d2876eefbae8cb8de3c64bc9663fd7039f
     hostname: nats-c
     command: ["-c", "/etc/nats/nats-server.conf"]
     environment: *nats-env
@@ -48,6 +60,110 @@ services:
       - ./infra/speed/nats/nats-c.conf:/etc/nats/nats-server.conf:ro
       - nats-c-data:/data/jetstream
     networks: [speed-net]
+
+  # ---------------------------------------------------------------------------
+  # Single-host demo app tier (same image as Speed workers/Serving).
+  # ---------------------------------------------------------------------------
+
+  # One-shot: provision + verify JetStream stores on the 3-node cluster.
+  # Bounded retry so the app tier does not rely on depends_on alone.
+  provision:
+    <<: *speed-app
+    restart: "no"
+    environment:
+      SPEED_NATS_URLS: *nats-urls
+      SPEED_NATS_PROVISION_USER: ${SPEED_NATS_PROVISION_USER:-provision_user}
+      SPEED_NATS_PROVISION_PASSWORD: ${SPEED_NATS_PROVISION_PASSWORD:-dev_provision_change_me}
+    command:
+      - sh
+      - -c
+      - >-
+        i=0; while [ $$i -lt 15 ]; do
+        python scripts/provision_speed_nats.py --require-all-replicas && exit 0;
+        i=$$((i+1)); echo "provision retry $$i"; sleep 2;
+        done; echo "provision failed after retries"; exit 1
+    depends_on:
+      - nats-a
+      - nats-b
+      - nats-c
+
+  # Speed worker 0 (worker0 credential). load_model=False (no model needed).
+  speed-0:
+    <<: *speed-app
+    restart: unless-stopped
+    environment:
+      SPEED_LAYER_MODE: external
+      SPEED_VIEW_BACKEND: nats
+      SPEED_NATS_URLS: *nats-urls
+      SPEED_WORKER_ID: speed-0
+      SPEED_WORKER_IDS: speed-0,speed-1
+      SPEED_NATS_USER: ${SPEED_NATS_WORKER0_USER:-worker0_user}
+      SPEED_NATS_PASSWORD: ${SPEED_NATS_WORKER0_PASSWORD:-dev_worker0_change_me}
+      SERVING_DB_PATH: /app/data/serving_bus_system.db
+    volumes:
+      - ./data/serving_bus_system.db:/app/data/serving_bus_system.db:ro
+      - ./data/metadata:/app/data/metadata:ro
+      - ./data/ground_truth:/app/data/ground_truth:ro
+    command: ["python", "-m", "modules.eta.serving.speed_worker", "--interval", "45"]
+    depends_on:
+      provision:
+        condition: service_completed_successfully
+
+  # Speed worker 1 (worker1 credential).
+  speed-1:
+    <<: *speed-app
+    restart: unless-stopped
+    environment:
+      SPEED_LAYER_MODE: external
+      SPEED_VIEW_BACKEND: nats
+      SPEED_NATS_URLS: *nats-urls
+      SPEED_WORKER_ID: speed-1
+      SPEED_WORKER_IDS: speed-0,speed-1
+      SPEED_NATS_USER: ${SPEED_NATS_WORKER1_USER:-worker1_user}
+      SPEED_NATS_PASSWORD: ${SPEED_NATS_WORKER1_PASSWORD:-dev_worker1_change_me}
+      SERVING_DB_PATH: /app/data/serving_bus_system.db
+    volumes:
+      - ./data/serving_bus_system.db:/app/data/serving_bus_system.db:ro
+      - ./data/metadata:/app/data/metadata:ro
+      - ./data/ground_truth:/app/data/ground_truth:ro
+    command: ["python", "-m", "modules.eta.serving.speed_worker", "--interval", "45"]
+    depends_on:
+      provision:
+        condition: service_completed_successfully
+
+  # Serving reader (Uvicorn, reader credential). Only this service is published
+  # to the host, and only on loopback; NATS stays inside speed-net.
+  serving:
+    <<: *speed-app
+    restart: unless-stopped
+    environment:
+      SPEED_LAYER_MODE: external
+      SPEED_VIEW_BACKEND: nats
+      SPEED_NATS_URLS: *nats-urls
+      SPEED_NATS_USER: ${SPEED_NATS_READER_USER:-reader_user}
+      SPEED_NATS_PASSWORD: ${SPEED_NATS_READER_PASSWORD:-dev_reader_change_me}
+      SERVING_DB_PATH: /app/data/serving_bus_system.db
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./data/serving_bus_system.db:/app/data/serving_bus_system.db:ro
+      - ./data/models:/app/data/models:ro
+      - ./data/metadata:/app/data/metadata:ro
+      - ./data/ground_truth:/app/data/ground_truth:ro
+    command:
+      - python
+      - -m
+      - uvicorn
+      - modules.eta.web_demo.app:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --timeout-graceful-shutdown
+      - "5"
+    depends_on:
+      provision:
+        condition: service_completed_successfully
 
 networks:
   speed-net:

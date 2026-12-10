@@ -835,14 +835,25 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 
 **AC**
 
-- [ ] Một lệnh theo hướng dẫn dựng được demo đúng topology; hai Speed thực sự thu.
-- [ ] Dừng/rejoin nhóm container không đổi config Serving hoặc reset kho; secret/artifact đúng.
-- [ ] SQLite/native/HDFS hiện có không bị phá do Dockerignore/launcher thay đổi.
+- [x] Một lệnh theo hướng dẫn dựng được demo đúng topology; hai Speed thực sự thu.
+- [x] Dừng/rejoin nhóm container không đổi config Serving hoặc reset kho; secret/artifact đúng.
+- [x] SQLite/native/HDFS hiện có không bị phá do Dockerignore/launcher thay đổi.
 
 **DoD**
 
-- [ ] Compose config/build/start/stop/restart được kiểm tra; image/config pin và mount list được ghi.
-- [ ] Có smoke HTTP + dữ liệu Speed mới, không chỉ container running/HTTP200.
+- [x] Compose config/build/start/stop/restart được kiểm tra; image/config pin và mount list được ghi.
+- [x] Có smoke HTTP + dữ liệu Speed mới, không chỉ container running/HTTP200.
+
+**T12 implementation notes (2026-12-10)**
+
+- **File:** mới `infra/speed/Dockerfile`, `infra/speed/Dockerfile.dockerignore`, `requirements-speed-runtime.txt`; sửa `docker-compose.speed.yml` thêm `provision` (oneshot) + `speed-0` + `speed-1` + `serving` trên cùng `speed-net`. Không sửa `.dockerignore` gốc, không đụng HDFS/Spark, không thêm thay đổi core/SQLite.
+- **Ignore riêng (BuildKit):** `infra/speed/Dockerfile.dockerignore` **thay** `.dockerignore` gốc cho build này nên tự khai báo `*` rồi allowlist `config/`, `modules/`, `scripts/`, `requirements-speed-runtime.txt`; loại secret/token/`.env`, `.git`, `.venv`, `.worktrees`, `data/`, `models`, `docs`, `tests`, `scratch`, `*.db/*.sqlite`. Bằng chứng ignore có hiệu lực: `.dockerignore` gốc chỉ cho phép `infra/` + `core_cpp/`, nên nếu file ignore riêng không áp dụng thì `COPY modules` sẽ thất bại; build thành công và `/app/modules` tồn tại.
+- **Pin image/dependency:** base `python:3.14-slim@sha256:38252129834048ebaf378a26f982717f92dc6328708291e8638eb3d9c5940e58`; NATS `nats:2.11.0-alpine@sha256:a2a140d1b80479cbd5b38a8b7eca32d2876eefbae8cb8de3c64bc9663fd7039f`; app image `bus-tracking-speed-app:t12-local` (ID `sha256:e0b547ee28c1b4862bfb341915fa9372e95116d083d9d65b78484d9ebee2ea7a`). `requirements-speed-runtime.txt` pin fastapi/uvicorn/pydantic/nats-py/numpy/pandas/shapely/xgboost/scikit-learn. Image cài `libgomp1` (xgboost) và `scikit-learn` (bắt buộc bởi `XGBRegressor`; thiếu thì `model_status=unavailable`).
+- **Mount/artifact:** tất cả `:ro` — `data/serving_bus_system.db` (`DataAccess` mở `mode=ro`, nên **không** cần bản writable; không sửa core để ép read-only), `data/models`, `data/metadata`, `data/ground_truth`. Secret đi qua env Compose (giá trị thật ngoài Git). Chỉ publish `127.0.0.1:8000` của Serving; NATS không publish ra host/LAN.
+- **Khởi động:** `provision` chạy `--require-all-replicas` với retry hữu hạn; `speed-0/speed-1/serving` `depends_on: service_completed_successfully` (không chỉ trông chờ `depends_on` mềm). Worker chạy `python -m modules.eta.serving.speed_worker --interval 45`, `load_model=False`; Serving chạy Uvicorn `0.0.0.0:8000`.
+- **Bằng chứng (Docker thật, một host):** `docker compose config` hợp lệ (không warning); `build` thành công; `up -d` dựng đủ 3 NATS + provision + 2 worker + Serving; `GET /api/health` → `status=healthy`, `model_available=true`, `poller.mode=external`, `cycle` tăng. Đọc stream trong network: **hai session worker** map đúng `speed-0`/`speed-1`, mỗi worker 24/48 tuyến (rời nhau, phủ đủ), record `busmap_route`+`timbus_hit`.
+- **Mô phỏng lỗi một máy (dừng container, CHƯA phải tắt host LAN thật):** (1) B_before=678, stop cặp `speed-0+nats-a` + chờ TTL: survivor `speed-1` ghi **682 record mới phủ toàn 48 tuyến** (gồm tuyến vốn của speed-0), chỉ `speed-1` live, `db_id` giữ nguyên, Serving vẫn phục vụ HTTP. (2) rejoin `speed-0+nats-a`: cả hai live, session mới của `speed-0` nhận lại đúng 24 tuyến chẵn, `db_id` không đổi, seq 678→1772 tăng đơn điệu (không reset). (3) stop riêng `nats-b`: healthy, 294 record mới chia 24/24, seq→2066; restart. (4) stop riêng `nats-c`: healthy, 332 record mới chia 24/24, seq→2398; restart; cả 3 kho trở lại đủ 3 replica, `db_id` vẫn `SPEED_GPS:2026-12-10T13:14:27...`.
+- **Giới hạn đã biết:** đồng bộ incident HF log `incidents=ERR` vì token/artifact (`access_token_hf.txt`) **cố ý không** đưa vào image/mount; dữ liệu GPS/Speed không bị ảnh hưởng. Hành vi incident/HF takeover thuộc T14 với secret inject đúng. Teardown `down -v` sạch; đường SQLite/native/HDFS giữ nguyên.
 
 ### T13 — Cấu hình LAN và hướng dẫn nhiều máy (B4)
 
@@ -934,7 +945,7 @@ Không kiểm mọi interleaving/exact-once hoặc phục hồi toàn state. Kh�
 
 ## 4. Vận hành và evidence sau triển khai
 
-Phần này là **khung cần điền ở T08/T12/T13/T14**, chưa phải lệnh cấu hình runtime đã tồn tại. Không chạy lệnh NATS app trước khi các phần tương ứng đã làm xong.
+Phần này là **khung cần điền ở T08/T12/T13/T14**. Lệnh worker/Serving (T08/T10) và demo Docker một máy (T12) đã có dưới đây; lệnh nhiều máy (T13) và evidence đo (T14) còn để trống. Không chạy lệnh NATS app trước khi các phần tương ứng đã làm xong.
 
 ### 4.1. Thứ tự vận hành phải được ghi thành lệnh cụ thể
 
@@ -981,16 +992,56 @@ Phần này là **khung cần điền ở T08/T12/T13/T14**, chưa phải lệnh
 # SQLite/embedded/disabled giữ nguyên cách chạy cũ (không khởi chạy NATS producer/refresh).
 ```
 
+**Demo Docker một máy (T12 — đã kiểm bằng Docker thật):**
+
+```text
+# Điều kiện: artifact local tồn tại (data/serving_bus_system.db, data/models,
+# data/metadata, data/ground_truth). Secret thật đặt qua env (giá trị mặc định
+# dev_* chỉ dùng cho lab, KHÔNG dùng cho LAN/production).
+
+# Một lệnh build + dựng toàn topology (3 NATS + provision + 2 worker + Serving).
+# BuildKit bật mặc định; infra/speed/Dockerfile.dockerignore được áp dụng.
+docker compose -f docker-compose.speed.yml up -d --build
+
+# Kiểm:
+#   GET http://127.0.0.1:8000/api/health  -> status=healthy, model_available=true,
+#       poller.mode=external, poller.workers={speed-0,speed-1}, cycle tăng
+#   GET http://127.0.0.1:8000/api/route-stations?route_id=1&direction=0
+#   GET http://127.0.0.1:8000/api/station-eta?route_id=1&direction=0&station_order=5
+# Đọc stream trong chính network (không publish NATS): exec vào Serving (đã có
+# credential reader trong env) và dùng create_speed_view(role="reader").
+
+# Mô phỏng lỗi MỘT MÁY (dừng container, chưa phải tắt host LAN thật):
+docker compose -f docker-compose.speed.yml stop speed-0 nats-a   # survivor phủ toàn 48 tuyến
+docker compose -f docker-compose.speed.yml start speed-0 nats-a  # rejoin: chia lại, db_id không đổi
+docker compose -f docker-compose.speed.yml stop nats-b           # quorum A+C giữ: vẫn healthy
+docker compose -f docker-compose.speed.yml start nats-b
+docker compose -f docker-compose.speed.yml stop nats-c           # quorum A+B giữ: vẫn healthy
+docker compose -f docker-compose.speed.yml start nats-c
+
+# Teardown (xoá volume/kho lab):
+docker compose -f docker-compose.speed.yml down -v
+```
+
+**Pin + mount list (T12):**
+
+- App image: `bus-tracking-speed-app:t12-local` (cùng tag cho `provision/speed-0/speed-1/serving`, command khác nhau).
+- Base: `python:3.14-slim@sha256:38252129834048ebaf378a26f982717f92dc6328708291e8638eb3d9c5940e58`.
+- NATS: `nats:2.11.0-alpine@sha256:a2a140d1b80479cbd5b38a8b7eca32d2876eefbae8cb8de3c64bc9663fd7039f`.
+- Mount (tất cả `:ro`): `data/serving_bus_system.db -> /app/data/serving_bus_system.db`; `data/models -> /app/data/models`; `data/metadata -> /app/data/metadata`; `data/ground_truth -> /app/data/ground_truth`.
+- Publish: chỉ `serving` `127.0.0.1:8000:8000`; NATS/6222/8222 không publish ra host.
+- Serving DB mở `mode=ro` nên không cần bản writable; không sửa core để ép read-only.
+
 ### 4.2. Bảng kết quả cần điền
 
 | Hạng mục | Môi trường | Kết quả hiện tại | Evidence cần bổ sung |
 |---|---|---|---|
 | Review kiến trúc | Tài liệu/code baseline | Đã review độc lập, không thấy blocker kiến trúc | Architect mục10 |
 | Contract SQLite/logic giữ nguyên sau sửa | Runtime mới | Chưa triển khai/chưa chạy | Nhóm test liên quan, lỗi/deselection rõ |
-| NATS R=3, hai writer/hai reader | Broker thật | Chưa chạy | Config/ACK/applied/cursor |
-| Hai process chia tuyến/HF | Process + broker thật | Chưa chạy | Membership, source calls, data mới |
-| Bootstrap/health/interface | App + broker thật | Chưa chạy | Multi-page, empty/filter/poison, backend outage |
-| Demo một máy | Docker | Chưa chạy | Build/config/stop nhóm/rejoin |
+| NATS R=3, hai writer/hai reader | Broker thật (T11) | PASS: 2 writer process + 2 reader độc lập; hồi quy 14 file 104 passed, 0 skipped | `test_speed_t11_multi_process.py`, note T11 |
+| Hai process chia tuyến/HF | Process + broker thật (T11/T12) | PASS chia tuyến 24/24 phủ 48 và takeover phủ 48; incident monotonic qua kho chung ở T11. Docker: HF `incidents=ERR` do cố ý không ship token (thuộc T14) | note T11, note T12 |
+| Bootstrap/health/interface | App + broker thật (T10–T12) | PASS: `/api/health` external + `model_available`; `/api/debug/incidents`; bootstrap scanned; 104 passed | note T11, note T12 |
+| Demo một máy | Docker một host (T12) | PASS: config/build/up/health; hai worker ghi 24/24 phủ 48; stop `speed-0+nats-a` survivor phủ 48 tuyến; stop riêng `nats-b`/`nats-c` vẫn healthy; `db_id` không đổi | note T12; CHƯA phải tắt host LAN thật |
 | Chạy và tắt host A/B/C | LAN nhiều máy | Chưa chạy | Inventory/mạng, lỗi/tự tiếp quản/data mới |
 | Budget45/10/30/150s | Profile1N công bố | Chưa đo | Thời điểm/số mẫu/ít nhất3 lượt chính |
 

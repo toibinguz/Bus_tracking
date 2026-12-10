@@ -1,0 +1,63 @@
+# Per-Dockerfile ignore for infra/speed/Dockerfile (BuildKit).
+#
+# This file REPLACES the repo-root .dockerignore for this build only, so it must
+# re-declare every exclusion itself (secrets, .git, venvs, raw data, models,
+# docs, scratch...). The repo-root .dockerignore is left untouched so the
+# HDFS/Spark build contexts are unaffected.
+#
+# Patterns are relative to the build context root (the repository root).
+
+# 1) Exclude everything, then allow only what the Speed/Serving image needs.
+*
+!config/
+!config/**
+!modules/
+!modules/**
+!scripts/
+!scripts/**
+!requirements-speed-runtime.txt
+
+# 2) Never ship secrets, env files, VCS metadata, caches, venvs, raw/lakehouse
+#    data, models, databases, docs, tests or scratch state.
+**/.env
+**/.env.*
+**/*.secret
+**/*.secrets
+**/*secret*
+**/*credential*
+**/access_token*
+**/*token*
+**/*.pem
+**/*.key
+**/.git
+**/.git/**
+**/__pycache__
+**/__pycache__/**
+**/*.pyc
+**/*.pyo
+**/.pytest_cache
+**/.pytest_cache/**
+**/.ruff_cache
+**/.ruff_cache/**
+**/.mypy_cache
+**/.mypy_cache/**
+**/.venv
+**/.venv/**
+**/.worktrees
+**/.worktrees/**
+**/node_modules
+**/node_modules/**
+**/data
+**/data/**
+**/docs
+**/docs/**
+**/tests
+**/tests/**
+**/scratch
+**/scratch/**
+**/.agents
+**/.agents/**
+**/.serena
+**/.serena/**
+**/*.sqlite
+**/*.db
