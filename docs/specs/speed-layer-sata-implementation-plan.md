@@ -761,8 +761,9 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 - **Khép 2 điểm mở của G1:** (a) 5 ca phụ thuộc stream đã cô lập cursor — `test_speed_nats_gps_reader.py` nay **8 passed** (bắt đầu đọc từ `seq_before-1`/`seq_old-1`/`seq_g1-1` thay vì 0, bỏ phụ thuộc `_reader_exhausted` của live head); (b) harness T11 xác nhận luôn `/api/health` (workers + backend + bootstrap), `/api/debug/incidents`, và Serving dừng sạch (giải phóng port).
 - Harness T11 (broker thật): hai worker process `speed-0`/`speed-1` với credential riêng, hai reader độc lập cùng drain toàn log (tập seq của reader sau ⊇ reader trước, không chia đôi, `reset` không xảy ra), record phải giữ kind/route/direction/observed_epoch và **có session của worker thật**; kill `speed-0` ⇒ sau TTL membership chỉ còn `speed-1` (`live=false` cho peer, `workers` giữ chẩn đoán); spawn lại ⇒ chia lại và session mới; Serving thật trả health/incident rồi thoát sạch.
 - **Kiểm:** harness chạy riêng ⇒ **1 passed (36,5s)**. Hồi quy 14 file trên broker thật (cụm mới, `-rf`): **101 passed, 3 failed** — hai ca launcher PowerShell quá 15s là lỗi môi trường nền (đã ghi từ T02/T03) và **một ca là chính harness T11 khi chạy chung suite**.
-- **Blocker T11 chưa khép:** harness T11 **pass khi chạy riêng nhưng fail khi chạy sau 13 file khác trong cùng phiên**. Giả thuyết chưa xác nhận: tương tác với log dùng chung đã phình to (drain có cap `max_calls`/`page_size`) và/hoặc process/thread còn sót từ các file trước ảnh hưởng tới `grew`/session đối chiếu. Chưa tìm được nguyên nhân trong ngân sách lượt này; **chưa chốt T11**, cần cô lập tiếp (ví dụ: chạy harness trên stream sạch hoặc tách phiên) rồi mới đóng AC/DoD T11.
-- **AC/DoD T11:** chưa tick — chờ khép blocker trên.
+- **Đã khép blocker (cùng ngày):** nguyên nhân là **record KV còn TTL 20s của worker do file test trước tạo** — harness đọc được record cũ (session cũ) nên đối chiếu session với GPS mới luôn lệch. Sửa: chụp session KV trước khi spawn và chỉ nhận record khi session **khác lần trước** và hai worker khác nhau. Thêm tee log stdout worker vào `%TEMP%\t11_*.log` (in tail khi fail) và cho ca `test_generation_stable...` đọc lại có giới hạn khi gặp fetch lỗi tạm thời (import `time` bị thiếu đã bổ sung).
+- **Kết quả cuối:** `test_speed_t11_multi_process.py` **1 passed** cả khi chạy riêng (36,5s) và khi chạy sau 13 file khác (subset 3 file: 13 passed). Hồi quy **14 file trên broker thật** (`-rf`, cụm mới): **102 passed, 2 failed, 0 skipped** — hai ca `test_launcher_exits_cleanly_after_one_ctrl_c[run_demo.ps1|run_speed_layer.ps1]` là **lỗi môi trường nền** (PowerShell launcher quá 15s, đã ghi từ T02/T03), không liên quan G1/T11.
+- **AC/DoD T11:** đạt — multi-process/reader hai writer + hai reader độc lập, kill/TTL/rejoin với session mới, record giữ kind/route/direction/observed_epoch và session thật từ broker (không mock); Serving thật trả `/api/health` + `/api/debug/incidents` và dừng sạch, giải phóng port (khép điểm tái nghiệm thu T10); mọi failure mới trong scope đã được chẩn đoán nguyên nhân và khép, không còn failure bị bỏ ngỏ.
 
 **Đầu vào:** T01–T10 đạt kiểm tra tập trung. Chưa cần host LAN để đóng phần cross-process.
 
@@ -791,13 +792,13 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 
 **AC**
 
-- [ ] Multi-process/reader đúng hợp đồng; Speed mới sau lỗi được xác nhận độc lập với Serving live fetch.
-- [ ] Core logic quan trọng, source time, replay/live priority và incident giữ đúng qua log/chuyển việc.
+- [x] Multi-process/reader đúng hợp đồng; Speed mới sau lỗi được xác nhận độc lập với Serving live fetch.
+- [x] Core logic quan trọng, source time, replay/live priority và incident giữ đúng qua log/chuyển việc.
 
 **DoD**
 
-- [ ] Có output test thật, fixture identity và ACK/applied đối chiếu; mock không thay broker.
-- [ ] Mọi regression/failure mới được giải thích và khép trong scope hoặc ghi blocker đúng điều kiện dừng.
+- [x] Có output test thật, fixture identity và ACK/applied đối chiếu; mock không thay broker.
+- [x] Mọi regression/failure mới được giải thích và khép trong scope hoặc ghi blocker đúng điều kiện dừng.
 
 ### T12 — Đóng gói demo Docker một máy (B4)
 

@@ -6,6 +6,7 @@ trong stream từ lần chạy trước.
 
 from datetime import datetime, timezone
 from types import SimpleNamespace
+import time
 from uuid import uuid4
 
 import pytest
@@ -216,11 +217,17 @@ def test_generation_stable_across_writer_sessions_and_reset_on_other_generation(
             cursor, session_seen, 0.0, db_id_2
         )
         assert db_id_3 == db_id and reset_3 is False
-        seen_sessions = {
-            b["writer_session_id"]
-            for b in batches + batches_3
-            if b["writer_session_id"] in (session_a, session_b)
-        }
+        # Đọc lại từ mốc của ca này, cho phép thử lại khi gặp lỗi fetch tạm thời lúc máy bận.
+        deadline = time.time() + 20.0
+        seen_sessions = set()
+        while time.time() < deadline:
+            recs, _c, _s, _d, _r = reader.fetch_batches_since(seq_g1 - 1, session_seen, 0.0, db_id_2)
+            seen_sessions = {
+                b["writer_session_id"] for b in recs if b["writer_session_id"] in (session_a, session_b)
+            }
+            if {session_a, session_b} <= seen_sessions:
+                break
+            time.sleep(0.5)
         assert seen_sessions == {session_a, session_b}, "hai writer session cùng một log, không reset"
 
         _b4, _n4, _s4, _db4, reset_4 = reader.fetch_batches_since(

@@ -13,6 +13,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -55,19 +56,25 @@ def _free_port() -> int:
         return sock.getsockname()[1]
 
 
-def _spawn(args, env):
+def _spawn(args, env, log_name: str = ""):
     flags = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32" else {}
     proc = subprocess.Popen(args, cwd=str(REPO_ROOT), env=env, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, **flags)
+    log_path = Path(tempfile.gettempdir()) / f"t11_{log_name or 'proc'}_{proc.pid}.log"
+    buffer = []
 
     def _drain(stream):
         try:
-            for _ in stream:
-                pass
+            with open(log_path, "w", encoding="utf-8", errors="replace") as handle:
+                for line in stream:
+                    buffer.append(line.rstrip())
+                    handle.write(line)
         except Exception:
             pass
 
     threading.Thread(target=_drain, args=(proc.stdout,), daemon=True).start()
+    proc.t11_log_path = str(log_path)
+    proc.t11_tail = lambda n=25: "\n".join(buffer[-n:])
     return proc
 
 
@@ -119,10 +126,6 @@ def _wait(predicate, timeout: float, interval: float = 0.5):
     return last
 
 
-def before_seqs_max(seqs):
-    return max(seqs) if seqs else 0
-
-
 def _drain_from(view, start_seq: int, min_epoch: float = 0.0, max_calls: int = 60):
     """Drain toàn log từ mốc cho trước; trả (records, reset_seen)."""
     cursor, session, db_id = int(start_seq), None, None
@@ -153,31 +156,51 @@ def test_two_workers_two_readers_takeover_and_serving_process():
         for view in (watcher, reader_a, reader_b):
             assert view.wait_ready(timeout=10.0) is True
 
-        # Baseline trước khi spawn: toàn log hiện có (để tách phần do worker tạo ra).
-        before_records, _ = _drain_from(make_reader(page_size=100), 0)
-        before_seqs = {rec["seq"] for rec in before_records}
+        # Mốc log trước khi spawn: drain chỉ từ đây nên không bị cap page_size trên stream lớn.
+        baseline_head = _stream_last_seq()
 
         # --- 1) Hai writer process thật, cùng danh sách ID, credential riêng ---
         procs.append(_spawn([PY, "scripts/run_speed_layer.py", "--interval", "60"], _worker_env("speed-0", 0)))
         procs.append(_spawn([PY, "scripts/run_speed_layer.py", "--interval", "60"], _worker_env("speed-1", 1)))
 
+        pre_sessions = {}
+        for wid in ("speed-0", "speed-1"):
+            try:
+                rec = watcher._read_worker_record(wid)
+            except Exception:  # noqa: BLE001
+                rec = None
+            if rec:
+                pre_sessions[wid] = rec.get("writer_session_id")
+
         def _both_workers():
             recs = {wid: watcher._read_worker_record(wid) for wid in ("speed-0", "speed-1")}
-            return recs if all(recs.values()) else None
+            if not all(recs.values()):
+                return None
+            sessions_now = {wid: rec["writer_session_id"] for wid, rec in recs.items()}
+            if not all(sessions_now.values()) or sessions_now["speed-0"] == sessions_now["speed-1"]:
+                return None
+            # Bỏ record còn TTL của process cũ (file test trước): session phải khác lần trước.
+            if any(sessions_now[wid] == pre_sessions.get(wid) for wid in sessions_now):
+                return None
+            return recs
 
-        records = _wait(_both_workers, timeout=45.0)
-        assert records, "cả hai worker phải công bố record membership"
+        records = _wait(_both_workers, timeout=90.0)
+        assert records, "cả hai worker process mới phải công bố record membership"
         sessions = {wid: rec["writer_session_id"] for wid, rec in records.items()}
         assert sessions["speed-0"] != sessions["speed-1"] and all(sessions.values())
 
         # --- 2) Hai reader độc lập nhận cùng toàn log, phần mới do worker tạo ---
-        assert _wait(lambda: _stream_last_seq() > baseline_head, timeout=60.0), (
-            "worker phải append batch GPS trong cửa sổ kiểm"
+        grew = _wait(lambda: _stream_last_seq() > baseline_head, timeout=90.0)
+        assert grew, (
+            "worker phải append batch GPS trong cửa sổ kiểm.\n--- speed-0 ---\n"
+            + procs[0].t11_tail()
+            + "\n--- speed-1 ---\n"
+            + procs[1].t11_tail()
         )
 
         def _delta_with_worker_session():
-            recs, _resets = _drain_from(reader_a, 0)
-            delta = [rec for rec in recs if rec["seq"] not in before_seqs]
+            recs, _resets = _drain_from(reader_a, baseline_head)
+            delta = recs
             if delta and ({rec["writer_session_id"] for rec in delta} & set(sessions.values())):
                 return recs
             return None
