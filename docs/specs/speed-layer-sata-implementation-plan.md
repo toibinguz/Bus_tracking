@@ -666,14 +666,23 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 
 **AC**
 
-- [ ] Drain tới target khi khỏe; phân biệt complete rỗng/filter với incomplete lỗi.
+- [x] Drain tới target khi khỏe; phân biệt complete rỗng/filter với incomplete lỗi.
 - [ ] Buffer/time hữu hạn; incident vẫn cập nhật; first request dùng history khi đủ.
 - [ ] Incomplete không chặn Serving độc lập; replay không sửa live cache/time nguồn.
 
 **DoD**
 
-- [ ] Dùng fixture/helper cold-start và F03 hiện có, bổ sung case thiếu; có multi-page với broker thật.
-- [ ] Báo rõ metadata chứng minh exhaustion và trạng thái bootstrap, không chỉ test replayed>0.
+- [x] Dùng fixture/helper cold-start và F03 hiện có, bổ sung case thiếu; có multi-page với broker thật.
+- [x] Báo rõ metadata chứng minh exhaustion và trạng thái bootstrap, không chỉ test replayed>0.
+
+**T09 implementation notes (2026-12-10)**
+
+- Files: `modules/eta/serving/speed_view_store.py` (`SPEED_BOOTSTRAP_BUDGET_SEC = 30.0`, tham số `bootstrap_budget_sec`, `start()` → `_bootstrap`/`_drain_bootstrap`); `modules/eta/serving/nats_speed_view.py` (marker `supports_paged_bootstrap`); mới `tests/eta/test_speed_nats_bootstrap_drain.py`.
+- SQLite giữ **đúng một lần sync bootstrap** như cũ (không có marker). NATS thêm vòng drain **trong `SpeedViewSyncer.start()`** (không ở HTTP handler): `now_epoch` cố định cho cả vòng, `min_epoch` theo thời điểm bootstrap đó, **target chốt ở lần đọc metadata đầu tiên** nên producer append trong lúc drain không làm dịch target.
+- Complete khi **cursor của service đã tới target và không có batch_error** — `_reader_exhausted`/`_reader_scanned_seq` chỉ chứng minh broker đã đọc, không tự chứng minh đã apply. Poison (decode/ingest) ⇒ incomplete, giữ nguyên prefix cursor, không skip record; metadata/fetch timeout, không tiến, hoặc hết budget cũng là incomplete. Mỗi lượt vẫn chỉ một page chờ apply nên bộ nhớ và thời gian hữu hạn; dù complete hay incomplete, thread sync nền 2s vẫn được start như cũ và không đổi `update_live_cache=False`/policy ETA.
+- Kiểm tra: `pytest tests/eta/test_speed_nats_bootstrap_drain.py` với broker thật ⇒ **6 passed**: multi-page tới target (page_size=2, 5 record, ≥3 lượt); target0 với metadata thành công complete sau một lượt còn metadata lỗi **không** giả thành target0; cả page bị `min_epoch` lọc ⇒ `replayed=0` mà cursor vẫn tiến và vẫn complete khi tới target; prefix hợp lệ + poison ⇒ incomplete và cursor dừng trước poison (record poison vẫn được trả lại đúng seq); producer append trong drain ⇒ số lượt hữu hạn và tail nền nhận phần mới với cùng generation; hết budget 0.1s ⇒ incomplete rồi background phục hồi hết log. Đỏ→xanh: tắt marker ⇒ ca multi-page FAILED (`assert 2 == 5`).
+- Hồi quy nhóm Serving/poller/audit/acceptance (SQLite đường cũ, gồm F02/F03/codex2/DoD-1/DoD-7) ⇒ **37 passed, 2 deselected**.
+- **Pending T10** (Prompt G1 bước 6 sẽ khép trước bàn giao): incident refresh trong lúc bootstrap, "first request dùng history khi đủ", và Serving vẫn phục vụ live khi bootstrap incomplete — đều cần health/app wiring nên kiểm bằng smoke worker→kho→Serving ở T10.
 
 ### T10 — App wiring và health RAM tương thích (B3)
 

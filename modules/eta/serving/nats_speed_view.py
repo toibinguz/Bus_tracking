@@ -342,6 +342,9 @@ class _NatsTransport:
 class NatsSpeedView:
     """Bản NATS của hợp đồng `SpeedViewStore`; T02 chỉ hiện thực vòng đời/transport."""
 
+    #: Bootstrap Serving phải drain nhiều page (SQLite trả hết trong một lượt).
+    supports_paged_bootstrap = True
+
     def __init__(self, config: NatsSpeedViewConfig) -> None:
         self.config = config
         self._transport = _NatsTransport(config)
