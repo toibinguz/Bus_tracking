@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import dataclass
+import json
 import logging
 import os
 import threading
@@ -367,6 +368,39 @@ class NatsSpeedView:
         self._transport.close()
 
     # ----------------------------------------------------------- writes (Speed worker)
+    def _publish_gps(
+        self,
+        kind: str,
+        writer_session_id: str,
+        route_id: int,
+        dir_int: int,
+        observed_epoch: float,
+        payload: Any,
+    ) -> int:
+        """Publish một bản ghi GPS và trả về stream sequence lấy từ PubAck.
+
+        Không dùng consumer sequence hay bộ đếm riêng; lỗi/kho đầy/quá size để nguyên
+        exception đi lên theo đường persist hiện có (không trả thành công giả).
+        """
+        envelope = {
+            "writer_session_id": str(writer_session_id),
+            "kind": str(kind),
+            "route_id": int(route_id),
+            "dir_int": int(dir_int),
+            "observed_epoch": float(observed_epoch),
+            "payload": payload,
+        }
+        body = json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        subject = f"speed.gps.{int(route_id)}"
+        limit = float(self.config.op_timeout_sec)
+
+        async def _op(client: Any) -> int:
+            js = client.jetstream(timeout=limit)
+            ack = await js.publish(subject, body)
+            return int(ack.seq)
+
+        return self._transport.submit(_op)
+
     def append_busmap_batch(
         self,
         writer_session_id: str,
@@ -376,7 +410,16 @@ class NatsSpeedView:
         vehicles: Iterable[Any],
         created_at: Optional[float] = None,
     ) -> int:
-        raise NotImplementedError("NatsSpeedView.append_busmap_batch được cài ở T03")
+        # `created_at` chỉ dùng cho prune SQLite; retention NATS do broker quản lý (max_age).
+        payload_list = [
+            v.model_dump(mode="json") if hasattr(v, "model_dump") else dict(v)
+            for v in vehicles
+        ]
+        if not payload_list:
+            return 0
+        return self._publish_gps(
+            "busmap_route", writer_session_id, route_id, dir_int, observed_epoch, payload_list
+        )
 
     def append_timbus_hit(
         self,
@@ -387,7 +430,23 @@ class NatsSpeedView:
         tb_rec: Any,
         now_epoch: float,
     ) -> int:
-        raise NotImplementedError("NatsSpeedView.append_timbus_hit được cài ở T03")
+        bm_payload = bm_v.model_dump(mode="json") if hasattr(bm_v, "model_dump") else dict(bm_v)
+        tb_payload = {
+            "plate": getattr(tb_rec, "plate", getattr(bm_v, "plate", "")),
+            "route": getattr(tb_rec, "route", ""),
+            "speed_kmh": float(getattr(tb_rec, "speed_kmh", 0.0)),
+            "latitude": float(getattr(tb_rec, "latitude", 0.0)),
+            "longitude": float(getattr(tb_rec, "longitude", 0.0)),
+            "fetch_timestamp": getattr(tb_rec, "fetch_timestamp", None),
+        }
+        return self._publish_gps(
+            "timbus_hit",
+            writer_session_id,
+            route_id,
+            dir_int,
+            now_epoch,
+            {"bm_v": bm_payload, "tb_rec": tb_payload},
+        )
 
     def save_incidents(self, payload: dict, updated_epoch: float) -> bool:
         raise NotImplementedError("NatsSpeedView.save_incidents được cài ở T05")

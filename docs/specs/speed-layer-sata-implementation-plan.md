@@ -205,13 +205,23 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
 
 **AC**
 
-- [ ] Hai writer tạo được log chung; payload/time đúng, PubAck seq tăng theo stream.
-- [ ] Lỗi lưu không bị che thành success/recovered; không tạo GPS giả cho empty/error.
+- [x] Hai writer tạo được log chung; payload/time đúng, PubAck seq tăng theo stream.
+- [x] Lỗi lưu không bị che thành success/recovered; không tạo GPS giả cho empty/error.
 
 **DoD**
 
-- [ ] Contract writer chạy với broker thật; test persist-error liên quan vẫn đạt.
-- [ ] Trace test phân biệt input, ACK và lỗi; không cần tracing framework.
+- [x] Contract writer chạy với broker thật; test persist-error liên quan vẫn đạt.
+- [x] Trace test phân biệt input, ACK và lỗi; không cần tracing framework.
+
+**T03 implementation notes (2026-12-10)**
+
+- Files: `modules/eta/serving/nats_speed_view.py` (`append_busmap_batch`, `append_timbus_hit`, helper `_publish_gps`); mới `tests/eta/_nats_speed_helpers.py` (helper chung cho T02+), `tests/eta/test_speed_nats_gps_writer.py`; `tests/eta/test_speed_nats_backend.py` chuyển sang dùng helper chung (bỏ bản sao `_broker_urls`/`_any_url_reachable`, `os` không còn dùng).
+- Wire format: JSON envelope `{writer_session_id, kind, route_id, dir_int, observed_epoch, payload}` trên subject `speed.gps.<route_id>`; `payload` giữ nguyên shape SQLite (`list` cho `busmap_route`, `{"bm_v","tb_rec"}` cho `timbus_hit`) nên reader dùng chung decode. `created_at` chỉ phục vụ prune SQLite nên không lên wire (retention do broker). Broker receive time chỉ để chẩn đoán, không thay `observed_epoch`/timestamp payload.
+- `seq` lấy từ PubAck stream sequence; `vehicles` rỗng ⇒ trả `0` và **không** publish. Không có consumer seq/bộ đếm riêng, không thêm receipt/dedup, không khóa phân tán hay buffer RAM.
+- Lỗi đi thẳng lên theo đường persist hiện có: `assert`/raise chứ không trả seq giả. Đo thật: payload 1.1 MB ⇒ `nats.js.errors.BadRequestError code=400 err_code=10054 'message size exceeds maximum allowed'`; publish bị ACL chặn ⇒ `NatsSpeedViewError: Thao tác broker vượt deadline 3s: Error: nats: permissions violation for publish to "speed.gps.7"`. Hệ quả trong poller giữ nguyên: busmap raise ⇒ abort cycle→degraded; timbus raise ⇒ `PERSIST_ERROR`, **không** `recovered_live`.
+- Kiểm tra: `pytest tests/eta/test_speed_nats_gps_writer.py tests/eta/test_speed_nats_backend.py` với cụm 3 node thật ⇒ **17 passed** (4 T03 + 13 T02); không broker ⇒ **7 passed, 10 skipped**. Hồi quy `test_speed_layer_decoupling.py` + `test_speed_serving_audit_fixes.py` + `test_speed_view_acceptance.py` + `test_speed_poller_and_feedback.py` ⇒ **29 passed, 2 deselected** (`-k "not launcher"`; 2 ca launcher là lỗi môi trường sẵn có).
+- Test T03: hai writer (worker0/worker1 account + session khác nhau) cùng ghi một stream, hai direction; đọc lại stream thật bằng reader độc lập rồi đối chiếu **từng field** (`writer_session_id/kind/route_id/dir_int/observed_epoch/payload`) với bản ghi SQLite của cùng input — khớp hoàn toàn. Thêm ca empty, ACL-denied và oversize đều phải raise và không thêm message.
+- Chưa chứng minh ở T03: nhánh "full stream" (`DiscardNew`) không tạo được vì `max_bytes` 512 MiB — dùng chung đường lỗi PubAck như oversize; hành vi `PERSIST_ERROR` mức poller với `NatsSpeedView` để khi nối ở T07.
 
 ### T04 — Reader riêng, cursor và một page (B1)
 

@@ -6,11 +6,8 @@ Nhóm test broker thật tự bỏ qua khi thiếu `nats-py` hoặc cụm NATS c
 
 import concurrent.futures
 import logging
-import os
-import socket
 import threading
 import time
-from urllib.parse import urlparse
 
 import pytest
 
@@ -22,6 +19,12 @@ from modules.eta.serving.nats_speed_view import (
 )
 from modules.eta.serving.speed_view_backend import create_speed_view, resolve_speed_view_backend
 from modules.eta.serving.speed_view_store import SpeedViewStore
+from tests.eta._nats_speed_helpers import (
+    broker_urls,
+    reader_credentials,
+    requires_broker,
+    requires_nats_py,
+)
 
 SYNC_API_METHODS = (
     "append_busmap_batch",
@@ -34,24 +37,6 @@ SYNC_API_METHODS = (
     "load_health",
     "close",
 )
-
-
-def _broker_urls():
-    raw = (os.environ.get("SPEED_NATS_URLS") or "").strip()
-    return tuple(u.strip() for u in raw.split(",") if u.strip())
-
-
-def _any_url_reachable(urls) -> bool:
-    for url in urls:
-        parsed = urlparse(url)
-        if not parsed.hostname:
-            continue
-        try:
-            with socket.create_connection((parsed.hostname, parsed.port or 4222), timeout=1.0):
-                return True
-        except OSError:
-            continue
-    return False
 
 
 def _wait_for_thread_shrink(baseline: int, timeout: float = 5.0) -> int:
@@ -122,7 +107,7 @@ def test_nats_view_keeps_sync_api_shape():
         assert callable(getattr(NatsSpeedView, name, None)), f"NatsSpeedView thiếu method {name}"
 
 
-@pytest.mark.skipif(nats_speed_view.nats is None, reason="Cần nats-py để chạy transport")
+@requires_nats_py
 def test_unreachable_seed_fails_fast_without_thread_leak():
     baseline = threading.active_count()
     view = NatsSpeedView(
@@ -145,20 +130,10 @@ def test_unreachable_seed_fails_fast_without_thread_leak():
     assert _wait_for_thread_shrink(baseline) <= baseline
 
 
-@pytest.mark.skipif(
-    nats_speed_view.nats is None or not _any_url_reachable(_broker_urls()),
-    reason="Cần nats-py và cụm NATS thật đang chạy (SPEED_NATS_URLS)",
-)
+@requires_broker
 def test_real_broker_connects_and_closes_cleanly():
     baseline = threading.active_count()
-    view = NatsSpeedView(
-        NatsSpeedViewConfig(
-            urls=_broker_urls(),
-            role="reader",
-            user=os.environ.get("SPEED_NATS_USER"),
-            password=os.environ.get("SPEED_NATS_PASSWORD"),
-        )
-    )
+    view = _reader_view()
     try:
         assert view.wait_ready(timeout=8.0) is True
         assert view.is_ready() is True
@@ -168,19 +143,10 @@ def test_real_broker_connects_and_closes_cleanly():
     assert _wait_for_thread_shrink(baseline) <= baseline
 
 
-@pytest.mark.skipif(
-    nats_speed_view.nats is None or not _any_url_reachable(_broker_urls()),
-    reason="Cần nats-py và cụm NATS thật đang chạy (SPEED_NATS_URLS)",
-)
+@requires_broker
 def test_real_broker_verify_stores_reads_only_provisioned():
-    view = NatsSpeedView(
-        NatsSpeedViewConfig(
-            urls=_broker_urls(),
-            role="reader",
-            user=os.environ.get("SPEED_NATS_USER"),
-            password=os.environ.get("SPEED_NATS_PASSWORD"),
-        )
-    )
+    user, password = reader_credentials()
+    view = _reader_view()
     try:
         assert view.wait_ready(timeout=8.0) is True
         summary = view.verify_stores()
@@ -192,10 +158,10 @@ def test_real_broker_verify_stores_reads_only_provisioned():
 
     missing = NatsSpeedView(
         NatsSpeedViewConfig(
-            urls=_broker_urls(),
+            urls=broker_urls(),
             role="reader",
-            user=os.environ.get("SPEED_NATS_USER"),
-            password=os.environ.get("SPEED_NATS_PASSWORD"),
+            user=user,
+            password=password,
             gps_stream="SPEED_NOT_PROVISIONED",
         )
     )
@@ -211,14 +177,11 @@ def test_real_broker_verify_stores_reads_only_provisioned():
         missing.close()
 
 
-@pytest.mark.skipif(
-    nats_speed_view.nats is None or not _any_url_reachable(_broker_urls()),
-    reason="Cần nats-py và cụm NATS thật đang chạy (SPEED_NATS_URLS)",
-)
+@requires_broker
 def test_real_broker_bad_credentials_report_cause():
     view = NatsSpeedView(
         NatsSpeedViewConfig(
-            urls=_broker_urls(),
+            urls=broker_urls(),
             role="reader",
             user="reader_user",
             password="definitely-wrong",
@@ -236,14 +199,10 @@ def test_real_broker_bad_credentials_report_cause():
         view.close()
 
 
-def _reader_view(urls):
+def _reader_view():
+    user, password = reader_credentials()
     return NatsSpeedView(
-        NatsSpeedViewConfig(
-            urls=urls,
-            role="reader",
-            user=os.environ.get("SPEED_NATS_USER"),
-            password=os.environ.get("SPEED_NATS_PASSWORD"),
-        )
+        NatsSpeedViewConfig(urls=broker_urls(), role="reader", user=user, password=password)
     )
 
 
@@ -263,7 +222,7 @@ def _close_from_loop_thread(view):
     done.result(timeout=15.0)
 
 
-@pytest.mark.skipif(nats_speed_view.nats is None, reason="Cần nats-py để dựng transport")
+@requires_nats_py
 def test_connect_kwargs_wire_lifecycle_callbacks():
     view = NatsSpeedView(
         NatsSpeedViewConfig(
@@ -280,12 +239,9 @@ def test_connect_kwargs_wire_lifecycle_callbacks():
         view.close()
 
 
-@pytest.mark.skipif(
-    nats_speed_view.nats is None or not _any_url_reachable(_broker_urls()),
-    reason="Cần nats-py và cụm NATS thật đang chạy (SPEED_NATS_URLS)",
-)
+@requires_broker
 def test_wait_ready_reflects_current_state_after_close():
-    view = _reader_view(_broker_urls())
+    view = _reader_view()
     try:
         assert view.wait_ready(timeout=8.0) is True
         assert view.wait_ready(timeout=0) == view.is_ready() is True
@@ -297,12 +253,9 @@ def test_wait_ready_reflects_current_state_after_close():
     assert view.wait_ready(timeout=0.3) is False
 
 
-@pytest.mark.skipif(
-    nats_speed_view.nats is None or not _any_url_reachable(_broker_urls()),
-    reason="Cần nats-py và cụm NATS thật đang chạy (SPEED_NATS_URLS)",
-)
+@requires_broker
 def test_close_from_loop_thread_still_closes_client():
-    view = _reader_view(_broker_urls())
+    view = _reader_view()
     assert view.wait_ready(timeout=8.0) is True
     client = view._transport._nc
 
@@ -317,13 +270,10 @@ def test_close_from_loop_thread_still_closes_client():
     assert view._transport._thread.is_alive() is False
 
 
-@pytest.mark.skipif(
-    nats_speed_view.nats is None or not _any_url_reachable(_broker_urls()),
-    reason="Cần nats-py và cụm NATS thật đang chạy (SPEED_NATS_URLS)",
-)
+@requires_broker
 def test_close_from_caller_thread_returns_before_timeout(caplog):
     """close() từ thread thường phải hoàn tất ngay, không chờ hết timeout hay cảnh báo giả."""
-    view = _reader_view(_broker_urls())
+    view = _reader_view()
     assert view.wait_ready(timeout=8.0) is True
     client = view._transport._nc
 
