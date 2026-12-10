@@ -132,6 +132,11 @@ def test_membership_frame_absent_vs_error_and_requires_self(monkeypatch):
         assert w1.wait_ready(timeout=8.0) is True
 
         frame = w0.read_membership_frame()
+        # Dọn record speed-1 còn trong TTL 20s của file test trước trước khi khẳng định "vắng".
+        deadline = time.time() + 25.0
+        while "speed-1" in frame["worker_ids"] and time.time() < deadline:
+            time.sleep(1.0)
+            frame = w0.read_membership_frame()
         assert frame["valid"] is True and frame["self_present"] is True
         assert frame["worker_ids"] == ["speed-0"], "key chưa từng tồn tại = vắng, không phải lỗi"
         assert frame["error"] is None

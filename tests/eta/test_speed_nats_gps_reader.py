@@ -217,17 +217,21 @@ def test_generation_stable_across_writer_sessions_and_reset_on_other_generation(
             cursor, session_seen, 0.0, db_id_2
         )
         assert db_id_3 == db_id and reset_3 is False
-        # Đọc lại từ mốc của ca này, cho phép thử lại khi gặp lỗi fetch tạm thời lúc máy bận.
+        # Giữ batch A đã đọc; chỉ đọc tiếp (forward) để chờ batch B hiện ra khi replica trễ.
+        # Truyền `None` cho session_seen để không lọc mất writer session đã thấy trước đó.
+        follow = list(batches_3)
         deadline = time.time() + 20.0
-        seen_sessions = set()
-        while time.time() < deadline:
-            recs, _c, _s, _d, _r = reader.fetch_batches_since(seq_g1 - 1, session_seen, 0.0, db_id_2)
-            seen_sessions = {
-                b["writer_session_id"] for b in recs if b["writer_session_id"] in (session_a, session_b)
-            }
-            if {session_a, session_b} <= seen_sessions:
-                break
+        while (
+            not any(b["writer_session_id"] == session_b for b in follow)
+            and time.time() < deadline
+        ):
             time.sleep(0.5)
+            follow, _c, _s, _d, _r = reader.fetch_batches_since(cursor, None, 0.0, db_id_2)
+        seen_sessions = {
+            b["writer_session_id"]
+            for b in (batches + follow)
+            if b["writer_session_id"] in (session_a, session_b)
+        }
         assert seen_sessions == {session_a, session_b}, "hai writer session cùng một log, không reset"
 
         _b4, _n4, _s4, _db4, reset_4 = reader.fetch_batches_since(
