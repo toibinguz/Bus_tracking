@@ -323,6 +323,14 @@ Tài liệu hướng dẫn thao tác/kết quả tóm tắt cập nhật ngay tr
   - Hồi quy `test_speed_serving_audit_fixes.py` (F01/F04/codex1) + 3 file Speed còn lại ⇒ **29 passed, 2 deselected**.
 - Chưa làm ở T05: nối `save_incidents`/`load_incidents` vào poller/Serving (T07/T10 — DoD mức poller "HF/persist lỗi không dừng GPS" đã có test audit F05 với store raise, adapter NATS chỉ trả `False`/raise có hạn); `save_health`/`load_health` vẫn là stub T06.
 
+**T05 fixes sau review (2026-12-10)**
+
+- Lỗi 1 — lỗi backend bị che thành `False`: đường cũ nuốt lỗi đọc kho (`return False`) nên poller coi như "không lưu" mà `incident_error` vẫn `None` và `last_sync_epoch` vẫn tăng. Sửa: `save_incidents` **chỉ** trả `False` cho input/source bị từ chối (payload không phải dict, `fetched_at` sai, thiếu timestamp khi bản cũ có timestamp, nguồn cũ hơn); lỗi persistence/transport (đọc/tạo/update lỗi, hết deadline) **raise** để đi đúng đường chẩn đoán hiện có (`_incident_error` được set, `last_sync_epoch` không tăng, GPS tiếp tục như F05 với store raise).
+- Lỗi 2 — snapshot RAM chưa sao chép độc lập: `dict(payload)` là bản sao nông nên caller sửa `coordinates`/`incidents` sẽ đổi luôn cache đọc ở lần sau. Sửa: `copy.deepcopy` trong `load_incidents`.
+- Lỗi 3 — deadline không giới hạn cả lượt CAS: deadline được tạo nhưng mỗi `get`/`create`/`update` vẫn nhận nguyên `op_timeout_sec`, nên tổng lượt vượt budget (tái hiện: budget 0,05s, hai thao tác riêng đều dưới budget nhưng tổng 0,081s vẫn trả `True`). Sửa: `_cas_time_left(deadline)` kiểm tra và truyền **thời gian còn lại** cho từng thao tác/retry; hết deadline ⇒ `raise NatsSpeedViewError`.
+- Test mới: `test_backend_error_raises_while_source_rejection_returns_false`, `test_load_incidents_returns_independent_copy`, `test_cas_deadline_bounds_whole_turn` (chặn hai thao tác KV ngủ 0,03s với budget 0,05s ⇒ phải bị chặn bởi budget thay vì trả `True`). Đỏ→xanh: hoàn nguyên cả ba fix ⇒ ba ca FAILED đúng hiện tượng (`DID NOT RAISE RuntimeError`, `cache bị sửa từ caller`, `DID NOT RAISE` khi vượt budget); khôi phục ⇒ PASS.
+- Sau fix: cụm thật **37 passed** (13 T02 + 4 T03 + 8 T04 + 12 T05); không broker **10 passed, 27 skipped**; hồi quy **29 passed, 2 deselected**.
+
 ### T06 — Heartbeat, membership và ghi health an toàn (B1/B2)
 
 **Đầu vào:** T05; đây là nơi xử lý góp ý khóa ghi của agy.

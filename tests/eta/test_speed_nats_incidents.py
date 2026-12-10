@@ -4,16 +4,26 @@ Mỗi test dùng timestamp nguồn tăng dần duy nhất (`_next_ts`) nên khô
 còn lại trong kho chung từ lần chạy trước.
 """
 
+import asyncio
 from datetime import datetime, timedelta
 import itertools
+import json
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from config.system_config import TZ_HANOI
 from modules.eta.serving.nats_speed_view import NatsSpeedView, NatsSpeedViewConfig
-from tests.eta._nats_speed_helpers import make_reader, make_writer, requires_broker, requires_nats_py
+from tests.eta._nats_speed_helpers import (
+    broker_urls,
+    make_reader,
+    make_writer,
+    requires_broker,
+    requires_nats_py,
+    worker_credentials,
+)
 
 REFRESH_SEC = 0.2
 RECEIVE_EPOCH = 1_766_000_000.0
@@ -247,6 +257,97 @@ def test_only_reader_owns_refresh_thread_and_close_stops_it():
         writer.close()
         reader.close()
     assert reader._incidents_thread is None, "close() phải dừng thread refresh incident"
+
+
+@requires_broker
+def test_backend_error_raises_while_source_rejection_returns_false(monkeypatch):
+    writer = make_writer(0, "speed-0")
+    ts = _next_ts()
+    try:
+        assert writer.wait_ready(timeout=8.0) is True
+        assert writer.save_incidents(_snap(ts, ["inc-err-1"]), RECEIVE_EPOCH) is True
+
+        # Input/source bị từ chối: vẫn trả False, KHÔNG raise.
+        assert (
+            writer.save_incidents(_snap(_shift(ts, -3600.0), ["inc-err-old"]), RECEIVE_EPOCH + 1.0)
+            is False
+        )
+
+        # Lỗi backend đọc kho: phải raise để poller ghi incident_error thay vì coi như "không lưu".
+        def _broken(timeout=None):
+            raise RuntimeError("kho incidents lỗi giả lập")
+
+        monkeypatch.setattr(writer, "_read_incidents_entry", _broken)
+        with pytest.raises(RuntimeError):
+            writer.save_incidents(_snap(ts, ["inc-err-2"]), RECEIVE_EPOCH + 2.0)
+    finally:
+        writer.close()
+
+
+@requires_broker
+def test_load_incidents_returns_independent_copy():
+    writer = make_writer(0, "speed-0")
+    reader = _reader()
+    ts = _next_ts()
+    try:
+        assert writer.wait_ready(timeout=8.0) is True
+        assert reader.wait_ready(timeout=8.0) is True
+        assert writer.save_incidents(_snap(ts, ["inc-copy"]), RECEIVE_EPOCH) is True
+        first = _wait_for_incidents(reader, lambda snap: _ids(snap) == ["inc-copy"])
+        assert first is not None
+
+        # Caller sửa kết quả đọc: không được đụng vào cache nội bộ.
+        first[0]["incidents"][0]["coordinates"][0] = 999.0
+        first[0]["incidents"][0]["incident_id"] = "inc-mutated"
+        first[0]["incidents"].append({"incident_id": "inc-extra"})
+        first[0]["touched"] = True
+
+        second = reader.load_incidents()
+        assert second[0]["incidents"][0]["coordinates"][0] == 105.85, "cache bị sửa từ caller"
+        assert _ids(second) == ["inc-copy"]
+        assert "touched" not in second[0]
+    finally:
+        writer.close()
+        reader.close()
+
+
+@requires_broker
+def test_cas_deadline_bounds_whole_turn(monkeypatch):
+    user, password = worker_credentials(0)
+    writer = NatsSpeedView(
+        NatsSpeedViewConfig(
+            urls=broker_urls(),
+            role="writer",
+            user=user,
+            password=password,
+            worker_id="speed-0",
+            op_timeout_sec=0.05,
+        )
+    )
+    ts = _next_ts()
+    stored_value = json.dumps(
+        {"payload": _snap(ts, ["inc-slow"]), "receive_epoch": RECEIVE_EPOCH}
+    ).encode("utf-8")
+
+    async def slow_get(_client):
+        await asyncio.sleep(0.03)
+        return SimpleNamespace(revision=1), stored_value
+
+    async def slow_update(_client, _value, _revision):
+        await asyncio.sleep(0.03)
+
+    try:
+        assert writer.wait_ready(timeout=8.0) is True
+        monkeypatch.setattr(writer, "_incidents_get_op", slow_get)
+        monkeypatch.setattr(writer, "_incidents_update_op", slow_update)
+
+        started = time.monotonic()
+        with pytest.raises(Exception):
+            writer.save_incidents(_snap(ts, ["inc-slow"]), RECEIVE_EPOCH + 5.0)
+        elapsed = time.monotonic() - started
+        assert elapsed < 0.08, f"lượt CAS phải bị chặn bởi budget 0,05s, đo được {elapsed:.3f}s"
+    finally:
+        writer.close()
 
 
 @requires_broker

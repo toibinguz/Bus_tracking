@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import TimeoutError as FutureTimeoutError
+import copy
 from dataclasses import dataclass
 import json
 import logging
@@ -542,9 +543,14 @@ class NatsSpeedView:
         )
         await kv.update("latest", value, last=int(revision))
 
-    def _read_incidents_entry(self) -> Optional[Tuple[Any, dict, float]]:
-        """Đọc `SPEED_INCIDENTS/latest`; trả `(entry, payload, receive_epoch)` hoặc None nếu chưa có."""
-        raw = self._transport.submit(self._incidents_get_op)
+    def _read_incidents_entry(
+        self, timeout: Optional[float] = None
+    ) -> Optional[Tuple[Any, dict, float]]:
+        """Đọc `SPEED_INCIDENTS/latest`; trả `(entry, payload, receive_epoch)` hoặc None nếu chưa có.
+
+        Lỗi backend/transport raise (không nuốt) để caller phân biệt với input bị từ chối.
+        """
+        raw = self._transport.submit(self._incidents_get_op, timeout=timeout)
         if raw is None:
             return None
         entry, value = raw
@@ -580,8 +586,21 @@ class NatsSpeedView:
             current_epoch = float(stored_receive_epoch)
         return float(source_epoch) >= float(current_epoch)
 
+    def _cas_time_left(self, deadline: float) -> float:
+        """Thời gian còn lại cho cả lượt CAS; hết deadline thì raise (không nuốt, không chạy quá budget)."""
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise NatsSpeedViewError(
+                f"Hết deadline cập nhật {self.config.incidents_bucket}/latest"
+            )
+        return left
+
     def save_incidents(self, payload: dict, updated_epoch: float) -> bool:
-        """CAS `SPEED_INCIDENTS/latest`: đọc revision, kiểm guard source-time rồi update (không put mù)."""
+        """CAS `SPEED_INCIDENTS/latest`: đọc revision, kiểm guard source-time rồi update (không put mù).
+
+        `False` chỉ dành cho input/source bị từ chối; lỗi persistence/backend raise để đi đúng
+        đường chẩn đoán hiện có (poller ghi `incident_error`, không tăng `last_sync_epoch`).
+        """
         if not isinstance(payload, dict):
             return False
         fetched_at = payload.get("fetched_at")
@@ -602,20 +621,18 @@ class NatsSpeedView:
         deadline = time.monotonic() + float(self.config.op_timeout_sec)
 
         while True:
-            try:
-                stored = self._read_incidents_entry()
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Không đọc được %s/latest: %s", self.config.incidents_bucket, exc)
-                return False
+            stored = self._read_incidents_entry(timeout=self._cas_time_left(deadline))
 
             if stored is None:
                 try:
-                    self._transport.submit(lambda client: self._incidents_create_op(client, value))
+                    self._transport.submit(
+                        lambda client: self._incidents_create_op(client, value),
+                        timeout=self._cas_time_left(deadline),
+                    )
                 except Exception as exc:  # noqa: BLE001 - conflict thì đọc lại trong deadline
-                    if self._is_cas_conflict(exc) and time.monotonic() < deadline:
+                    if self._is_cas_conflict(exc):
                         continue
-                    logger.warning("Không tạo được %s/latest: %s", self.config.incidents_bucket, exc)
-                    return False
+                    raise
                 return True
 
             entry, stored_payload, stored_receive_epoch = stored
@@ -626,15 +643,13 @@ class NatsSpeedView:
 
             try:
                 self._transport.submit(
-                    lambda client: self._incidents_update_op(client, value, entry.revision)
+                    lambda client: self._incidents_update_op(client, value, entry.revision),
+                    timeout=self._cas_time_left(deadline),
                 )
             except Exception as exc:  # noqa: BLE001 - conflict thì đọc lại/tính lại guard
-                if self._is_cas_conflict(exc) and time.monotonic() < deadline:
+                if self._is_cas_conflict(exc):
                     continue
-                logger.warning(
-                    "Không cập nhật được %s/latest: %s", self.config.incidents_bucket, exc
-                )
-                return False
+                raise
             return True
 
     # ----------------------------------------------------------- reads (Serving)
@@ -828,13 +843,13 @@ class NatsSpeedView:
         return batches, int(new_last_seq), current_session, db_id, session_reset
 
     def load_incidents(self) -> Optional[Tuple[dict, float]]:
-        """Chỉ trả bản sao RAM (không I/O mạng trên thread gọi); `None` khi chưa đọc được snapshot."""
+        """Chỉ trả bản sao RAM độc lập (deep copy) nên caller sửa kết quả không đụng cache."""
         with self._incidents_lock:
             snapshot = self._incidents_ram
         if snapshot is None:
             return None
         payload, receive_epoch = snapshot
-        return dict(payload), float(receive_epoch)
+        return copy.deepcopy(payload), float(receive_epoch)
 
     @property
     def incidents_backend_error(self) -> Optional[str]:
