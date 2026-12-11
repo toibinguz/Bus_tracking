@@ -4,30 +4,34 @@
 set -euo pipefail
 
 PC_BOOTSTRAP_URL="__PC_BOOTSTRAP_URL__"
-UBUNTU_ROOT="$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu"
 TARGET_IN_UBUNTU="/root/Bus_tracking"
 CTL_IN_UBUNTU="$TARGET_IN_UBUNTU/experiments/speed_lan_arm64/android/android_ctl.sh"
 
 echo "=== [1/6] Bat wake-lock giu CPU hoat dong ==="
 termux-wake-lock || true
 
-echo "=== [2/6] Cap nhat Termux & cai proot-distro, curl, unzip ==="
+echo "=== [2/6] Cap nhat Termux & cai proot-distro, curl ==="
 pkg update -y
 pkg upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"
-pkg install -y proot-distro curl unzip
+pkg install -y proot-distro curl
 
 echo "=== [3/6] Cai Ubuntu ARM64 ==="
-if [ ! -d "$UBUNTU_ROOT" ]; then
+if ! proot-distro login ubuntu -- true >/dev/null 2>&1; then
   proot-distro install ubuntu
 fi
 
 echo "=== [4/6] Tai code, .env va artifact du lieu tu PC ==="
-TMP_ZIP="$(mktemp -t android_bundle.XXXXXX.zip)"
-trap 'rm -f "$TMP_ZIP"' EXIT
-curl -fSL "${PC_BOOTSTRAP_URL}/android_bundle.zip" -o "$TMP_ZIP"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+curl -fSL "${PC_BOOTSTRAP_URL}/android_bundle.zip" -o "$TMP_DIR/android_bundle.zip"
 
-mkdir -p "$UBUNTU_ROOT/$TARGET_IN_UBUNTU"
-unzip -o -q "$TMP_ZIP" -d "$UBUNTU_ROOT/$TARGET_IN_UBUNTU"
+proot-distro login ubuntu --bind "$TMP_DIR:/mnt/bundle" -- bash -euo pipefail -c "
+  apt-get update -y
+  apt-get install -y --no-install-recommends unzip
+  mkdir -p '$TARGET_IN_UBUNTU'
+  unzip -o -q /mnt/bundle/android_bundle.zip -d '$TARGET_IN_UBUNTU'
+  test -f '$TARGET_IN_UBUNTU/experiments/speed_lan_arm64/android/02_ubuntu_setup.sh'
+"
 
 echo "=== [5/6] Cai dat nats-server ARM64 va Python runtime trong Ubuntu ==="
 proot-distro login ubuntu -- bash "$TARGET_IN_UBUNTU/experiments/speed_lan_arm64/android/02_ubuntu_setup.sh"
