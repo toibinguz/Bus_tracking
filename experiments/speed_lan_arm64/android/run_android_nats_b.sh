@@ -47,9 +47,8 @@ echo "  store_dir         : $STORE_DIR"
 echo "  debug mode        : NATS_DEBUG=${NATS_DEBUG:-0} (dat NATS_DEBUG=1 de bat -DV)"
 echo "============================================================"
 
-EXTRA_FLAGS=()
 if [ "${NATS_DEBUG:-0}" = "1" ]; then
-  EXTRA_FLAGS+=("-DV")
+  exec nats-server -c "$EXP_DIR/nats/node.conf" -sd "$STORE_DIR" -DV
+else
+  exec nats-server -c "$EXP_DIR/nats/node.conf" -sd "$STORE_DIR"
 fi
-
-exec nats-server -c "$EXP_DIR/nats/node.conf" -sd "$STORE_DIR" "${EXTRA_FLAGS[@]}"

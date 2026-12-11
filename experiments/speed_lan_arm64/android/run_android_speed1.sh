@@ -46,6 +46,7 @@ echo "  android_ip (.env) : ${ANDROID_IP:-unset}"
 echo "  debug mode        : SPEED_DEBUG=${SPEED_DEBUG:-0} (dat SPEED_DEBUG=1 de bat log DEBUG)"
 echo "============================================================"
 
+cd "$REPO_ROOT"
 if [ "${SPEED_DEBUG:-0}" = "1" ]; then
   exec "$VENV_PY" -c "import logging; logging.basicConfig(level=logging.DEBUG, format='%(asctime)s [%(levelname)s] %(name)s: %(message)s'); from modules.eta.serving.speed_worker import main; import sys; sys.argv=['speed_worker', '--interval', '45']; main()"
 else

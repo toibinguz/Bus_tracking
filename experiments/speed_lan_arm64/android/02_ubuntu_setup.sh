@@ -8,7 +8,7 @@ EXP_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$EXP_DIR/../.." && pwd)"
 
 echo "=== [1/4] Don ky tu CRLF (neu copy tu Windows) ==="
-sed -i 's/\r$//' "$SCRIPT_DIR"/*.sh "$EXP_DIR/env.example" "$EXP_DIR/nats/node.conf" 2>/dev/null || true
+sed -i -e '1s/^\xef\xbb\xbf//' -e 's/\r$//' "$SCRIPT_DIR"/*.sh "$EXP_DIR/.env" "$EXP_DIR/env.example" "$EXP_DIR/nats/node.conf" "$REPO_ROOT/infra/speed/nats/common.conf" 2>/dev/null || true
 chmod +x "$SCRIPT_DIR"/*.sh
 
 echo "=== [2/4] Cai nats-server arm64 va .venv-android ==="

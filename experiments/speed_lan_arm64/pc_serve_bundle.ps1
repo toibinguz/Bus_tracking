@@ -67,13 +67,25 @@ include_paths = [
     'data/metadata',
     'data/ground_truth',
 ]
-skip_dirs = {'__pycache__', '.pytest_cache', 'logs', 'data_nats_b', 'data_nats_a', 'data_nats_c'}
+skip_dirs = {'__pycache__', '.pytest_cache', 'logs', 'data_nats_b', 'data_nats_a', 'data_nats_c', '.venv-android'}
+text_exts = {'.sh', '.conf', '.txt', '.py', '.json', '.yml', '.yaml', '.md', '.example'}
+text_names = {'.env'}
+
+def write_entry(zf, fp: Path, arc: str) -> None:
+    if fp.suffix.lower() in text_exts or fp.name in text_names:
+        data = fp.read_bytes()
+        if data.startswith(b'\xef\xbb\xbf'):
+            data = data[3:]
+        data = data.replace(b'\r\n', b'\n')
+        zf.writestr(arc, data)
+    else:
+        zf.write(fp, arc)
 
 with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
     for rel in include_paths:
         target = repo / rel
         if target.is_file():
-            zf.write(target, rel)
+            write_entry(zf, target, rel)
             continue
         for root, dirs, files in os.walk(target):
             dirs[:] = [d for d in dirs if d not in skip_dirs]
@@ -82,7 +94,7 @@ with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
                     continue
                 fp = Path(root) / fn
                 arc = fp.relative_to(repo).as_posix()
-                zf.write(fp, arc)
+                write_entry(zf, fp, arc)
 print(f'Created {zip_path} ({zip_path.stat().st_size / (1024*1024):.1f} MB)')
 "@
     if ($LASTEXITCODE -ne 0) {
@@ -93,7 +105,7 @@ print(f'Created {zip_path} ({zip_path.stat().st_size / (1024*1024):.1f} MB)')
     $BootstrapOut = Join-Path $StageDir "bootstrap.sh"
     $BootstrapUrl = "http://${PcIp}:${Port}"
     $Content = [System.IO.File]::ReadAllText($BootstrapSrc, [System.Text.Encoding]::UTF8)
-    $Content = $Content.Replace("__PC_BOOTSTRAP_URL__", $BootstrapUrl).Replace("`r`n", "`n")
+    $Content = $Content.TrimStart([char]0xFEFF).Replace("__PC_BOOTSTRAP_URL__", $BootstrapUrl).Replace("`r`n", "`n")
     [System.IO.File]::WriteAllText($BootstrapOut, $Content, [System.Text.UTF8Encoding]::new($false))
 
     Write-Host ""

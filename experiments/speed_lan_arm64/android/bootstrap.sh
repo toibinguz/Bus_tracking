@@ -25,13 +25,17 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 curl -fSL "${PC_BOOTSTRAP_URL}/android_bundle.zip" -o "$TMP_DIR/android_bundle.zip"
 
-proot-distro login ubuntu --bind "$TMP_DIR:/mnt/bundle" -- bash -euo pipefail -c "
+proot-distro login ubuntu --bind "$TMP_DIR:/mnt/bundle" -- bash -euo pipefail -c '
+  TARGET="$1"
+  export DEBIAN_FRONTEND=noninteractive
   apt-get update -y
   apt-get install -y --no-install-recommends unzip
-  mkdir -p '$TARGET_IN_UBUNTU'
-  unzip -o -q /mnt/bundle/android_bundle.zip -d '$TARGET_IN_UBUNTU'
-  test -f '$TARGET_IN_UBUNTU/experiments/speed_lan_arm64/android/02_ubuntu_setup.sh'
-"
+  mkdir -p "$TARGET"
+  unzip -o -q /mnt/bundle/android_bundle.zip -d "$TARGET"
+  find "$TARGET/experiments/speed_lan_arm64" "$TARGET/infra/speed/nats" -type f \( -name "*.sh" -o -name "*.conf" -o -name ".env" -o -name "env.example" \) -exec sed -i -e "1s/^\xef\xbb\xbf//" -e "s/\r$//" {} +
+  chmod +x "$TARGET"/experiments/speed_lan_arm64/android/*.sh
+  test -f "$TARGET/experiments/speed_lan_arm64/android/02_ubuntu_setup.sh"
+' _ "$TARGET_IN_UBUNTU"
 
 echo "=== [5/6] Cai dat nats-server ARM64 va Python runtime trong Ubuntu ==="
 proot-distro login ubuntu -- bash "$TARGET_IN_UBUNTU/experiments/speed_lan_arm64/android/02_ubuntu_setup.sh"

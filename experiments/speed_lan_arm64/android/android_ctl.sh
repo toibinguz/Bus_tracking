@@ -184,7 +184,7 @@ cmd_start() {
     echo "[SKIP] nats-b dang chay (PID $(cat "$RUN_DIR/nats-b.pid"))"
   else
     echo "[START] nats-b -> log: $LOG_DIR/nats-b.log"
-    nohup bash "$SCRIPT_DIR/run_android_nats_b.sh" >"$LOG_DIR/nats-b.log" 2>&1 &
+    nohup bash "$SCRIPT_DIR/run_android_nats_b.sh" </dev/null >"$LOG_DIR/nats-b.log" 2>&1 &
     echo $! >"$RUN_DIR/nats-b.pid"
   fi
 
@@ -199,7 +199,7 @@ cmd_start() {
     echo "[SKIP] speed-1 dang chay (PID $(cat "$RUN_DIR/speed-1.pid"))"
   else
     echo "[START] speed-1 -> log: $LOG_DIR/speed-1.log"
-    nohup bash "$SCRIPT_DIR/run_android_speed1.sh" >"$LOG_DIR/speed-1.log" 2>&1 &
+    nohup bash "$SCRIPT_DIR/run_android_speed1.sh" </dev/null >"$LOG_DIR/speed-1.log" 2>&1 &
     echo $! >"$RUN_DIR/speed-1.pid"
   fi
 
