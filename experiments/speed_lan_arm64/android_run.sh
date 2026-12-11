@@ -302,6 +302,19 @@ PY
   fi
 }
 
+cmd_preflight() {
+  load_env
+  cmd_info
+  local lan_ip pfail=0
+  lan_ip="$(detect_local_ip "${PC_A_IP:-8.8.8.8}" 4222)"
+  echo ""
+  echo "=== [Preflight] Kiem tra nhanh ket noi PC truoc khi chay ==="
+  tcp_probe "${PC_A_IP}" 4222 "PC-A nats-a client" || pfail=1
+  tcp_probe "${PC_A_IP}" 6222 "PC-A nats-a route " || pfail=1
+  tcp_probe "${PC_B_IP}" "${NATS_C_ROUTE_PORT:-6223}" "PC-B nats-c route " || pfail=1
+  report_pc "preflight" "INFO" "lan_ip=${lan_ip} env_ip=${ANDROID_IP:-unset} tcp_fail=${pfail}"
+}
+
 cmd_start() {
   load_env
   cmd_info
@@ -430,9 +443,11 @@ cmd_logs() {
 }
 
 case "${1:-}" in
-  _nats)   run_internal_nats ;;
-  _worker) run_internal_worker ;;
-  start)   cmd_start ;;
+  _nats)      run_internal_nats ;;
+  _worker)    run_internal_worker ;;
+  _preflight) cmd_preflight ;;
+  _report)    load_env; report_pc "${2:-info}" "${3:-INFO}" "${4:-}" ;;
+  start)      cmd_start ;;
   stop)    cmd_stop ;;
   restart) cmd_stop; sleep 1; cmd_start ;;
   status)  cmd_status ;;
