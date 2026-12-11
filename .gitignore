@@ -64,3 +64,10 @@ experiments/**/*.json
 
 # Local Serena MCP workspace state
 .serena/
+
+# Speed LAN + Android ARM64 experiment runtime state & secrets
+experiments/speed_lan_arm64/.env
+experiments/speed_lan_arm64/nats/common.conf
+experiments/speed_lan_arm64/data_nats_*/
+experiments/speed_lan_arm64/logs/
+.venv-android/

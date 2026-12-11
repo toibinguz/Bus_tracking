@@ -1,0 +1,77 @@
+# Mode 2 (2 PC + 1 Android) — PC-B: nats-c (4222/6222) + serving (8000).
+# PC-A runs compose.pc-a.yml (nats-a + speed-0); Android runs nats-b + speed-1.
+# Serving has no worker ID/list config and is not a coordinator.
+#
+# Run with:
+#   docker compose --env-file experiments/speed_lan_arm64/.env \
+#     -f experiments/speed_lan_arm64/compose.pc-b.yml up -d
+name: bus-tracking-speed-exp-b
+
+services:
+  nats-c:
+    image: nats:2.11.0-alpine@sha256:a2a140d1b80479cbd5b38a8b7eca32d2876eefbae8cb8de3c64bc9663fd7039f
+    hostname: nats-c
+    command: ["-c", "/etc/nats/nats-server.conf"]
+    environment:
+      SPEED_NATS_ROUTE_USER: ${SPEED_NATS_ROUTE_USER:?set in .env}
+      SPEED_NATS_ROUTE_PASSWORD: ${SPEED_NATS_ROUTE_PASSWORD:?set in .env}
+      SPEED_NATS_PROVISION_USER: ${SPEED_NATS_PROVISION_USER:?set in .env}
+      SPEED_NATS_PROVISION_PASSWORD: ${SPEED_NATS_PROVISION_PASSWORD:?set in .env}
+      SPEED_NATS_WORKER0_USER: ${SPEED_NATS_WORKER0_USER:?set in .env}
+      SPEED_NATS_WORKER0_PASSWORD: ${SPEED_NATS_WORKER0_PASSWORD:?set in .env}
+      SPEED_NATS_WORKER1_USER: ${SPEED_NATS_WORKER1_USER:?set in .env}
+      SPEED_NATS_WORKER1_PASSWORD: ${SPEED_NATS_WORKER1_PASSWORD:?set in .env}
+      SPEED_NATS_READER_USER: ${SPEED_NATS_READER_USER:?set in .env}
+      SPEED_NATS_READER_PASSWORD: ${SPEED_NATS_READER_PASSWORD:?set in .env}
+      NATS_SERVER_NAME: nats-c
+      NATS_CLIENT_ADVERTISE: ${PC_B_IP:?set in .env}:${NATS_C_CLIENT_PORT:-4222}
+      NATS_CLUSTER_ADVERTISE: ${PC_B_IP:?set in .env}:${NATS_C_ROUTE_PORT:-6222}
+      SPEED_NATS_ROUTE_PEER1: nats-route://${SPEED_NATS_ROUTE_USER:?set in .env}:${SPEED_NATS_ROUTE_PASSWORD:?set in .env}@${PC_A_IP:?set in .env}:6222
+      SPEED_NATS_ROUTE_PEER2: nats-route://${SPEED_NATS_ROUTE_USER:?set in .env}:${SPEED_NATS_ROUTE_PASSWORD:?set in .env}@${ANDROID_IP:?set in .env}:6222
+    ports:
+      - "${NATS_C_CLIENT_PORT:-4222}:4222"
+      - "${NATS_C_ROUTE_PORT:-6222}:6222"
+    volumes:
+      - ../../infra/speed/nats/common.conf:/etc/nats/common.conf:ro
+      - ./nats/node.conf:/etc/nats/nats-server.conf:ro
+      - exp-nats-c-data:/data/jetstream
+    networks: [speed-exp-net]
+
+  serving:
+    image: ${SPEED_APP_IMAGE:-bus-tracking-speed-app:t12-local}
+    networks: [speed-exp-net]
+    restart: unless-stopped
+    environment:
+      SPEED_LAYER_MODE: external
+      SPEED_VIEW_BACKEND: nats
+      SPEED_NATS_URLS: ${SPEED_NATS_URLS:?set in .env}
+      SPEED_NATS_USER: ${SPEED_NATS_READER_USER:?set in .env}
+      SPEED_NATS_PASSWORD: ${SPEED_NATS_READER_PASSWORD:?set in .env}
+      SERVING_DB_PATH: /app/data/serving_bus_system.db
+    ports:
+      - "8000:8000"
+    volumes:
+      - ../../data/serving_bus_system.db:/app/data/serving_bus_system.db:ro
+      - ../../data/models:/app/data/models:ro
+      - ../../data/metadata:/app/data/metadata:ro
+      - ../../data/ground_truth:/app/data/ground_truth:ro
+    command:
+      - python
+      - -m
+      - uvicorn
+      - modules.eta.web_demo.app:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --timeout-graceful-shutdown
+      - "5"
+    depends_on:
+      - nats-c
+
+networks:
+  speed-exp-net:
+    driver: bridge
+
+volumes:
+  exp-nats-c-data:
