@@ -1,11 +1,11 @@
 {
-  "date": "2026-12-15",
+  "date": "2026-12-16",
   "month": "2026-12",
   "incident_daily_budget": 80,
   "incident_monthly_limit": 2500,
-  "incident_used_today": 73,
-  "incident_used_month": 720,
-  "incident_remaining_today": 7,
-  "incident_remaining_month": 1780,
-  "last_updated": "2026-12-15 21:46:12"
+  "incident_used_today": 1,
+  "incident_used_month": 721,
+  "incident_remaining_today": 79,
+  "incident_remaining_month": 1779,
+  "last_updated": "2026-12-16 05:10:06"
 }
