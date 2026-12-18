@@ -8,7 +8,6 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 import numpy as np
 
-from config.system_config import TRAIN_SPLIT_END_DATE
 from core_cpp.native_bridge import (
     build_route_baseline_native,
     is_native_available,
@@ -127,6 +126,7 @@ def compute_route_baseline(
     stations_map: Mapping[Tuple[str, str], List[StationTuple]],
     fit_end_date: str,
     record_engine=None,
+    train_end_date: Optional[str] = None,
 ) -> List[Tuple[Any, ...]]:
     """Compute Gold baseline rows for 1 route using C++17 native kernel with Python SSOT fallback."""
     raw_rows = sorted(rows_iter, key=lambda r: (r[0], r[1], r[2], r[3]))
@@ -147,7 +147,7 @@ def compute_route_baseline(
             epochs,
             s_vals,
             fit_end_date=fit_end_date,
-            train_end_date=TRAIN_SPLIT_END_DATE,
+            train_end_date=train_end_date or fit_end_date,
         )
         if cells is not None:
             if record_engine:
@@ -189,7 +189,11 @@ def compute_route_baseline(
             continue
         samples_by_dir[d_str].extend(
             extract_fit_segment_samples(
-                pings, float(shape_len_map.get((route_code, d_str), 0.0)), full_st, fit_end_date
+                pings,
+                float(shape_len_map.get((route_code, d_str), 0.0)),
+                full_st,
+                fit_end_date,
+                train_end_date=train_end_date,
             )
         )
     rows, _ = build_route_baseline_rows(

@@ -12,20 +12,19 @@ from datetime import datetime
 
 
 from modules.lakehouse.pipeline.spec import (
-    FEATURE_START, FORECAST_SECONDS, run_pipeline, stage_manifest, validate_counts,
+    FORECAST_SECONDS, run_pipeline, stage_manifest, validate_counts,
 )
 from modules.lakehouse.hdfs.spark_adapter import SparkAdapter, cli_spec
-from config.system_config import TEST_SPLIT_START_DATE, TEST_SPLIT_END_DATE
 
 
 def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--snapshot", required=True, help="Published 64-hex Silver/Gold snapshot ID")
-    parser.add_argument("--from-day", default=FEATURE_START)
-    parser.add_argument("--to-day", default=TEST_SPLIT_END_DATE)
+    parser.add_argument("--from-day", default=None)
+    parser.add_argument("--to-day", default=None)
     parser.add_argument("--validation-start", default=None)
-    parser.add_argument("--test-start", default=TEST_SPLIT_START_DATE)
+    parser.add_argument("--test-start", default=None)
     parser.add_argument("--no-valid", action="store_true")
     parser.add_argument("--forecast-every", type=float, default=FORECAST_SECONDS)
     parser.add_argument("--routes", nargs="+", help="Optional subset of route_code values")
@@ -72,8 +71,8 @@ def execute(spec, args, source, baseline_manifest):
 
     if len(args.snapshot) != 64 or any(c not in "0123456789abcdef" for c in args.snapshot):
         raise ValueError("invalid snapshot ID")
-    first_day = date.fromisoformat(args.from_day)
-    last_day = date.fromisoformat(args.to_day)
+    first_day = date.fromisoformat(spec.from_day)
+    last_day = date.fromisoformat(spec.to_day)
     if first_day > last_day or args.forecast_every <= 0 or args.partitions < 1:
         raise ValueError("invalid date window or positive settings")
 
@@ -167,9 +166,9 @@ def execute(spec, args, source, baseline_manifest):
             observations = spark.read.parquet(inc_obs_path).withColumn(
                 "incident_id", F.get_json_object("raw_json", "$.incident_id")
             )
-            earliest, window_start, window_end = incident_window(args.from_day, args.to_day)
+            earliest, window_start, window_end = incident_window(spec.from_day, spec.to_day)
             candidates = observations.filter(
-                F.col("dt").between(earliest, args.to_day)
+                F.col("dt").between(earliest, spec.to_day)
             ).select("incident_id").distinct()
             # Keep the full history of each candidate: first geometry and successive
             # observations determine the projected intervals across date boundaries.
@@ -221,9 +220,9 @@ def execute(spec, args, source, baseline_manifest):
             "baseline_build_id": baseline_manifest.get("build_id"),
             "validation_start": validation_day,
             "fit_end_date": fit_end_date,
-            "from_day": args.from_day,
-            "to_day": args.to_day,
-            "test_start": args.test_start,
+            "from_day": spec.from_day,
+            "to_day": spec.to_day,
+            "test_start": spec.test_start,
             "no_valid": bool(args.no_valid),
             "forecast_every": cadence_sec,
             "routes": active_routes,

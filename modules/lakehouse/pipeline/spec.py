@@ -11,7 +11,7 @@ from typing import Optional, Tuple
 
 from config.system_config import (
     BASELINE_FIT_END_DATE, CANONICAL_START_DATE, TEST_SPLIT_START_DATE,
-    TEST_SPLIT_END_DATE, TRAIN_SPLIT_END_DATE, TZ_HANOI,
+    TEST_SPLIT_END_DATE, TZ_HANOI,
 )
 
 FEATURE_START = (date.fromisoformat(BASELINE_FIT_END_DATE) + timedelta(days=1)).isoformat()
@@ -55,28 +55,52 @@ class PipelineSpec:
     stages: Tuple[str, ...]
     routes: Optional[Tuple[str, ...]]
     fit_end_date: str = BASELINE_FIT_END_DATE
-    from_day: str = FEATURE_START
-    to_day: str = TEST_SPLIT_END_DATE
-    test_start: str = TEST_SPLIT_START_DATE
+    from_day: Optional[str] = None
+    to_day: Optional[str] = None
+    test_start: Optional[str] = None
     validation_start: Optional[str] = None
     forecast_every: float = FORECAST_SECONDS
     silver_start: str = CANONICAL_START_DATE
     feature_routes: Optional[Tuple[str, ...]] = None
 
     def __post_init__(self):
+        if self.from_day is None:
+            computed_from = (date.fromisoformat(self.fit_end_date) + timedelta(days=1)).isoformat()
+            object.__setattr__(self, "from_day", computed_from)
+        if self.to_day is None:
+            default_to = TEST_SPLIT_END_DATE if "features" in self.stages else self.fit_end_date
+            object.__setattr__(self, "to_day", default_to)
+        if self.test_start is None:
+            default_test = TEST_SPLIT_START_DATE if "features" in self.stages else self.from_day
+            object.__setattr__(self, "test_start", default_test)
         if not self.stages or set(self.stages).difference(STAGES):
             raise ValueError("unknown or empty pipeline stages")
-        if date.fromisoformat(self.fit_end_date) > date.fromisoformat(TRAIN_SPLIT_END_DATE):
-            raise ValueError("baseline fit cutoff exceeds training boundary")
+        d_silver = date.fromisoformat(self.silver_start)
+        d_fit = date.fromisoformat(self.fit_end_date)
+        if d_silver > d_fit:
+            raise ValueError("silver_start exceeds baseline fit_end_date")
+        date.fromisoformat(self.from_day)
+        date.fromisoformat(self.to_day)
+        date.fromisoformat(self.test_start)
+        if self.validation_start:
+            date.fromisoformat(self.validation_start)
         if self.feature_routes is not None and self.routes is not None and set(self.feature_routes).difference(self.routes):
             raise ValueError("feature routes must belong to Silver scope")
         if "features" in self.stages:
-            if date.fromisoformat(self.from_day) > date.fromisoformat(self.to_day):
+            if d_fit >= date.fromisoformat(self.from_day) or date.fromisoformat(self.from_day) > date.fromisoformat(self.to_day):
                 raise ValueError("feature window overlaps fitting or is reversed")
             if not math.isfinite(self.forecast_every) or self.forecast_every <= 0:
                 raise ValueError("forecast cadence must be positive")
             if self.validation_epoch > self.test_epoch:
                 raise ValueError("validation split starts after test")
+
+    @property
+    def train_end_date(self) -> str:
+        d_test = date.fromisoformat(self.test_start)
+        d_from = date.fromisoformat(self.from_day)
+        if d_test > d_from:
+            return min(date.fromisoformat(self.to_day), d_test - timedelta(days=1)).isoformat()
+        return max(self.fit_end_date, self.to_day)
 
     @property
     def validation_epoch(self):

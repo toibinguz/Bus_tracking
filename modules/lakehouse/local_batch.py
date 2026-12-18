@@ -6,38 +6,68 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from config.system_config import (BASELINE_FIT_END_DATE, CONFIG_FILE, DEFAULT_DB_PATH, HF_DATASET_ID,
-                                  LOCAL_LAKEHOUSE_ROOT, TEST_SPLIT_END_DATE, TEST_SPLIT_START_DATE)
+from config.system_config import (BASELINE_FIT_END_DATE, CANONICAL_START_DATE, CONFIG_FILE, DEFAULT_DB_PATH,
+                                  HF_DATASET_ID, LOCAL_LAKEHOUSE_ROOT, TEST_SPLIT_END_DATE, TEST_SPLIT_START_DATE)
 from modules.ingestion.gtfs import ingest_busmap_canonical as gtfs
 from modules.lakehouse.hdfs.reference_export import load_reference
+from modules.lakehouse.layout import DataLayout, WindowPolicy, discover_raw_days
 from modules.lakehouse.local_adapter import LocalAdapter
-from modules.lakehouse.pipeline.spec import FEATURE_START, FORECAST_SECONDS, PipelineSpec, resolve_routes, run_pipeline
+from modules.lakehouse.pipeline.spec import FORECAST_SECONDS, PipelineSpec, resolve_routes, run_pipeline
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def run_local_batch_pipeline(
     *,
-    raw_dir: Path,
+    raw_dir: Path | None = None,
     lakehouse_dir: Path | None = None,
     db_path: Path | None = None,
     workspace: Path | None = None,
-    fit_end_date: str = BASELINE_FIT_END_DATE,
+    data_root: Path | str | None = None,
+    window_policy: WindowPolicy | None = None,
+    silver_start: str | None = None,
+    fit_end_date: str | None = None,
     active_routes_only: bool = True,
     clean: bool = True,
     export_features: bool = False,
-    train_from_day: str = FEATURE_START,
-    train_to_day: str = TEST_SPLIT_END_DATE,
-    test_start: str = TEST_SPLIT_START_DATE,
+    train_from_day: str | None = None,
+    train_to_day: str | None = None,
+    test_start: str | None = None,
     forecast_every: float = FORECAST_SECONDS,
     workers: int = 6,
     routes=None,
     feature_routes=None, validation_start=None, max_route_events=None,
     dataset=HF_DATASET_ID, stage=None,
 ) -> dict:
+    layout = DataLayout(data_root) if data_root is not None else None
+    if raw_dir is None:
+        if layout is None:
+            raise ValueError("specify raw_dir or data_root")
+        raw_dir = layout.raw_dir
     raw_dir = Path(raw_dir).resolve()
-    root = (Path(workspace) / "lakehouse" if workspace else Path(lakehouse_dir or ROOT / LOCAL_LAKEHOUSE_ROOT)).resolve()
-    serving = (Path(workspace) / "serving.db" if workspace else Path(db_path or ROOT / DEFAULT_DB_PATH)).resolve()
+    default_lakehouse = layout.lakehouse_dir if layout is not None else (ROOT / LOCAL_LAKEHOUSE_ROOT)
+    default_serving = layout.legacy_serving_db if layout is not None else (ROOT / DEFAULT_DB_PATH)
+    root = (Path(workspace) / "lakehouse" if workspace else Path(lakehouse_dir or default_lakehouse)).resolve()
+    serving = (Path(workspace) / "serving.db" if workspace else Path(db_path or default_serving)).resolve()
+
+    if window_policy is not None:
+        resolved = window_policy.resolve(
+            discover_raw_days(raw_dir),
+            require_features=bool(export_features or stage == "features"),
+        )
+        silver_start = silver_start or resolved["silver_start"]
+        fit_end_date = fit_end_date or resolved["fit_end_date"]
+        train_from_day = train_from_day if train_from_day is not None else resolved["from_day"]
+        validation_start = validation_start if validation_start is not None else resolved["validation_start"]
+        test_start = test_start or resolved["test_start"]
+        train_to_day = train_to_day or resolved["to_day"]
+    else:
+        silver_start = silver_start or CANONICAL_START_DATE
+        fit_end_date = fit_end_date or BASELINE_FIT_END_DATE
+        if export_features or stage == "features":
+            train_to_day = train_to_day or TEST_SPLIT_END_DATE
+            test_start = test_start or TEST_SPLIT_START_DATE
+
     catalog = json.loads((ROOT / CONFIG_FILE).read_text(encoding="utf-8"))
     selected = resolve_routes(routes, not active_routes_only, catalog)
     stages = ("silver", "baseline", "features", "serving") if export_features else ("silver", "baseline", "serving")
@@ -45,6 +75,7 @@ def run_local_batch_pipeline(
         stages = (stage,)
     spec = PipelineSpec(stages, selected, fit_end_date, train_from_day, train_to_day, test_start,
                         forecast_every=forecast_every, validation_start=validation_start,
+                        silver_start=silver_start,
                         feature_routes=tuple(sorted(set(feature_routes))) if feature_routes else None)
     root.mkdir(parents=True, exist_ok=True)
     # Each run writes immutable builds. Older builds can still be pinned by readers.
@@ -66,17 +97,18 @@ def run_local_batch_pipeline(
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--raw-dir", type=Path, required=True)
-    parser.add_argument("--lakehouse-dir", type=Path, default=ROOT / LOCAL_LAKEHOUSE_ROOT)
-    parser.add_argument("--db-path", type=Path, default=ROOT / DEFAULT_DB_PATH)
+    parser.add_argument("--raw-dir", type=Path, default=None)
+    parser.add_argument("--data-root", type=Path, default=None, help="Root directory for DataLayout (raw/lakehouse/releases)")
+    parser.add_argument("--lakehouse-dir", type=Path, default=None)
+    parser.add_argument("--db-path", type=Path, default=None)
     parser.add_argument("--workspace", type=Path, default=None, help="Optional isolated workspace dir overriding --lakehouse-dir/--db-path")
-    parser.add_argument("--fit-end-date", default=BASELINE_FIT_END_DATE)
+    parser.add_argument("--fit-end-date", default=None)
     parser.add_argument("--all-routes", action="store_true", help="Include discontinued routes outside CONFIG_FILE")
     parser.add_argument("--no-clean", action="store_true", help="Compatibility flag; versioned builds always retain prior publications")
     parser.add_argument("--export-features", action="store_true")
-    parser.add_argument("--train-from-day", default=FEATURE_START)
-    parser.add_argument("--train-to-day", default=TEST_SPLIT_END_DATE)
-    parser.add_argument("--test-start", default=TEST_SPLIT_START_DATE)
+    parser.add_argument("--train-from-day", default=None)
+    parser.add_argument("--train-to-day", default=None)
+    parser.add_argument("--test-start", default=None)
     parser.add_argument("--forecast-every", type=float, default=FORECAST_SECONDS)
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--routes", nargs="+", help="Explicit Silver route codes")
@@ -91,6 +123,7 @@ def main():
         lakehouse_dir=args.lakehouse_dir,
         db_path=args.db_path,
         workspace=args.workspace,
+        data_root=args.data_root,
         fit_end_date=args.fit_end_date,
         active_routes_only=not args.all_routes,
         clean=not args.no_clean, feature_routes=args.feature_routes, validation_start=args.validation_start,

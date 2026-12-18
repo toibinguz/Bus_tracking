@@ -19,6 +19,7 @@ import pyarrow.parquet as pq
 from config.hardware_guard import check_memory_pressure, recommend_workers, set_process_below_normal_priority
 from modules.ingestion.projection.tomtom_incident_projector import SILVER_INCIDENT_COLUMNS, _silver_incident_arrow_schema
 from modules.lakehouse.hdfs.hf_bronze import atomic_write
+from modules.lakehouse.layout import resolve_manifest, strip_abs_paths_for_disk
 from modules.lakehouse.pipeline import baseline, features, schema, silver
 from modules.lakehouse.pipeline.spec import (
     MAX_BATCH_BYTES, MAX_SESSION_EVENTS, batch_identity, digest, encoded, stage_manifest, validate_counts,
@@ -63,11 +64,17 @@ def new_build(root):
     return build
 
 
-def publish(build, manifest):
-    content = encoded(manifest)
+def publish(build, manifest, lakehouse_root=None):
+    if lakehouse_root is not None:
+        base = Path(lakehouse_root)
+    else:
+        parent_root = build.parent.parent
+        base = parent_root.parent.parent if parent_root.parent.name == "gold" else parent_root.parent
+    disk_manifest = strip_abs_paths_for_disk(manifest, base)
+    content = encoded(disk_manifest)
     atomic_write(build / "manifest.json", content)
     atomic_write(build.parent.parent / "manifest.json", content)
-    return manifest
+    return resolve_manifest(disk_manifest, base)
 
 
 class LocalAdapter:
@@ -86,11 +93,15 @@ class LocalAdapter:
 
     def pin(self, product, inputs):
         if product == "silver" and "baseline" in inputs:
-            path = Path(inputs["baseline"]["silver_manifest_path"])
+            silver_manifest_path = inputs["baseline"].get("silver_manifest_path")
+            if silver_manifest_path and Path(silver_manifest_path).is_file():
+                path = Path(silver_manifest_path)
+            else:
+                path = Path(resolve_manifest(inputs["baseline"], self.root)["silver_manifest_path"])
         else:
             directory = self.root / ("silver" if product == "silver" else "gold/agg_segment_travel_times")
             path = directory / "manifest.json"
-        return json.loads(path.read_text(encoding="utf-8"))
+        return resolve_manifest(json.loads(path.read_text(encoding="utf-8")), self.root)
 
     @staticmethod
     def pinned_reference(source):
@@ -223,7 +234,7 @@ class LocalAdapter:
             rejected_rows=counts["reject_bus"] + counts["projection_reject"],
             raw_incident_rows=counts["raw_incidents"], rejected_incidents=counts["reject_incidents"],
             duplicate_bus_observations=counts["raw_bus"] - counts["reject_bus"] - counts["unique"],
-            incident_facts_path=str(facts_dir), incident_fact_rows=fact_count))
+            incident_facts_path=str(facts_dir), incident_fact_rows=fact_count), self.root)
 
     def check_route_size(self, parts):
         if self.max_route_events is not None:
@@ -250,7 +261,9 @@ class LocalAdapter:
             rows = ((r["vehicle_id"], r["direction"], r["device_epoch_s"], r["s_bus_m"], p.parent.name[3:])
                     for p in parts for r in part_rows([p], columns))
             engines = set()
-            cells = baseline.compute_route_baseline(code, rows, shapes, stations, spec.fit_end_date, engines.add)
+            cells = baseline.compute_route_baseline(
+                code, rows, shapes, stations, spec.fit_end_date, engines.add, train_end_date=spec.train_end_date
+            )
             table = pa.Table.from_pylist([dict(zip(fields.names, row)) for row in cells], schema=fields)
             pq.write_table(table, data / f"part-{code}.parquet")
             return Counter(table["quality_tier"].to_pylist()), engines
@@ -265,8 +278,10 @@ class LocalAdapter:
         validate_counts(tiers, total, range(4))
         return publish(build, stage_manifest("baseline", spec, engines, build_id=build.name,
             snapshot_id=source["snapshot_id"], reference_sha256=source["reference_sha256"], fit_end_date=spec.fit_end_date,
+            train_end_date=spec.train_end_date, test_start_date=spec.test_start,
             silver_manifest_path=str(Path(source["snapshot_path"]) / "manifest.json"),
-            routes=[r.name.split("=",1)[1] for r in routes], row_count=total, tier_counts=tiers, gold_data_path=str(data)))
+            routes=[r.name.split("=",1)[1] for r in routes], row_count=total, tier_counts=tiers, gold_data_path=str(data)),
+            self.root)
 
     def features(self, spec, inputs):
         source, base = inputs["silver"], inputs["baseline"]
@@ -320,10 +335,17 @@ class LocalAdapter:
         atomic_write(build / "feature_inputs.json", encoded(dict(input_mode="busmap_silver",
             baseline_fit_end_date=spec.fit_end_date, baseline_build_id=base["build_id"], **dict(spec.manifest(), routes=routes))))
         return publish(build, stage_manifest("features", spec, engines, build_id=build.name, snapshot_id=source["snapshot_id"],
-            baseline_build_id=base["build_id"], row_count=total, split_counts=splits, routes=routes, data_path=str(data)))
+            baseline_build_id=base["build_id"], row_count=total, split_counts=splits, routes=routes, data_path=str(data)),
+            self.root)
 
     def serving(self, spec, inputs):
         if digest(encoded(self.reference)) != inputs["baseline"]["reference_sha256"]:
             raise ValueError("serving reference differs from pinned Gold baseline")
-        return sync_gold_to_serving_db(source_db=self.static_db, output_db=self.serving_db,
-                                      gold_parquet_dir=Path(inputs["baseline"]["gold_data_path"]), fit_end_date=spec.fit_end_date)
+        return sync_gold_to_serving_db(
+            source_db=self.static_db,
+            output_db=self.serving_db,
+            gold_parquet_dir=Path(inputs["baseline"]["gold_data_path"]),
+            fit_end_date=spec.fit_end_date,
+            train_end_date=spec.train_end_date,
+            test_start_date=spec.test_start,
+        )

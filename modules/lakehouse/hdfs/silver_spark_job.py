@@ -17,10 +17,10 @@ PUBLICATIONS = HDFS + '/_published/history_snapshots'
 
 
 from modules.lakehouse.pipeline.spec import (
-    FEATURE_START, FORECAST_SECONDS, MAX_SESSION_EVENTS, logic_version, run_pipeline, stage_manifest,
+    FORECAST_SECONDS, MAX_SESSION_EVENTS, logic_version, run_pipeline, stage_manifest,
 )
 from modules.lakehouse.hdfs.spark_adapter import SparkAdapter, cli_spec
-from config.system_config import BASELINE_FIT_END_DATE, TEST_SPLIT_START_DATE, TEST_SPLIT_END_DATE
+from config.system_config import BASELINE_FIT_END_DATE
 
 
 def main():
@@ -37,10 +37,10 @@ def main():
     parser.add_argument("--routes", nargs="+")
     parser.add_argument("--build-gold", action="store_true")
     parser.add_argument("--export-features", action="store_true")
-    parser.add_argument("--from-day", default=FEATURE_START)
-    parser.add_argument("--to-day", default=TEST_SPLIT_END_DATE)
+    parser.add_argument("--from-day", default=None)
+    parser.add_argument("--to-day", default=None)
     parser.add_argument("--fit-end-date", default=BASELINE_FIT_END_DATE)
-    parser.add_argument("--test-start", default=TEST_SPLIT_START_DATE)
+    parser.add_argument("--test-start", default=None)
     parser.add_argument("--validation-start")
     parser.add_argument("--forecast-every", type=float, default=FORECAST_SECONDS)
     parser.add_argument("--feature-routes", nargs="+")

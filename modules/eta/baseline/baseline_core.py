@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import datetime
-from typing import Any, Dict, Iterable, List, Mapping, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -29,7 +29,6 @@ from config.system_config import (
     EXCLUDE_TERMINAL_BOUNDARY_STATIONS,
     SEGMENT_MAX_SPEED_KMPH,
     SEGMENT_MIN_SPEED_KMPH,
-    TRAIN_SPLIT_END_DATE,
     TZ_HANOI,
 )
 from modules.ingestion.sanitizer.trip_segmenter import (
@@ -141,6 +140,7 @@ def extract_fit_segment_samples(
     shape_len_m: float,
     full_st_list: Sequence[StationTuple],
     fit_end_date: str,
+    train_end_date: Optional[str] = None,
 ) -> List[SampleTuple]:
     """Segment one vehicle-direction timeline and extract valid fit segment samples."""
     st_list = get_active_corridor_stations(full_st_list)
@@ -148,7 +148,12 @@ def extract_fit_segment_samples(
         return []
 
     samples: List[SampleTuple] = []
-    for window in split_at_dates(pings_tuples, [fit_end_date, TRAIN_SPLIT_END_DATE]):
+    split_dates = (
+        [fit_end_date]
+        if (train_end_date is None or train_end_date <= fit_end_date)
+        else [fit_end_date, train_end_date]
+    )
+    for window in split_at_dates(pings_tuples, split_dates):
         trips = segment_trajectory_into_trips(
             window, epoch_idx=1, s_idx=2, shape_len_m=shape_len_m, trim_terminals=True
         )

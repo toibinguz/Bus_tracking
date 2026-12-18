@@ -45,7 +45,6 @@ def execute(spec, args, source):
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
 
-    from config.system_config import TEST_SPLIT_START_DATE, TRAIN_SPLIT_END_DATE
     from modules.lakehouse.hdfs.hf_bronze import digest, encoded
     from modules.lakehouse.hdfs.gold_publication import publish_gold
 
@@ -56,8 +55,6 @@ def execute(spec, args, source):
     if len(args.snapshot) != 64 or any(c not in "0123456789abcdef" for c in args.snapshot):
         raise ValueError("invalid snapshot ID")
     date.fromisoformat(args.fit_end_date)
-    if args.fit_end_date > TRAIN_SPLIT_END_DATE:
-        raise ValueError("fit-end-date must not extend past TRAIN_SPLIT_END_DATE")
     if args.partitions < 1:
         raise ValueError("partitions must be positive")
 
@@ -108,6 +105,7 @@ def execute(spec, args, source):
         bc_shapes = sc.broadcast(shape_len_map)
         bc_stations = sc.broadcast(stations_map)
         fit_end = args.fit_end_date
+        train_end = spec.train_end_date
 
         by_route = fit_df.rdd.map(
             lambda r: (
@@ -134,6 +132,7 @@ def execute(spec, args, source):
                     bc_shapes.value,
                     bc_stations.value,
                     fit_end, lambda name: engines[name].add(1),
+                    train_end_date=train_end,
                 )
             )
         )
@@ -159,8 +158,8 @@ def execute(spec, args, source):
             "build_id": build_id,
             "reference_sha256": source["reference_sha256"],
             "fit_end_date": args.fit_end_date,
-            "train_end_date": TRAIN_SPLIT_END_DATE,
-            "test_start_date": TEST_SPLIT_START_DATE,
+            "train_end_date": spec.train_end_date,
+            "test_start_date": spec.test_start,
             "routes": active_routes,
             "row_count": row_count,
             "tier_counts": tier_counts,
