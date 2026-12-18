@@ -160,18 +160,28 @@ def get_health():
     else:
         poller_snap = dict(speed_poller.get_health_snapshot(), mode=_SPEED_LAYER_MODE)
     model_ok = bool(getattr(service, "_runtime", None) and service._runtime.available)
+    serving_info = getattr(service, "source_info", {}) or {}
+    release_mode = serving_info.get("release_mode")
+    model_missing_unexpected = (not model_ok) and (release_mode != "baseline_only")
     degraded = (
         poller_snap.get("status") == "degraded"
         or poller_snap.get("circuit_state") == "OPEN"
-        or not model_ok
+        or model_missing_unexpected
     )
     payload = dict(
         HEALTH_PAYLOAD,
         status="degraded" if degraded else "healthy",
         healthy=not degraded,
         model_available=model_ok,
+        model_status=serving_info.get("model_status"),
+        release_id=serving_info.get("release_id"),
+        release_mode=release_mode,
+        batch_snapshot_id=serving_info.get("batch_snapshot_id"),
+        batch_build_id=serving_info.get("batch_build_id"),
+        batch_fit_end_date=serving_info.get("batch_fit_end_date"),
+        baseline_parity=serving_info.get("baseline_parity"),
         poller=poller_snap,
-        serving=service.source_info,
+        serving=serving_info,
         capture=dict(
             backend_trace=bool(os.environ.get('ETA_TRACE_DIR')),
             upstream_raw=bool(os.environ.get('ETA_UPSTREAM_RAW_DIR')),

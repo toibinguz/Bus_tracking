@@ -11,6 +11,8 @@ import copy
 import json
 import logging
 import math
+import os
+from pathlib import Path
 import threading
 import time
 from datetime import datetime
@@ -282,19 +284,69 @@ class BusMapServingService:
         timbus_db_path: Optional[str] = None,
         load_model: bool = True,
         speed_view_store: Optional[Any] = None,
+        data_root: Optional[Union[str, Path]] = None,
+        model_dir: Optional[str] = None,
     ):
-        self._da = DataAccess(db_path, timbus_db_path=timbus_db_path)
-        if load_model:
-            self._runtime = ModelRuntime.load()
-            if self._runtime.available and not self._runtime.validate_route_mapping(self._da.route_idx_by_code):
+        release_id: Optional[str] = None
+        release_mode: Optional[str] = None
+        effective_db_path = db_path
+        effective_model_dir = model_dir
+
+        if db_path is None:
+            from modules.lakehouse.layout import BUS_DATA_ROOT_ENV, DataLayout
+            from modules.lakehouse.release_bundle import read_current_pointer, verify_release
+
+            explicit_root = data_root is not None or bool((os.environ.get(BUS_DATA_ROOT_ENV) or "").strip())
+            layout = DataLayout(data_root)
+            if layout.current_pointer.exists():
+                ptr = read_current_pointer(layout.data_root)
+                assert ptr is not None
+                rel_manifest = verify_release(ptr["release_dir"])
+                release_id = str(rel_manifest["release_id"])
+                release_mode = str(rel_manifest["mode"])
+                effective_db_path = str((Path(ptr["release_dir"]) / rel_manifest["db_relpath"]).resolve())
+                if release_mode == "full_ml" and effective_model_dir is None:
+                    effective_model_dir = str((Path(ptr["release_dir"]) / rel_manifest["model_relpath"]).resolve())
+            elif explicit_root:
+                effective_db_path = str(layout.legacy_serving_db)
+                if effective_model_dir is None:
+                    effective_model_dir = str(layout.legacy_model_dir)
+
+        self._da = DataAccess(effective_db_path, timbus_db_path=timbus_db_path)
+        baseline_parity = "model_unavailable"
+        if release_mode == "baseline_only":
+            self._runtime = SimpleNamespace(available=False, identity=None)
+            model_status = "baseline_only"
+            baseline_parity = "baseline_only"
+        elif load_model:
+            self._runtime = ModelRuntime.load(effective_model_dir)
+            if not self._runtime.available:
+                model_status = "unavailable"
+            elif not self._runtime.validate_route_mapping(self._da.route_idx_by_code):
                 logger.error("Tắt causal_eta_v3 do route_id_idx SQLite lệch với manifest.json")
+                model_status = "unavailable"
+            else:
+                baseline_parity = self._runtime.validate_baseline_compatibility(self._da.baseline_manifest)
+                if baseline_parity == "mismatch":
+                    model_status = "disabled_baseline_mismatch"
+                else:
+                    model_status = "candidate_unverified"
         else:
             self._runtime = SimpleNamespace(available=False, identity=None)
+            model_status = "unavailable"
+
+        bm = getattr(self._da, "baseline_manifest", {}) or {}
         self.source_info = dict(
             mode="local",
             db_path=self._da._db_path,
             baseline_routes=sorted(self._da.route_idx_by_code),
-            model_status="candidate_unverified" if self._runtime.available else "unavailable",
+            model_status=model_status,
+            release_id=release_id,
+            release_mode=release_mode,
+            batch_snapshot_id=bm.get("snapshot_id"),
+            batch_build_id=bm.get("build_id"),
+            batch_fit_end_date=bm.get("fit_end_date"),
+            baseline_parity=baseline_parity,
         )
         self._extractor = RouteProjectionTracker(self._da)
         self._causal = CausalFeatures(self._da)

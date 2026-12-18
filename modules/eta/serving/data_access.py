@@ -71,10 +71,12 @@ class DataAccess:
         self.route_idx_by_code: Dict[str, int] = {}
         # (route_id, dir_int) -> (timbus_enabled, [primary_sid, backup_sid])
         self._timbus_anchors: Dict[Tuple[int, int], Tuple[bool, List[int]]] = {}
+        self.baseline_manifest: Dict[str, Optional[str]] = {}
 
         self.load_timbus_anchors()
         self.load_catalog()
         self.load_baseline_matrix()
+        self.load_baseline_manifest()
 
     # ------------------------------------------------------------------ IO
     @contextmanager
@@ -210,6 +212,35 @@ class DataAccess:
         except Exception as e:
             logger.warning("Không nạp được ma trận baseline: %s", e)
         return self._baseline_matrix
+
+    def load_baseline_manifest(self) -> Dict[str, Optional[str]]:
+        """Nạp metadata phiên bản batch từ eta_baseline_manifest nếu bảng tồn tại."""
+        self.baseline_manifest = {}
+        if not os.path.exists(self._db_path):
+            return self.baseline_manifest
+        try:
+            with self._connect_ro(self._db_path) as conn:
+                has_tbl = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='eta_baseline_manifest'"
+                ).fetchone()
+                if not has_tbl:
+                    return self.baseline_manifest
+                cur = conn.execute("SELECT * FROM eta_baseline_manifest LIMIT 1")
+                row = cur.fetchone()
+                if row and cur.description:
+                    cols = [d[0] for d in cur.description]
+                    raw_map = dict(zip(cols, row))
+                    self.baseline_manifest = {
+                        "fit_end_date": raw_map.get("fit_end_date"),
+                        "train_end_date": raw_map.get("train_end_date"),
+                        "test_start_date": raw_map.get("test_start_date"),
+                        "source": raw_map.get("source"),
+                        "snapshot_id": raw_map.get("snapshot_id"),
+                        "build_id": raw_map.get("build_id"),
+                    }
+        except Exception as e:
+            logger.warning("Không nạp được eta_baseline_manifest: %s", e)
+        return self.baseline_manifest
 
     # ----------------------------------------------------------- catalog API
     def get_routes(self) -> List[RouteItemDTO]:
