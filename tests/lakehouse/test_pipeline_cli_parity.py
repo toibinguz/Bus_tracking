@@ -65,7 +65,7 @@ def sample(tmp_path_factory):
 @pytest.fixture(scope="module")
 def local(sample):
     root, raw, _ = sample
-    out = command(sys.executable, "scripts/run_local_batch_pipeline.py", "--raw-dir", str(raw),
+    out = command(sys.executable, "scripts/batch.py", "local", "--raw-dir", str(raw),
                   "--workspace", str(root / "local"), "--export-features", "--dataset", "fixture",
                   "--train-to-day", "2026-10-22", "--feature-routes", "02", "--workers", "1").decode("utf-8", errors="replace")
     out = out.replace("\r\n", "\n")
@@ -173,7 +173,7 @@ def test_docker_pipeline_matches_local(sample, local):
     cmd = ["docker", "exec", "-e", "PYTHONPATH=/workspace", master, "/opt/spark/bin/spark-submit",
            "--master", "spark://spark-master:7077", "--driver-memory", "512m", "--executor-memory", "512m",
            "--total-executor-cores", "1", "--conf", "spark.executorEnv.PYTHONPATH=/workspace",
-           "--conf", "spark.ui.enabled=false", "/workspace/scripts/hdfs_build_history_snapshot.py",
+           "--conf", "spark.ui.enabled=false", "/workspace/scripts/batch.py", "hdfs", "silver",
            "--reference", "hdfs://namenode:8020"+ns+"/"+ref_path, "--batch-id", *batch_ids,
            "--partitions", "2", "--export-features", "--to-day", "2026-10-22", "--feature-routes", "02"]
     res = subprocess.run(cmd, capture_output=True, timeout=360)

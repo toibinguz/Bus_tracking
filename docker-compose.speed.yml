@@ -79,7 +79,7 @@ services:
       - -c
       - >-
         i=0; while [ $$i -lt 15 ]; do
-        python scripts/provision_speed_nats.py --require-all-replicas && exit 0;
+        python infra/speed/provision_speed_nats.py --require-all-replicas && exit 0;
         i=$$((i+1)); echo "provision retry $$i"; sleep 2;
         done; echo "provision failed after retries"; exit 1
     depends_on:

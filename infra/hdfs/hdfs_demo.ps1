@@ -3,7 +3,7 @@ param(
     [string]$Action = "health"
 )
 
-$composeFile = Join-Path $PSScriptRoot "..\docker-compose.hdfs.yml"
+$composeFile = Join-Path $PSScriptRoot "..\..\docker-compose.hdfs.yml"
 
 switch ($Action) {
     "up" {

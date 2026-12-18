@@ -28,6 +28,7 @@ RUN pip install -r /app/requirements-speed-runtime.txt
 COPY config /app/config
 COPY modules /app/modules
 COPY scripts /app/scripts
+COPY infra/speed/provision_speed_nats.py /app/infra/speed/provision_speed_nats.py
 
 RUN useradd --create-home --uid 10001 appuser \
     && mkdir -p /app/data \

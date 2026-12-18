@@ -156,7 +156,7 @@ switch ($Action) {
         $env:SPEED_NATS_PASSWORD = $EnvMap["SPEED_NATS_PROVISION_PASSWORD"]
         Push-Location $RepoRoot
         try {
-            & $PyExe scripts\provision_speed_nats.py --require-all-replicas
+            & $PyExe infra\speed\provision_speed_nats.py --require-all-replicas
             exit $LASTEXITCODE
         }
         finally {

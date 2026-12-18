@@ -1,7 +1,7 @@
 """
 Sync tool: Download canonical bus and incident data from Hugging Face Dataset
 directly into canonical local hierarchy: data/raw/YYYY-MM-DD/{bus,incidents}/*.jsonl
-Usage: python scripts/sync_from_hf.py [--from-date 2026-10-08] [--to-date 2026-11-19] [--categories bus incidents] [--prune-extra]
+Usage: python scripts/crawl.py sync [--from-date 2026-10-08] [--to-date 2026-11-19] [--categories bus incidents] [--prune-extra]
 """
 
 import argparse

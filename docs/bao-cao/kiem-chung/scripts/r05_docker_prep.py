@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT))
 from modules.ingestion.gtfs import ingest_busmap_canonical as gtfs  # noqa: F401
 from modules.lakehouse.hdfs.hf_bronze import descriptor

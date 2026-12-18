@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[4]
 OUT = ROOT / "docs/bao-cao/kiem-chung/revisions/R04"
 EVID = OUT / "evidence"
 DERIVED = OUT / "derived"

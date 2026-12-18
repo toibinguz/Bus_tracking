@@ -15,6 +15,9 @@
 !modules/**
 !scripts/
 !scripts/**
+!infra/
+!infra/speed/
+!infra/speed/provision_speed_nats.py
 !requirements-speed-runtime.txt
 
 # 2) Never ship secrets, env files, VCS metadata, caches, venvs, raw/lakehouse

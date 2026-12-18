@@ -114,7 +114,7 @@ services:
     build:
       context: .
       dockerfile: infra/spark/Dockerfile
-    command: ["python3", "/workspace/scripts/hdfs_import_history.py", "upload", "--help"]
+    command: ["python3", "/workspace/scripts/batch.py", "hdfs", "import", "upload", "--help"]
     mem_limit: 512m
     memswap_limit: 512m
     cpus: 1.0

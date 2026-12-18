@@ -13,7 +13,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[4]
 MANIFEST = ROOT / "data/models/causal_eta_v3/manifest.json"
 OUT = ROOT / "docs" / "bao-cao" / "hinh"
 EVIDENCE = ROOT / "docs" / "bao-cao" / "kiem-chung" / "revisions" / "R03" / "evidence"

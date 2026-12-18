@@ -35,7 +35,7 @@ jobs:
           HF_DATASET_ID: ${{ secrets.HF_DATASET_ID }}
           TOMTOM_KEY: ${{ secrets.TOMTOM_KEY }}
         run: |
-          python scripts/cloud_crawler_step.py
+          python scripts/crawl.py cloud
 
       - name: Sync Updated Catalog to Git if Changed
         if: always()

@@ -2,7 +2,7 @@
 
 > **Hướng dẫn chi tiết từ Bước 0 → Bước 5:** xem [ANDROID_GUIDE.md](ANDROID_GUIDE.md).
 
-Thư mục thử nghiệm **độc lập hoàn toàn** với `docker-compose.speed.yml`, `docker-compose.hdfs.yml` và `infra/speed/`, tái sử dụng 100% code ứng dụng (`modules/eta/serving/*`), ACL NATS (`infra/speed/nats/common.conf`), và script provision (`scripts/provision_speed_nats.py`).
+Thư mục thử nghiệm **độc lập hoàn toàn** với `docker-compose.speed.yml`, `docker-compose.hdfs.yml` và `infra/speed/`, tái sử dụng 100% code ứng dụng (`modules/eta/serving/*`), ACL NATS (`infra/speed/nats/common.conf`), và script provision (`infra/speed/provision_speed_nats.py`).
 
 ---
 

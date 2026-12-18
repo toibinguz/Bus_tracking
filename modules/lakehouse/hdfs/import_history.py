@@ -86,7 +86,7 @@ def run(plan_path,workers,chunk_size,recheck=False):
         atomic_write(index,encoded(sources))
         receipts=[root/'stage'/m['batch_id']/'receipts'/(inventory['revision']+'.json') for m in metadata]
         if recheck or not all(path.exists() for path in receipts):
-            command=['docker','compose','-f',str(ROOT/'docker-compose.hdfs.yml'),'--profile','import','run','--rm','--no-deps','history-import','python3','/workspace/scripts/hdfs_import_history.py','upload','--index','/import/chunks/'+index.name,'--workers',str(workers)]
+            command=['docker','compose','-f',str(ROOT/'docker-compose.hdfs.yml'),'--profile','import','run','--rm','--no-deps','history-import','python3','/workspace/scripts/batch.py','hdfs','import','upload','--index','/import/chunks/'+index.name,'--workers',str(workers)]
             result=subprocess.run(command,capture_output=True,text=True,timeout=600)
             atomic_write(root/'logs'/('%05d.txt'%chunk_id),(result.stdout+result.stderr).encode())
             if result.returncode:

@@ -1,0 +1,208 @@
+"""Unified Batch & ML CLI entrypoint for bus ETA reprocessing and lakehouse operations."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+from typing import Sequence
+
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+
+def _dispatch_module(prog: str, rest: Sequence[str], import_path: str) -> int:
+    import importlib
+
+    mod = importlib.import_module(import_path)
+    saved_argv = sys.argv
+    try:
+        sys.argv = [prog, *rest]
+        mod.main()
+    finally:
+        sys.argv = saved_argv
+    return 0
+
+
+def _run_continuous(rest: Sequence[str]) -> int:
+    from config.system_config import HF_DATASET_ID
+    from modules.lakehouse.continuous_pipeline import run_continuous_batch
+    from modules.lakehouse.layout import WindowPolicy
+
+    parser = argparse.ArgumentParser(
+        prog="batch.py run",
+        description="Run continuous end-to-end Batch reprocessing from raw/ to ServingReleaseBundle.",
+    )
+    parser.add_argument("--data-root", type=Path, required=True)
+    parser.add_argument("--mode", choices=("local", "hdfs-spark"), default="local")
+    parser.add_argument("--release-mode", choices=("full_ml", "baseline_only"), default="full_ml")
+    parser.add_argument("--routes", nargs="*")
+    parser.add_argument("--all-routes", action="store_true")
+    parser.add_argument("--fit-days", type=int, default=14)
+    parser.add_argument("--valid-days", type=int, default=None)
+    parser.add_argument("--test-days", type=int, default=7)
+    parser.add_argument("--min-train-days", type=int, default=1)
+    parser.add_argument("--no-publish", "--dry-run", dest="no_publish", action="store_true")
+    parser.add_argument("--no-prune", action="store_true")
+    parser.add_argument("--keep-releases", type=int, default=2)
+    parser.add_argument("--keep-builds", type=int, default=1)
+    parser.add_argument("--release-id", default=None)
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--train-rounds", type=int, default=300)
+    parser.add_argument("--train-max-depth", type=int, default=4)
+    parser.add_argument("--train-device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument("--no-valid", action="store_true")
+    parser.add_argument("--dataset", default=HF_DATASET_ID)
+    args = parser.parse_args(list(rest))
+
+    valid_days = (
+        args.valid_days
+        if args.valid_days is not None
+        else (1 if (args.release_mode == "full_ml" and not args.no_valid) else 0)
+    )
+    policy = WindowPolicy(
+        fit_days=args.fit_days,
+        valid_days=valid_days,
+        test_days=args.test_days,
+        min_train_days=args.min_train_days,
+    )
+    receipt = run_continuous_batch(
+        args.data_root,
+        mode=args.mode,
+        release_mode=args.release_mode,
+        window_policy=policy,
+        routes=args.routes,
+        all_routes=args.all_routes,
+        publish=not args.no_publish,
+        prune=not args.no_prune,
+        keep_releases=args.keep_releases,
+        keep_builds=args.keep_builds,
+        release_id=args.release_id,
+        workers=args.workers,
+        train_rounds=args.train_rounds,
+        train_max_depth=args.train_max_depth,
+        train_device=args.train_device,
+        train_use_validation=not args.no_valid,
+        dataset=args.dataset,
+    )
+    print(json.dumps(receipt, indent=2), flush=True)
+    return 0
+
+
+def _run_cleanup(rest: Sequence[str]) -> int:
+    from modules.lakehouse.continuous_pipeline import cleanup_workspace
+
+    parser = argparse.ArgumentParser(
+        prog="batch.py cleanup",
+        description="Remove temporary artifacts, incomplete builds, and old releases/builds beyond retention.",
+    )
+    parser.add_argument("--data-root", type=Path, required=True)
+    parser.add_argument("--keep-releases", type=int, default=2)
+    parser.add_argument("--keep-builds", type=int, default=1)
+    args = parser.parse_args(list(rest))
+    summary = cleanup_workspace(
+        args.data_root,
+        keep_releases=args.keep_releases,
+        keep_builds=args.keep_builds,
+    )
+    print(json.dumps(summary, indent=2), flush=True)
+    return 0
+
+
+def _run_rollback(rest: Sequence[str]) -> int:
+    from modules.lakehouse.release_bundle import rollback_release
+
+    parser = argparse.ArgumentParser(
+        prog="batch.py rollback",
+        description="Atomically roll back serving_current.json to previous_release_id.",
+    )
+    parser.add_argument("--data-root", type=Path, required=True)
+    args = parser.parse_args(list(rest))
+    pointer = rollback_release(args.data_root)
+    print(json.dumps(pointer, indent=2), flush=True)
+    return 0
+
+
+def _run_hdfs(rest: Sequence[str]) -> int:
+    targets = {
+        "silver": "modules.lakehouse.hdfs.silver_spark_job",
+        "baseline": "modules.lakehouse.hdfs.gold_baseline_spark",
+        "features": "modules.lakehouse.hdfs.gold_features_spark",
+        "import": "modules.lakehouse.hdfs.import_history",
+        "verify-import": "modules.lakehouse.hdfs.verify_import",
+        "export-ref": "modules.lakehouse.hdfs.reference_export",
+    }
+    if not rest or rest[0] in ("-h", "--help"):
+        print(
+            "usage: batch.py hdfs {silver,baseline,features,import,verify-import,export-ref} [args ...]\n\n"
+            "HDFS / Spark lakehouse commands:\n"
+            "  silver         Build HDFS Silver snapshot\n"
+            "  baseline       Build HDFS Gold baseline\n"
+            "  features       Build HDFS Gold causal features\n"
+            "  import         Upload HF history chunks into HDFS\n"
+            "  verify-import  Verify HDFS imported batches\n"
+            "  export-ref     Export canonical SQLite reference to JSON + HDFS",
+            flush=True,
+        )
+        return 0
+    sub, *sub_rest = rest
+    if sub not in targets:
+        raise SystemExit(f"unknown hdfs subcommand: {sub!r} (expected one of {', '.join(targets)})")
+    if sub == "export-ref":
+        if any(a in ("-h", "--help") for a in sub_rest):
+            print("usage: batch.py hdfs export-ref DATABASE OUTPUT", flush=True)
+            return 0
+        if len(sub_rest) != 2:
+            raise SystemExit("usage: batch.py hdfs export-ref DATABASE OUTPUT")
+        from modules.lakehouse.hdfs.reference_export import main as export_ref_main
+
+        export_ref_main(*sub_rest)
+        return 0
+    return _dispatch_module(f"batch.py hdfs {sub}", sub_rest, targets[sub])
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    direct_targets = {
+        "local": "modules.lakehouse.local_batch",
+        "sync": "modules.lakehouse.serving_sync",
+        "train": "modules.eta.training.silver_replay_trainer",
+        "gtfs": "modules.ingestion.gtfs.ingest_busmap_canonical",
+    }
+    all_cmds = ("run", "cleanup", "rollback", "local", "hdfs", "sync", "train", "gtfs")
+    if not args or args[0] in ("-h", "--help"):
+        print(
+            "usage: batch.py {run,cleanup,rollback,local,hdfs,sync,train,gtfs} [args ...]\n\n"
+            "Batch & ML operations:\n"
+            "  run       Continuous end-to-end reprocessing pipeline\n"
+            "  cleanup   Clean temp/incomplete artifacts and prune old builds/releases\n"
+            "  rollback  Atomically roll back serving_current.json\n"
+            "  local     Local DuckDB batch pipeline\n"
+            "  hdfs      HDFS/Spark lakehouse commands\n"
+            "  sync      Sync Gold baseline parquet to serving SQLite DB\n"
+            "  train     Silver replay causal ETA XGBoost training\n"
+            "  gtfs      Ingest canonical BusMap master GeoJSON",
+            flush=True,
+        )
+        return 0
+
+    cmd, *rest = args
+    if cmd == "run":
+        return _run_continuous(rest)
+    if cmd == "cleanup":
+        return _run_cleanup(rest)
+    if cmd == "rollback":
+        return _run_rollback(rest)
+    if cmd == "hdfs":
+        return _run_hdfs(rest)
+    if cmd in direct_targets:
+        if cmd == "gtfs" and any(a in ("-h", "--help") for a in rest):
+            print("usage: batch.py gtfs\n\nIngest canonical BusMap master GeoJSON into SQLite.", flush=True)
+            return 0
+        return _dispatch_module(f"batch.py {cmd}", rest, direct_targets[cmd])
+    raise SystemExit(f"unknown subcommand: {cmd!r} (expected one of {', '.join(all_cmds)})")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
