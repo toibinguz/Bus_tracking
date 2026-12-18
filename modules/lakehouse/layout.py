@@ -131,6 +131,8 @@ def resolve_manifest(
     for abs_key, rel_key in path_keys.items():
         rel_val = resolved.get(rel_key)
         if isinstance(rel_val, str) and rel_val:
+            if "\\" in rel_val or (len(rel_val) >= 2 and rel_val[1] == ":"):
+                raise ValueError(f"unsafe relative manifest path {rel_val!r}")
             rel_posix = PurePosixPath(rel_val)
             if rel_posix.is_absolute() or ".." in rel_posix.parts:
                 raise ValueError(f"unsafe relative manifest path {rel_val!r}")

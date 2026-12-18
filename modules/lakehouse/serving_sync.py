@@ -92,10 +92,10 @@ def _read_gold_from_hdfs(snapshot_id: str, compose_file: Path):
 
 
 def _validate_relpath(rel: str) -> PurePosixPath:
-    rel_posix = PurePosixPath(rel)
-    if not rel or rel_posix.is_absolute() or ".." in rel_posix.parts:
+    if not rel or "\\" in rel or (len(rel) >= 2 and rel[1] == ":"):
         raise ValueError(f"unsafe relative manifest path {rel!r}")
-    if len(rel) >= 2 and rel[1] == ":":
+    rel_posix = PurePosixPath(rel)
+    if rel_posix.is_absolute() or ".." in rel_posix.parts:
         raise ValueError(f"unsafe relative manifest path {rel!r}")
     return rel_posix
 
