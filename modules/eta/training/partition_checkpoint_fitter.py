@@ -136,15 +136,27 @@ def run(
     device='cuda',
     early_stopping_rounds: int | None = None,
     early_stop_on_test: bool = False,
+    output_dir=None,
+    extra_provenance: dict | None = None,
 ):
     set_process_below_normal_priority()
     nthread = recommended_xgb_threads()
-    if (root/'model.json').exists():
-        raise FileExistsError(root/'model.json')
+    root = Path(root)
+    out_dir = Path(output_dir) if output_dir is not None else root
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if (out_dir/'model.json').exists():
+        raise FileExistsError(out_dir/'model.json')
     feat_root = Path(features_dir) if features_dir else (root/'features')
     files = sorted(feat_root.glob('*.parquet'))
-    if len(files) != 48 or any(not path.with_suffix('.json').exists() for path in files):
-        raise ValueError('all 48 route checkpoints must be complete')
+    if not files or any(not path.with_suffix('.json').exists() for path in files):
+        raise ValueError('route feature checkpoints must be non-empty and complete')
+    feat_inputs_path = root / 'feature_inputs.json'
+    feat_inputs = json.loads(feat_inputs_path.read_text(encoding='utf-8')) if feat_inputs_path.is_file() else {}
+    if feat_inputs.get('routes'):
+        expected_routes = {str(r) for r in feat_inputs['routes']}
+        actual_routes = {p.stem for p in files}
+        if actual_routes != expected_routes:
+            raise ValueError(f'feature checkpoints mismatch routes: expected {sorted(expected_routes)}, got {sorted(actual_routes)}')
     check_memory_pressure(label='before_fit')
     if device == 'cuda':
         gpu_status = check_gpu_thermal_and_vram(min_free_vram_mb=2200)
@@ -154,10 +166,14 @@ def run(
             device = 'cpu'
     if use_validation:
         train = load_split(files, 'train')
+        if train.empty:
+            raise ValueError('training split is empty')
         domains = {'route_id_idx': sorted(int(x) for x in train.route_id_idx.unique()), 'direction_id': [0, 1],
                    'day_type': [0, 1, 2], 'hour_slot': list(range(5, 22))}
         encode(train, domains)
         validation = load_split(files, 'validation')
+        if validation.empty:
+            raise ValueError('validation split is empty')
         if not validation.route_id_idx.isin(domains['route_id_idx']).all():
             raise ValueError('validation contains routes absent from training')
         encode(validation, domains)
@@ -168,11 +184,14 @@ def run(
                   eval_set=[(validation.loc[:, FEATURES], validation.eta_seconds - validation[BASE])],
                   sample_weight_eval_set=[weights(validation)], verbose=25)
         history = model.evals_result()
-        best = int(getattr(model, 'best_iteration', int(np.argmin(history['validation_0']['mae']))))
+        raw_best = getattr(model, 'best_iteration', None)
+        best = int(raw_best) if raw_best is not None else int(np.argmin(history['validation_0']['mae']))
         best_score = history['validation_0']['mae'][best]
         del train, validation
     else:
         domains, n_train, mean_weight = _scan_train_stats(files, splits=('train', 'validation'))
+        if n_train == 0:
+            raise ValueError('training split is empty')
         counts = {'train': n_train, 'validation': 0}
         use_es = bool(early_stop_on_test and early_stopping_rounds and int(early_stopping_rounds) > 0)
         print(
@@ -234,7 +253,7 @@ def run(
     else:
         model.get_booster().set_attr(best_iteration=str(best))
     gc.collect()
-    output = root/'test_predictions'
+    output = out_dir/'test_predictions'
     output.mkdir(exist_ok=False)
     predictions = []
     missing_test = []
@@ -271,6 +290,8 @@ def run(
         if idx_file % 6 == 0:
             gc.collect()
             check_memory_pressure(label=f'eval={path.stem}')
+    if not predictions:
+        raise ValueError('test split is empty')
     test = pd.concat(predictions, ignore_index=True)
     del predictions
     gc.collect()
@@ -330,18 +351,23 @@ def run(
             group = ref_test[mask]
             if len(group):
                 ref_eval['by_incident'][name] = score(group)
-        (root / 'reference_eval.json').write_text(json.dumps(ref_eval, indent=2), encoding='utf-8')
+        (out_dir / 'reference_eval.json').write_text(json.dumps(ref_eval, indent=2), encoding='utf-8')
         print('[REFERENCE EVAL]', json.dumps(ref_eval['overall'], indent=2), flush=True)
-    model.save_model(root/'model.json')
+    model.save_model(out_dir/'model.json')
+    rel_feature_files = {path.name: digest(path) for path in files}
+    provenance = dict(feat_inputs)
+    if extra_provenance:
+        provenance.update(extra_provenance)
+    provenance['feature_files'] = rel_feature_files
     metadata = dict(schema='causal-eta.v1', features=FEATURES, category_domains=domains,
-                    hashes={'model': digest(root/'model.json')}, best_iteration=best, trained_rounds=rounds,
+                    hashes={'model': digest(out_dir/'model.json')}, best_iteration=best, trained_rounds=rounds,
                     early_stopped_on_test=bool(not use_validation and early_stop_on_test and early_stopping_rounds),
                     early_stopping_rounds=early_stopping_rounds,
-                    training_history=history, provenance=json.loads((root/'feature_inputs.json').read_text()),
+                    training_history=history, provenance=provenance,
                     training_code_sha256=digest(Path(__file__)), evaluation=evaluation,
-                    feature_files={str(path): digest(path) for path in files})
-    (root/'manifest.json').write_text(json.dumps(metadata, indent=2), encoding='utf-8')
-    restored = ResidualETA.load(root)
+                    feature_files=rel_feature_files)
+    (out_dir/'manifest.json').write_text(json.dumps(metadata, indent=2), encoding='utf-8')
+    restored = ResidualETA.load(out_dir)
     for path in files:
         sample = pd.read_parquet(path, filters=[('split', '==', 'test')]).head(10)
         if sample.empty:
@@ -353,6 +379,7 @@ def run(
         np.testing.assert_allclose(restored.predict(rows), original, rtol=1e-5, atol=.001)
     print(json.dumps(evaluation['overall'], indent=2), flush=True)
     print(f'completed {rounds} rounds, selected {best+1}, test routes {len(evaluation["per_route"])}', flush=True)
+    return metadata
 
 
 if __name__ == '__main__':
@@ -361,6 +388,7 @@ if __name__ == '__main__':
     parser.add_argument('--rounds', type=int, default=300)
     parser.add_argument('--max-depth', type=int, default=4)
     parser.add_argument('--features-dir', type=Path, default=None)
+    parser.add_argument('--output-dir', type=Path, default=None)
     parser.add_argument('--no-valid', action='store_true')
     parser.add_argument('--reference-model', type=Path, default=None)
     parser.add_argument('--device', default='cuda', choices=['cuda', 'cpu'])
@@ -377,4 +405,5 @@ if __name__ == '__main__':
         device=args.device,
         early_stopping_rounds=args.early_stopping_rounds,
         early_stop_on_test=args.early_stop_on_test,
+        output_dir=args.output_dir,
     )

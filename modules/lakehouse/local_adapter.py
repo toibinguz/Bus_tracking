@@ -78,7 +78,22 @@ def publish(build, manifest, lakehouse_root=None):
 
 
 class LocalAdapter:
-    def __init__(self, raw, lakehouse, reference, static_db, serving_db, dataset, workers, max_route_events=None):
+    def __init__(
+        self,
+        raw,
+        lakehouse,
+        reference,
+        static_db,
+        serving_db,
+        dataset,
+        workers,
+        max_route_events=None,
+        *,
+        train_rounds: int = 300,
+        train_max_depth: int = 4,
+        train_device: str = "cpu",
+        train_use_validation: bool = True,
+    ):
         self.raw = raw
         self.root = lakehouse
         self.reference = reference
@@ -88,6 +103,10 @@ class LocalAdapter:
         if max_route_events is not None and max_route_events < 1:
             raise ValueError("max_route_events must be positive")
         self.max_route_events = max_route_events
+        self.train_rounds = int(train_rounds)
+        self.train_max_depth = int(train_max_depth)
+        self.train_device = str(train_device)
+        self.train_use_validation = bool(train_use_validation)
         set_process_below_normal_priority()
         self.workers = recommend_workers(workers, per_worker_ram_gb=0.6, min_free_ram_gb=1.5, max_cpu_frac=0.75)
 
@@ -98,6 +117,10 @@ class LocalAdapter:
                 path = Path(silver_manifest_path)
             else:
                 path = Path(resolve_manifest(inputs["baseline"], self.root)["silver_manifest_path"])
+        elif product == "features":
+            path = self.root / "gold" / "causal_features" / "manifest.json"
+        elif product == "train":
+            path = self.root / "models" / "manifest.json"
         else:
             directory = self.root / ("silver" if product == "silver" else "gold/agg_segment_travel_times")
             path = directory / "manifest.json"
@@ -337,6 +360,69 @@ class LocalAdapter:
         return publish(build, stage_manifest("features", spec, engines, build_id=build.name, snapshot_id=source["snapshot_id"],
             baseline_build_id=base["build_id"], row_count=total, split_counts=splits, routes=routes, data_path=str(data)),
             self.root)
+
+    def train(self, spec, inputs):
+        import shutil
+        from modules.eta.training.partition_checkpoint_fitter import run as fit_model
+
+        source, base, feat = inputs["silver"], inputs["baseline"], inputs["features"]
+        if base.get("snapshot_id") != source["snapshot_id"]:
+            raise ValueError("baseline and Silver snapshot mismatch")
+        if feat.get("baseline_build_id") != base["build_id"]:
+            raise ValueError("features and baseline build mismatch")
+        if feat.get("snapshot_id") != source["snapshot_id"]:
+            raise ValueError("features and Silver snapshot mismatch")
+
+        feat_data_dir = Path(feat["data_path"])
+        feat_build_dir = feat_data_dir.parent
+        feat_spec = feat.get("spec") if isinstance(feat.get("spec"), dict) else {}
+        build = new_build(self.root / "models")
+        extra_prov = {
+            "snapshot_id": source["snapshot_id"],
+            "baseline_build_id": base["build_id"],
+            "features_build_id": feat["build_id"],
+            "baseline_fit_end_date": base["fit_end_date"],
+            "from_day": feat_spec.get("from_day", spec.from_day),
+            "to_day": feat_spec.get("to_day", spec.to_day),
+            "routes": list(feat["routes"]),
+        }
+        try:
+            model_meta = fit_model(
+                feat_build_dir,
+                rounds=self.train_rounds,
+                max_depth=self.train_max_depth,
+                features_dir=feat_data_dir,
+                use_validation=self.train_use_validation,
+                device=self.train_device,
+                output_dir=build,
+                extra_provenance=extra_prov,
+            )
+        except BaseException:
+            shutil.rmtree(build, ignore_errors=True)
+            raise
+        stage_doc = strip_abs_paths_for_disk(
+            stage_manifest(
+                "train",
+                spec,
+                ["xgboost"],
+                build_id=build.name,
+                snapshot_id=source["snapshot_id"],
+                baseline_build_id=base["build_id"],
+                features_build_id=feat["build_id"],
+                baseline_fit_end_date=base["fit_end_date"],
+                routes=list(feat["routes"]),
+                model_dir=str(build),
+                model_sha256=model_meta["hashes"]["model"],
+                best_iteration=model_meta["best_iteration"],
+                early_stopped_on_test=model_meta["early_stopped_on_test"],
+                evaluation=model_meta["evaluation"]["overall"],
+            ),
+            self.root,
+        )
+        content = encoded(stage_doc)
+        atomic_write(build / "stage_manifest.json", content)
+        atomic_write(self.root / "models" / "manifest.json", content)
+        return resolve_manifest(stage_doc, self.root)
 
     def serving(self, spec, inputs):
         if digest(encoded(self.reference)) != inputs["baseline"]["reference_sha256"]:

@@ -18,7 +18,7 @@ FEATURE_START = (date.fromisoformat(BASELINE_FIT_END_DATE) + timedelta(days=1)).
 FORECAST_SECONDS = 120.0
 MAX_SESSION_EVENTS = 20000
 MAX_BATCH_BYTES = 16 * 1024 * 1024
-STAGES = ("silver", "baseline", "features", "serving")
+STAGES = ("silver", "baseline", "features", "train", "serving")
 
 
 def encoded(value):
@@ -129,7 +129,13 @@ class PipelineSpec:
 
 def run_pipeline(spec, adapter):
     """Adapters receive the completed builds from this run, in dependency order."""
-    dependencies = {"silver": (), "baseline": ("silver",), "features": ("baseline", "silver"), "serving": ("baseline",)}
+    dependencies = {
+        "silver": (),
+        "baseline": ("silver",),
+        "features": ("baseline", "silver"),
+        "train": ("features", "baseline", "silver"),
+        "serving": ("baseline",),
+    }
     results = {}
     for stage in STAGES:
         if stage in spec.stages:
@@ -143,6 +149,23 @@ def run_pipeline(spec, adapter):
                     raise ValueError("feature window overlaps baseline fitting")
                 from dataclasses import replace
                 spec = replace(spec, fit_end_date=results["baseline"]["fit_end_date"])
+            if stage == "train":
+                if results["baseline"].get("snapshot_id") != results["silver"].get("snapshot_id"):
+                    raise ValueError("baseline and Silver snapshot mismatch")
+                if results["features"].get("baseline_build_id") != results["baseline"]["build_id"]:
+                    raise ValueError("features and baseline build mismatch")
+                if results["features"].get("snapshot_id") != results["silver"]["snapshot_id"]:
+                    raise ValueError("features and Silver snapshot mismatch")
+                from dataclasses import replace
+                feat_spec = results["features"].get("spec") if isinstance(results["features"].get("spec"), dict) else {}
+                spec = replace(
+                    spec,
+                    fit_end_date=results["baseline"]["fit_end_date"],
+                    from_day=feat_spec.get("from_day", spec.from_day),
+                    to_day=feat_spec.get("to_day", spec.to_day),
+                    test_start=feat_spec.get("test_start", spec.test_start),
+                    validation_start=feat_spec.get("validation_start", spec.validation_start),
+                )
             results[stage] = getattr(adapter, stage)(spec, results)
     return results
 
@@ -162,7 +185,7 @@ def logic_version():
 
 def stage_manifest(stage, spec, engines, **fields):
     fields.setdefault("schema_version", {"silver": "history-snapshot.v1", "baseline": "gold-baseline.v1",
-                                         "features": "gold-causal-features.v1"}[stage])
+                                         "features": "gold-causal-features.v1", "train": "causal-eta.v1"}[stage])
     return dict(fields, stage=stage, spec=spec.manifest(), engines=sorted(set(engines)),
                 logic_version=logic_version())
 

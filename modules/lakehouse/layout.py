@@ -20,6 +20,7 @@ MANIFEST_RELPATH_KEYS: Dict[str, str] = {
     "silver_manifest_path": "silver_manifest_relpath",
     "gold_data_path": "gold_data_relpath",
     "data_path": "data_relpath",
+    "model_dir": "model_relpath",
 }
 
 
