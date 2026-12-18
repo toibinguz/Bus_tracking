@@ -37,6 +37,7 @@ if ($ViewDbPath) {
     Remove-Item Env:\SPEED_VIEW_DB_PATH -ErrorAction SilentlyContinue
 }
 $env:SPEED_LAYER_MODE = if ($EmbeddedSpeedLayer) { "embedded" } else { "external" }
+$env:SPEED_VIEW_BACKEND = "sqlite"
 
 # 3. Locate Python executable in .venv
 $pythonExe = Join-Path $rootDir ".venv\Scripts\python.exe"

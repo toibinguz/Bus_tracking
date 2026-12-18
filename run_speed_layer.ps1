@@ -37,6 +37,7 @@ if ($ViewDbPath) {
 } else {
     Remove-Item Env:\SPEED_VIEW_DB_PATH -ErrorAction SilentlyContinue
 }
+$env:SPEED_VIEW_BACKEND = "sqlite"
 
 $pythonExe = Join-Path $rootDir ".venv\Scripts\python.exe"
 if (-not (Test-Path $pythonExe)) {
