@@ -52,7 +52,9 @@ Bus_tracking/
 
 # Test & Scratch Caches
 .pytest_cache/
+.ruff_cache/
 scratch/
+archive/
 experiments/**/*.json
 .worktrees/
 
