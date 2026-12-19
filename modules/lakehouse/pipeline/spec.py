@@ -68,6 +68,8 @@ class PipelineSpec:
     forecast_every: float = FORECAST_SECONDS
     silver_start: Optional[str] = None
     feature_routes: Optional[Tuple[str, ...]] = None
+    train_end: Optional[str] = None
+    validation_end: Optional[str] = None
 
     def __post_init__(self):
         if not self.stages or set(self.stages).difference(STAGES):
@@ -109,21 +111,48 @@ class PipelineSpec:
             date.fromisoformat(self.test_start)
         if self.validation_start is not None:
             date.fromisoformat(self.validation_start)
+        if self.train_end is not None:
+            date.fromisoformat(self.train_end)
+        if self.validation_end is not None:
+            date.fromisoformat(self.validation_end)
 
         if self.feature_routes is not None and self.routes is not None and set(self.feature_routes).difference(self.routes):
             raise ValueError("feature routes must belong to Silver scope")
         if "features" in self.stages:
             d_from = date.fromisoformat(self.from_day)
             d_to = date.fromisoformat(self.to_day)
+            d_test = date.fromisoformat(self.test_start)
+            d_val = date.fromisoformat(self.validation_start) if self.validation_start is not None else None
+            d_train_end = date.fromisoformat(self.train_end) if self.train_end is not None else None
+            d_val_end = date.fromisoformat(self.validation_end) if self.validation_end is not None else None
             if (d_fit is not None and d_fit >= d_from) or d_from > d_to:
                 raise ValueError("feature window overlaps fitting or is reversed")
             if not math.isfinite(self.forecast_every) or self.forecast_every <= 0:
                 raise ValueError("forecast cadence must be positive")
             if self.validation_epoch > self.test_epoch:
                 raise ValueError("validation split starts after test")
+            if d_val is not None and d_val < d_from:
+                raise ValueError("validation split starts before train")
+            if d_val_end is not None:
+                if d_val is None:
+                    raise ValueError("validation_end requires validation_start")
+                if d_val_end < d_val:
+                    raise ValueError("validation_end precedes validation_start")
+                if d_val_end >= d_test:
+                    raise ValueError("validation_end must strictly precede test_start")
+            if d_train_end is not None:
+                if d_train_end < d_from:
+                    raise ValueError("train_end precedes from_day")
+                upper = d_val if d_val is not None else d_test
+                if d_train_end >= upper:
+                    raise ValueError("train_end must strictly precede next split start")
+            if d_test > d_to:
+                raise ValueError("test_start exceeds to_day")
 
     @property
     def train_end_date(self) -> str:
+        if self.train_end is not None:
+            return self.train_end
         d_test = date.fromisoformat(self.test_start)
         d_from = date.fromisoformat(self.from_day)
         if d_test > d_from:
@@ -141,7 +170,11 @@ class PipelineSpec:
         return split_epoch(self.test_start)
 
     def includes_silver(self, route, day):
-        return day >= self.silver_start and (self.routes is None or route in self.routes)
+        if self.train_end is None and self.validation_end is None:
+            return day >= self.silver_start and (self.routes is None or route in self.routes)
+        in_fit = (day >= self.silver_start) & (day <= self.fit_end_date) if self.fit_end_date is not None else (day >= self.silver_start)
+        in_scope = in_fit | self.includes_features(day) if "features" in self.stages else in_fit
+        return in_scope if self.routes is None else (in_scope & (route in self.routes))
 
     @property
     def selected_features(self):
@@ -151,7 +184,38 @@ class PipelineSpec:
         return day <= self.fit_end_date
 
     def includes_features(self, day):
-        return (day >= self.from_day) & (day <= self.to_day)
+        if self.train_end is None and self.validation_end is None:
+            return (day >= self.from_day) & (day <= self.to_day)
+        t_end = self.train_end or self.from_day
+        in_train = (day >= self.from_day) & (day <= t_end)
+        in_test = (day >= self.test_start) & (day <= self.to_day)
+        if self.validation_start is not None:
+            v_end = self.validation_end or self.validation_start
+            in_val = (day >= self.validation_start) & (day <= v_end)
+            return in_train | in_val | in_test
+        return in_train | in_test
+
+    def required_days(self) -> list[str]:
+        """Return sorted unique ISO calendar dates covered by configured baseline/split ranges."""
+        def _span(start_s: str, end_s: str):
+            cur = date.fromisoformat(start_s)
+            end = date.fromisoformat(end_s)
+            while cur <= end:
+                yield cur.isoformat()
+                cur += timedelta(days=1)
+
+        days: set[str] = set()
+        if self.silver_start is not None and self.fit_end_date is not None:
+            days.update(_span(self.silver_start, self.fit_end_date))
+        if "features" in self.stages:
+            if self.train_end is None and self.validation_end is None:
+                days.update(_span(self.from_day, self.to_day))
+            else:
+                days.update(_span(self.from_day, self.train_end or self.from_day))
+                if self.validation_start is not None:
+                    days.update(_span(self.validation_start, self.validation_end or self.validation_start))
+                days.update(_span(self.test_start, self.to_day))
+        return sorted(days)
 
     def manifest(self):
         return dict(asdict(self), timezone="Asia/Ho_Chi_Minh")

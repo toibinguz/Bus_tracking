@@ -42,9 +42,14 @@ def _run_continuous(rest: Sequence[str]) -> int:
     parser.add_argument("--silver-start", default=None)
     parser.add_argument("--fit-end-date", default=None)
     parser.add_argument("--from-day", default=None)
+    parser.add_argument("--train-end", default=None)
     parser.add_argument("--validation-start", default=None)
+    parser.add_argument("--validation-end", default=None)
     parser.add_argument("--test-start", default=None)
     parser.add_argument("--to-day", default=None)
+    parser.add_argument("--sync-hf", action="store_true")
+    parser.add_argument("--refresh-raw", action="store_true")
+    parser.add_argument("--prune-outside-window", action="store_true")
     parser.add_argument("--fit-days", type=int, default=None)
     parser.add_argument("--valid-days", type=int, default=None)
     parser.add_argument("--test-days", type=int, default=None)
@@ -66,7 +71,9 @@ def _run_continuous(rest: Sequence[str]) -> int:
         args.silver_start,
         args.fit_end_date,
         args.from_day,
+        args.train_end,
         args.validation_start,
+        args.validation_end,
         args.test_start,
         args.to_day,
     )
@@ -75,6 +82,10 @@ def _run_continuous(rest: Sequence[str]) -> int:
     has_counts = any(v is not None for v in count_flags)
     if has_explicit and has_counts:
         parser.error("cannot mix explicit date flags (--silver-start/...) with day-count flags (--fit-days/...)")
+    if (args.sync_hf or args.refresh_raw or args.prune_outside_window) and not has_explicit:
+        parser.error("--sync-hf, --refresh-raw, and --prune-outside-window require explicit date flags")
+    if args.refresh_raw and not args.sync_hf:
+        parser.error("--refresh-raw requires --sync-hf")
 
     explicit_window = None
     policy = None
@@ -91,6 +102,10 @@ def _run_continuous(rest: Sequence[str]) -> int:
             "test_start": args.test_start,
             "to_day": args.to_day,
         }
+        if args.train_end is not None:
+            explicit_window["train_end"] = args.train_end
+        if args.validation_end is not None:
+            explicit_window["validation_end"] = args.validation_end
     else:
         valid_days = (
             args.valid_days
@@ -122,6 +137,9 @@ def _run_continuous(rest: Sequence[str]) -> int:
         train_device=args.train_device,
         train_use_validation=not args.no_valid,
         dataset=args.dataset,
+        sync_hf=args.sync_hf,
+        refresh_raw=args.refresh_raw,
+        prune_outside_window=args.prune_outside_window,
     )
     print(json.dumps(receipt, indent=2), flush=True)
     return 0

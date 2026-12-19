@@ -221,6 +221,9 @@ def run_continuous_batch(
     release_id: Optional[str] = None,
     dataset: str = HF_DATASET_ID,
     forecast_every: float = FORECAST_SECONDS,
+    sync_hf: bool = False,
+    refresh_raw: bool = False,
+    prune_outside_window: bool = False,
 ) -> Dict[str, Any]:
     """Run continuous end-to-end Batch reprocessing from raw/ under data_root to ServingReleaseBundle."""
     started = time.monotonic()
@@ -260,29 +263,13 @@ def run_continuous_batch(
             validation_start=validation_start,
             test_start=test_start,
             to_day=to_day,
+            train_end=explicit_window.get("train_end"),
+            validation_end=explicit_window.get("validation_end"),
             require_features=require_features,
         )
     else:
         policy = window_policy or WindowPolicy(valid_days=1 if (require_features and train_use_validation) else 0)
         win = policy.resolve(days, require_features=require_features)
-
-    from modules.lakehouse.layout import find_missing_calendar_days
-
-    window_end = str(win["to_day"] if require_features else win["fit_end_date"])
-    missing_days = find_missing_calendar_days(days, str(win["silver_start"]), window_end)
-    avail_range = f"{days[0]}..{days[-1]}" if days else "none"
-    print(
-        f"[BatchWindow] mode={release_mode} available={len(days)} ({avail_range}) "
-        f"| silver={win['silver_start']}..{win['fit_end_date']} "
-        f"| features={win['from_day'] if require_features else 'skip'}..{win['to_day'] if require_features else 'skip'} "
-        f"| val={win.get('validation_start')} | test={win['test_start'] if require_features else 'skip'}",
-        flush=True,
-    )
-    if missing_days:
-        print(
-            f"[BatchWindow] WARNING missing_days ({len(missing_days)}): {missing_days}",
-            flush=True,
-        )
 
     if require_features and train_use_validation and not win.get("validation_start"):
         raise ValueError(
@@ -301,6 +288,8 @@ def run_continuous_batch(
         to_day=win["to_day"],
         test_start=win["test_start"],
         validation_start=win.get("validation_start"),
+        train_end=win.get("train_end"),
+        validation_end=win.get("validation_end"),
         forecast_every=forecast_every,
         silver_start=str(win["silver_start"]),
     )
@@ -309,6 +298,38 @@ def run_continuous_batch(
         raise NotImplementedError(
             "End-to-end Spark continuous release packaging requires an active HDFS/Spark cluster; "
             "use scripts/batch.py hdfs ... + sync --snapshot."
+        )
+
+    required_days = spec.required_days()
+    sync_report: Optional[Dict[str, Any]] = None
+    if sync_hf:
+        from modules.ingestion.crawler.dataset_sync import sync_dates_from_hf
+
+        sync_report = sync_dates_from_hf(
+            dates=required_days,
+            output_dir=layout.raw_dir,
+            refresh=refresh_raw,
+            prune_extra=False,
+            check_remote=True,
+        )
+        days = discover_raw_days(layout.raw_dir)
+
+    present_set = set(days)
+    missing_days = [d for d in required_days if d not in present_set]
+    avail_range = f"{days[0]}..{days[-1]}" if days else "none"
+    train_span = f"{win['from_day']}..{win.get('train_end') or (win.get('validation_start') or win['test_start'])}" if require_features else "skip"
+    val_span = f"{win.get('validation_start')}..{win.get('validation_end')}" if (require_features and win.get("validation_start") and win.get("validation_end")) else str(win.get("validation_start"))
+    test_span = f"{win['test_start']}..{win['to_day']}" if require_features else "skip"
+    print(
+        f"[BatchWindow] mode={release_mode} available={len(days)} ({avail_range}) "
+        f"| required={len(required_days)} | silver={win['silver_start']}..{win['fit_end_date']} "
+        f"| train={train_span} | val={val_span} | test={test_span}",
+        flush=True,
+    )
+    if missing_days:
+        print(
+            f"[BatchWindow] WARNING missing_days ({len(missing_days)}): {missing_days}",
+            flush=True,
         )
 
     layout.lakehouse_dir.mkdir(parents=True, exist_ok=True)
@@ -357,12 +378,17 @@ def run_continuous_batch(
     release_manifest = _read_json_dict(release_dir / "release_manifest.json", "release_manifest")
     pointer: Optional[Dict[str, Any]] = None
     cleanup_summary: Optional[Dict[str, List[str]]] = None
+    pruned_raw_days: List[str] = []
     if publish:
         pointer = publish_release(layout.data_root, release_dir)
         if prune:
             cleanup_summary = cleanup_workspace(
                 layout.data_root, keep_releases=keep_releases, keep_builds=keep_builds
             )
+        if prune_outside_window:
+            from modules.ingestion.crawler.dataset_sync import prune_outside_days
+
+            pruned_raw_days = prune_outside_days(layout.raw_dir, keep_days=required_days)
     else:
         cleanup_temp_artifacts(layout.data_root)
 
@@ -372,7 +398,10 @@ def run_continuous_batch(
         "release_mode": release_mode,
         "window": win,
         "available_days_count": len(days),
+        "required_days_count": len(required_days),
         "missing_days": missing_days,
+        "sync_report": sync_report,
+        "pruned_raw_days": pruned_raw_days,
         "logic_version": silver_res["logic_version"],
         "snapshot_id": silver_res["snapshot_id"],
         "baseline_build_id": base_res["build_id"],

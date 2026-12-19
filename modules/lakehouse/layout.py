@@ -194,6 +194,8 @@ class WindowPolicy:
         validation_start: Optional[str],
         test_start: str,
         to_day: str,
+        train_end: Optional[str] = None,
+        validation_end: Optional[str] = None,
         require_features: bool = True,
     ) -> Dict[str, Optional[str]]:
         d_silver = date.fromisoformat(silver_start)
@@ -201,20 +203,36 @@ class WindowPolicy:
         d_from = date.fromisoformat(from_day)
         d_test = date.fromisoformat(test_start)
         d_to = date.fromisoformat(to_day)
-        d_val = date.fromisoformat(validation_start) if validation_start else d_test
+        d_val = date.fromisoformat(validation_start) if validation_start else None
+        d_train_end = date.fromisoformat(train_end) if train_end else None
+        d_val_end = date.fromisoformat(validation_end) if validation_end else None
 
         if d_silver > d_fit:
             raise ValueError("silver_start must not exceed fit_end_date")
         if require_features:
             if d_from <= d_fit:
                 raise ValueError("from_day must be strictly after fit_end_date")
-            if d_val < d_from:
-                raise ValueError("validation_start must not precede from_day")
-            if d_val > d_test:
-                raise ValueError("validation_start must not exceed test_start")
+            if d_val is not None:
+                if d_val < d_from:
+                    raise ValueError("validation_start must not precede from_day")
+                if d_val > d_test:
+                    raise ValueError("validation_start must not exceed test_start")
+            if d_val_end is not None:
+                if d_val is None:
+                    raise ValueError("validation_end requires validation_start")
+                if d_val_end < d_val:
+                    raise ValueError("validation_end must not precede validation_start")
+                if d_val_end >= d_test:
+                    raise ValueError("validation_end must strictly precede test_start")
+            if d_train_end is not None:
+                if d_train_end < d_from:
+                    raise ValueError("train_end must not precede from_day")
+                upper = d_val if d_val is not None else d_test
+                if d_train_end >= upper:
+                    raise ValueError("train_end must strictly precede next split start")
             if d_test > d_to:
                 raise ValueError("test_start must not exceed to_day")
-        return {
+        result: Dict[str, Optional[str]] = {
             "silver_start": silver_start,
             "fit_end_date": fit_end_date,
             "from_day": from_day,
@@ -222,6 +240,11 @@ class WindowPolicy:
             "test_start": test_start,
             "to_day": to_day,
         }
+        if train_end is not None:
+            result["train_end"] = train_end
+        if validation_end is not None:
+            result["validation_end"] = validation_end
+        return result
 
     def resolve(
         self,
