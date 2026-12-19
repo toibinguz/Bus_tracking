@@ -78,14 +78,6 @@ class DataLayout:
     def current_pointer(self) -> Path:
         return self.data_root / "serving_current.json"
 
-    @property
-    def legacy_serving_db(self) -> Path:
-        return self.data_root / "serving_bus_system.db"
-
-    @property
-    def legacy_model_dir(self) -> Path:
-        return self.data_root / "models" / "causal_eta_v3"
-
 
 def is_remote_uri(value: str) -> bool:
     return value.startswith("hdfs://") or value.startswith(HDFS_BASE_PREFIX + "/")

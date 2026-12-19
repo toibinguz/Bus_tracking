@@ -68,7 +68,7 @@ def _run_local_helper(
     with TemporaryDirectory(dir=layout.lakehouse_dir) as tmp:
         static_db = Path(tmp) / "catalog.sqlite"
         gtfs.main(static_db)
-        adapter = LocalAdapter(layout.raw_dir, layout.lakehouse_dir, load_reference(static_db), static_db, layout.legacy_serving_db, "test", workers)
+        adapter = LocalAdapter(layout.raw_dir, layout.lakehouse_dir, load_reference(static_db), static_db, layout.data_root / "serving_bus_system.db", "test", workers)
         result = run_pipeline(spec, adapter)
     return dict(silver=result["silver"], gold_baseline=result["baseline"], serving_db=result["serving"])
 
@@ -254,7 +254,8 @@ def test_ac1_3_ac1_4_ac1_5_relocatable_manifests_zero_leakage_and_no_circular_db
     days = ("2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09")
     root_a = tmp_path / "host_a" / "data"
     layout_a, reference = _build_multi_day_data_root(root_a, days, route_code="02")
-    assert not layout_a.legacy_serving_db.exists()
+    serving_db_a = layout_a.data_root / "serving_bus_system.db"
+    assert not serving_db_a.exists()
 
     # Step A: run silver + baseline on root_a
     policy = WindowPolicy(fit_days=2, valid_days=1, test_days=2, min_train_days=2)
@@ -263,7 +264,7 @@ def test_ac1_3_ac1_4_ac1_5_relocatable_manifests_zero_leakage_and_no_circular_db
     gtfs.main(static_db)
 
     adapter_a = LocalAdapter(
-        layout_a.raw_dir, layout_a.lakehouse_dir, reference, static_db, layout_a.legacy_serving_db, "b01-test", workers=1
+        layout_a.raw_dir, layout_a.lakehouse_dir, reference, static_db, serving_db_a, "b01-test", workers=1
     )
     spec_sb = PipelineSpec(
         stages=("silver", "baseline"),
@@ -291,11 +292,12 @@ def test_ac1_3_ac1_4_ac1_5_relocatable_manifests_zero_leakage_and_no_circular_db
     root_b.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(root_a), str(root_b))
     layout_b = DataLayout(root_b)
-    assert not layout_b.legacy_serving_db.exists()
+    serving_db_b = layout_b.data_root / "serving_bus_system.db"
+    assert not serving_db_b.exists()
 
     # Continue features + serving on relocated data_root WITHOUT passing any build path
     adapter_b = LocalAdapter(
-        layout_b.raw_dir, layout_b.lakehouse_dir, reference, static_db, layout_b.legacy_serving_db, "b01-test", workers=1
+        layout_b.raw_dir, layout_b.lakehouse_dir, reference, static_db, serving_db_b, "b01-test", workers=1
     )
     spec_fs = PipelineSpec(
         stages=("features", "serving"),
@@ -441,7 +443,7 @@ def test_b01_audit_regression_post_nov19_baseline_and_relpath_safety(tmp_path, m
     assert res_1["gold_baseline"]["logic_version"] == res_2["gold_baseline"]["logic_version"]
     assert res_1["gold_baseline"]["train_end_date"] == "2026-12-05"
 
-    with sqlite3.connect(layout_1.legacy_serving_db) as conn:
+    with sqlite3.connect(layout_1.data_root / "serving_bus_system.db") as conn:
         sample_sum = conn.execute("SELECT SUM(sample_count) FROM agg_segment_travel_times").fetchone()[0]
         manifest_row = conn.execute(
             "SELECT fit_end_date, train_end_date, test_start_date FROM eta_baseline_manifest"

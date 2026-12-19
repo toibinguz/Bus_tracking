@@ -20,12 +20,12 @@ services:
       SPEED_NATS_URLS: ${SPEED_NATS_URLS:?set in .env.host-d}
       SPEED_NATS_USER: ${SPEED_NATS_READER_USER:?set in .env.host-d}
       SPEED_NATS_PASSWORD: ${SPEED_NATS_READER_PASSWORD:?set in .env.host-d}
-      SERVING_DB_PATH: /app/data/serving_bus_system.db
+      BUS_DATA_ROOT: /app/data
     ports:
       - "8000:8000"   # HTTP API/UI to LAN users
     volumes:
-      - ../../../data/serving_bus_system.db:/app/data/serving_bus_system.db:ro
-      - ../../../data/models:/app/data/models:ro
+      - ../../../data/releases:/app/data/releases:ro
+      - ../../../data/serving_current.json:/app/data/serving_current.json:ro
       - ../../../data/metadata:/app/data/metadata:ro
       - ../../../data/ground_truth:/app/data/ground_truth:ro
     command:

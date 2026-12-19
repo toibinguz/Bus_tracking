@@ -291,24 +291,21 @@ class BusMapServingService:
         effective_model_dir = model_dir
 
         if db_path is None:
-            from modules.lakehouse.layout import BUS_DATA_ROOT_ENV, DataLayout
-            from modules.lakehouse.release_bundle import read_current_pointer, verify_release
+            from modules.lakehouse.layout import DataLayout
+            from modules.lakehouse.release_bundle import ServingReleaseError, read_current_pointer, verify_release
 
-            explicit_root = data_root is not None or bool((os.environ.get(BUS_DATA_ROOT_ENV) or "").strip())
             layout = DataLayout(data_root)
-            if layout.current_pointer.exists():
-                ptr = read_current_pointer(layout.data_root)
-                assert ptr is not None
-                rel_manifest = verify_release(ptr["release_dir"])
-                release_id = str(rel_manifest["release_id"])
-                release_mode = str(rel_manifest["mode"])
-                effective_db_path = str((Path(ptr["release_dir"]) / rel_manifest["db_relpath"]).resolve())
-                if release_mode == "full_ml" and effective_model_dir is None:
-                    effective_model_dir = str((Path(ptr["release_dir"]) / rel_manifest["model_relpath"]).resolve())
-            elif explicit_root:
-                effective_db_path = str(layout.legacy_serving_db)
-                if effective_model_dir is None:
-                    effective_model_dir = str(layout.legacy_model_dir)
+            ptr = read_current_pointer(layout.data_root)
+            if ptr is None:
+                raise ServingReleaseError(
+                    f"missing serving_current.json in {layout.data_root} (legacy fallback removed)"
+                )
+            rel_manifest = verify_release(ptr["release_dir"])
+            release_id = str(rel_manifest["release_id"])
+            release_mode = str(rel_manifest["mode"])
+            effective_db_path = str((Path(ptr["release_dir"]) / rel_manifest["db_relpath"]).resolve())
+            if release_mode == "full_ml" and effective_model_dir is None:
+                effective_model_dir = str((Path(ptr["release_dir"]) / rel_manifest["model_relpath"]).resolve())
 
         self._da = DataAccess(effective_db_path, timbus_db_path=timbus_db_path)
         baseline_parity = "model_unavailable"
@@ -327,6 +324,8 @@ class BusMapServingService:
                 baseline_parity = self._runtime.validate_baseline_compatibility(self._da.baseline_manifest)
                 if baseline_parity == "mismatch":
                     model_status = "disabled_baseline_mismatch"
+                elif baseline_parity == "missing_provenance":
+                    model_status = "disabled_missing_provenance"
                 else:
                     model_status = "candidate_unverified"
         else:

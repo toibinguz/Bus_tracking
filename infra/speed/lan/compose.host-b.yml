@@ -53,9 +53,10 @@ services:
       SPEED_WORKER_IDS: speed-0,speed-1
       SPEED_NATS_USER: ${SPEED_NATS_WORKER1_USER:?set in .env.host-b}
       SPEED_NATS_PASSWORD: ${SPEED_NATS_WORKER1_PASSWORD:?set in .env.host-b}
-      SERVING_DB_PATH: /app/data/serving_bus_system.db
+      BUS_DATA_ROOT: /app/data
     volumes:
-      - ../../../data/serving_bus_system.db:/app/data/serving_bus_system.db:ro
+      - ../../../data/releases:/app/data/releases:ro
+      - ../../../data/serving_current.json:/app/data/serving_current.json:ro
       - ../../../data/metadata:/app/data/metadata:ro
       - ../../../data/ground_truth:/app/data/ground_truth:ro
     command: ["python", "-m", "modules.eta.serving.speed_worker", "--interval", "45"]

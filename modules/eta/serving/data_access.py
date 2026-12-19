@@ -17,7 +17,6 @@ from urllib.parse import quote
 
 from config.system_config import (
     CONFIG_FILE,
-    DEFAULT_DB_PATH,
     DEFAULT_TIMBUS_DB_PATH,
     DEFAULT_URBAN_BUS_SPEED_KMPH,
     EXCLUDE_TERMINAL_BOUNDARY_STATIONS,
@@ -50,7 +49,9 @@ class DataAccess:
     """Nạp catalog + shape + stations + baseline matrix vào RAM; phục vụ tra cứu O(1)/O(seg)."""
 
     def __init__(self, db_path: Optional[str] = None, config_path: Optional[str] = None, timbus_db_path: Optional[str] = None):
-        self._db_path = os.path.abspath(db_path) if db_path else os.path.join(BASE_DIR, DEFAULT_DB_PATH)
+        if not db_path or not str(db_path).strip():
+            raise ValueError("db_path is required (legacy DEFAULT_DB_PATH fallback removed)")
+        self._db_path = os.path.abspath(db_path)
         self._config_path = os.path.abspath(config_path) if config_path else os.path.join(BASE_DIR, CONFIG_FILE)
         self._timbus_db_path = os.path.abspath(timbus_db_path) if timbus_db_path else os.path.join(BASE_DIR, DEFAULT_TIMBUS_DB_PATH)
 

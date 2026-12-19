@@ -12,11 +12,10 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 import pytest
 
-from config.system_config import DEFAULT_DB_PATH, TZ_HANOI
+from config.system_config import TZ_HANOI
 from modules.eta.serving.dto import BusVehicleDTO, RouteLiveResponse
-from modules.eta.serving.model_runtime import CAUSAL_MODEL_DIR, ModelRuntime
+from modules.eta.serving.model_runtime import ModelRuntime
 from modules.eta.serving.serving_service import BusMapServingService
-from modules.eta.training.causal_eta_training import digest
 from modules.lakehouse.layout import DataLayout
 from modules.lakehouse.release_bundle import ServingReleaseError, package_release, publish_release
 from tests.lakehouse.test_b03_release_bundle import _build_full_ml_artifacts
@@ -63,62 +62,26 @@ def _make_fixed_live_vehicle(service: BusMapServingService, route_code: str = "0
     return rid, target_order, v, v_prev
 
 
-def test_ac4_1_zero_pointer_legacy_parity(monkeypatch):
-    legacy_db = Path(DEFAULT_DB_PATH)
-    legacy_model = Path(CAUSAL_MODEL_DIR)
-    if not legacy_db.is_file() or not (legacy_model / "model.json").is_file():
-        pytest.skip("legacy serving DB or causal_eta_v3 artifact missing")
-    if (legacy_db.parent / "serving_current.json").exists():
-        pytest.skip("repo data/serving_current.json exists; zero-pointer test requires absent pointer")
+def test_ac4_1_zero_pointer_fails_closed(tmp_path, monkeypatch):
+    empty_root = tmp_path / "empty_data"
+    empty_root.mkdir(parents=True)
 
-    monkeypatch.delenv("BUS_DATA_ROOT", raising=False)
-    monkeypatch.delenv("CAUSAL_MODEL_DIR", raising=False)
+    # Absent serving_current.json with explicit data_root -> fail-closed
+    with pytest.raises(ServingReleaseError, match="serving_current.json"):
+        BusMapServingService(data_root=empty_root)
 
-    svc = BusMapServingService()
-    assert Path(svc._da._db_path).resolve() == legacy_db.resolve()
-    assert svc._runtime.available is True
-    assert svc._runtime.identity["model_sha256"] == digest(legacy_model / "model.json")
-    assert len(svc.source_info["baseline_routes"]) == 48
-    assert svc.source_info["baseline_parity"] == "legacy_unchecked"
-    assert svc.source_info["release_id"] is None
+    # Absent serving_current.json with BUS_DATA_ROOT -> fail-closed
+    monkeypatch.setenv("BUS_DATA_ROOT", str(empty_root))
+    with pytest.raises(ServingReleaseError, match="serving_current.json"):
+        BusMapServingService()
 
-    fixed_now = time.time()
-    rid, target_order, v, v_prev = _make_fixed_live_vehicle(svc, "02", now_epoch=fixed_now)
-    svc.ingest_speed_layer_vehicles(rid, 0, [v_prev], fixed_now - 180.0, update_live_cache=False)
+    # Absent serving_current.json even if legacy-named DB sits in data_root -> still fail-closed
+    (empty_root / "serving_bus_system.db").write_bytes(b"legacy-ignored")
+    with pytest.raises(ServingReleaseError, match="serving_current.json"):
+        BusMapServingService(data_root=empty_root)
 
-    class _FixedDatetime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return datetime.fromtimestamp(fixed_now, tz=tz)
-
-    monkeypatch.setattr("modules.eta.serving.serving_service.datetime", _FixedDatetime)
-    monkeypatch.setattr(
-        "modules.eta.serving.serving_service.fetch_live_vehicles_for_route",
-        lambda route_id, direction: RouteLiveResponse(
-            route_id=route_id, route_code="02", direction=direction, direction_str="go",
-            timestamp=v.updated_at, count=1, vehicles=[v], upstream_status="ok",
-        ),
-    )
-    svc._da.get_timbus_anchors = lambda *args, **kwargs: (False, [])
-
-    resp_default = svc.get_station_eta("02", 0, target_order)
-    svc_explicit = BusMapServingService(data_root=legacy_db.parent)
-    assert Path(svc_explicit._da._db_path).resolve() == legacy_db.resolve()
-    assert svc_explicit._runtime.available is True
-    svc_explicit.ingest_speed_layer_vehicles(rid, 0, [v_prev], fixed_now - 180.0, update_live_cache=False)
-    svc_explicit._da.get_timbus_anchors = lambda *args, **kwargs: (False, [])
-    resp_explicit = svc_explicit.get_station_eta("02", 0, target_order)
-
-    assert resp_default is not None and resp_explicit is not None
-    assert len(resp_default.buses) == len(resp_explicit.buses) == 1
-    b1, b2 = resp_default.buses[0], resp_explicit.buses[0]
-    assert b1.eta_seconds == b2.eta_seconds
-    assert b1.safe_window.p50_seconds == b2.safe_window.p50_seconds
-    assert b1.safe_window.p10_seconds == b2.safe_window.p10_seconds
-    assert b1.safe_window.p90_seconds == b2.safe_window.p90_seconds
-    assert b1.prediction_source == b2.prediction_source
-    assert b1.fallback_reason == b2.fallback_reason
-    assert b1.telemetry_source == b2.telemetry_source
+    # ModelRuntime.load(None) returns unavailable (no CAUSAL_MODEL_DIR fallback)
+    assert ModelRuntime.load(None).available is False
 
 
 def test_ac4_2_corrupt_pointer_fails_closed_without_legacy_fallback(tmp_path):
@@ -231,7 +194,7 @@ def test_ac4_3_valid_pointer_auto_adaptation_and_health_metadata(tmp_path, monke
     assert health_base["baseline_parity"] == "baseline_only"
 
 
-def test_ac4_4_ac4_5_baseline_model_mismatch_guard_and_legacy_unchecked(tmp_path, monkeypatch):
+def test_ac4_4_ac4_5_baseline_model_mismatch_and_missing_provenance_fail_closed(tmp_path, monkeypatch):
     layout, staging_db, res = _build_full_ml_artifacts(tmp_path)
 
     # AC4.4: DB build_id=A paired with Model having provenance.baseline_build_id=B -> disabled_baseline_mismatch
@@ -280,28 +243,22 @@ def test_ac4_4_ac4_5_baseline_model_mismatch_guard_and_legacy_unchecked(tmp_path
     assert svc_fit_mismatch._runtime.available is False
     assert svc_fit_mismatch.source_info["model_status"] == "disabled_baseline_mismatch"
 
-    # AC4.5: Legacy model without baseline_build_id -> legacy_unchecked and keeps ML active when route_id_idx matches
-    legacy_like_model = tmp_path / "legacy_like_model"
-    shutil.copytree(res["train"]["model_dir"], legacy_like_model)
-    leg_doc = json.loads((legacy_like_model / "manifest.json").read_text(encoding="utf-8"))
+    # AC4.5: Model without provenance.baseline_build_id -> disabled fail-closed ("missing_provenance")
+    missing_prov_model = tmp_path / "missing_prov_model"
+    shutil.copytree(res["train"]["model_dir"], missing_prov_model)
+    leg_doc = json.loads((missing_prov_model / "manifest.json").read_text(encoding="utf-8"))
     leg_doc["provenance"].pop("baseline_build_id", None)
     leg_doc["provenance"].pop("baseline_fit_end_date", None)
-    (legacy_like_model / "manifest.json").write_text(json.dumps(leg_doc), encoding="utf-8")
+    (missing_prov_model / "manifest.json").write_text(json.dumps(leg_doc), encoding="utf-8")
 
-    svc_legacy = BusMapServingService(db_path=str(staging_db), model_dir=str(legacy_like_model))
-    assert svc_legacy._runtime.available is True
-    assert svc_legacy.source_info["baseline_parity"] == "legacy_unchecked"
+    svc_no_prov = BusMapServingService(db_path=str(staging_db), model_dir=str(missing_prov_model))
+    assert svc_no_prov._runtime.available is False
+    assert svc_no_prov.source_info["baseline_parity"] == "missing_provenance"
+    assert svc_no_prov.source_info["model_status"] == "disabled_missing_provenance"
 
-    # Real legacy causal_eta_v3 (no "provenance" key, 48 routes) paired with 1-route subset DB must be disabled
-    if Path(CAUSAL_MODEL_DIR, "model.json").is_file():
-        svc_subset = BusMapServingService(db_path=str(staging_db), model_dir=CAUSAL_MODEL_DIR)
-        assert svc_subset._runtime.available is False
-        assert svc_subset.source_info["model_status"] == "unavailable"
-
-    # Isolated custom data_root without pointer and without <data_root>/models/causal_eta_v3 does NOT leak repo model
+    # Isolated custom data_root without pointer fails closed even if legacy DB filename exists
     isolated_root = tmp_path / "isolated_no_ptr"
     isolated_root.mkdir(parents=True)
     shutil.copy2(staging_db, isolated_root / "serving_bus_system.db")
-    svc_iso = BusMapServingService(data_root=isolated_root)
-    assert svc_iso._runtime.available is False
-    assert svc_iso.source_info["model_status"] == "unavailable"
+    with pytest.raises(ServingReleaseError, match="serving_current.json"):
+        BusMapServingService(data_root=isolated_root)

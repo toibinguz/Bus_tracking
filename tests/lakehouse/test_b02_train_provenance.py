@@ -6,12 +6,11 @@ import json
 from pathlib import Path
 import shutil
 
-import numpy as np
 import pandas as pd
 import pytest
 
 from modules.eta.features.causal_eta import FEATURES
-from modules.eta.serving.model_runtime import CAUSAL_MODEL_DIR, ModelRuntime
+from modules.eta.serving.model_runtime import ModelRuntime
 from modules.eta.training.causal_eta_training import ResidualETA, digest
 from modules.eta.training.partition_checkpoint_fitter import run as fit_checkpoints
 from modules.ingestion.gtfs import ingest_busmap_canonical as gtfs
@@ -44,7 +43,7 @@ def test_ac2_1_ac2_2_ac2_3_immutable_train_stage_and_provenance(tmp_path):
         layout.lakehouse_dir,
         reference,
         static_db,
-        layout.legacy_serving_db,
+        layout.data_root / "serving_bus_system.db",
         "b02-test",
         workers=1,
         train_rounds=10,
@@ -133,7 +132,7 @@ def test_ac2_1_ac2_2_ac2_3_immutable_train_stage_and_provenance(tmp_path):
         moved_layout.lakehouse_dir,
         reference,
         static_db,
-        moved_layout.legacy_serving_db,
+        moved_layout.data_root / "serving_bus_system.db",
         "b02-test",
         workers=1,
         train_rounds=5,
@@ -188,33 +187,16 @@ def test_ac2_3_rejects_unseen_route_in_test_split(tmp_path):
         fit_checkpoints(feat_root, rounds=5, max_depth=2, use_validation=True, device="cpu", output_dir=out_dir)
 
 
-def test_ac2_4_legacy_causal_eta_v3_compatibility():
-    model_dir = Path(CAUSAL_MODEL_DIR)
-    if not (model_dir / "model.json").is_file():
-        pytest.skip("legacy causal_eta_v3 artifact not present")
+def test_ac2_4_explicit_model_dir_load_and_missing_dir_unavailable(tmp_path):
+    assert ModelRuntime.load(None).available is False
+    assert ModelRuntime.load(str(tmp_path / "missing_model")).available is False
 
-    expected_sha = digest(model_dir / "model.json")
-    rt1 = ModelRuntime.load(str(model_dir))
-    rt2 = ModelRuntime.load(str(model_dir))
-    assert rt1.available and rt2.available
-    assert rt1.identity["model_sha256"] == expected_sha
-
-    sample_vectors = []
-    for k in range(5):
-        vec = {f: float(k + 1) for f in FEATURES}
-        vec.update(
-            {
-                "route_id_idx": k,
-                "direction_id": k % 2,
-                "day_type": 0,
-                "hour_slot": 8 + k,
-                "baseline_eta_p50_sec": 180.0 + k * 30.0,
-            }
-        )
-        sample_vectors.append(vec)
-
-    preds_1 = np.array([rt1.predict_p50(v) for v in sample_vectors], dtype=float)
-    preds_2 = np.array([rt2.predict_p50(v) for v in sample_vectors], dtype=float)
-    assert np.all(np.isfinite(preds_1))
-    assert np.all(preds_1 >= 5.0)
-    assert float(np.max(np.abs(preds_1 - preds_2))) == 0.0
+    # Build check: load a real trained release model if present under data/models/causal_eta_v3
+    repo_root = Path(__file__).resolve().parents[2]
+    legacy_dir = repo_root / "data" / "models" / "causal_eta_v3"
+    if not (legacy_dir / "model.json").is_file():
+        pytest.skip("legacy causal_eta_v3 artifact already removed")
+    expected_sha = digest(legacy_dir / "model.json")
+    rt = ModelRuntime.load(str(legacy_dir))
+    assert rt.available
+    assert rt.identity["model_sha256"] == expected_sha

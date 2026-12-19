@@ -3,7 +3,7 @@ Step 3.4 — Runtime mô hình XGBoost causal-eta.v1 (40 feature, residual -> ab
 Module: modules/eta/serving/model_runtime.py
 
 Canonical artifact:
-  - Bundle: data/models/causal_eta_v3/ (model.json + manifest.json, max_depth=6, 3000 cây, best_iteration=2995)
+  - Bundle: immutable release model/ (model.json + manifest.json)
 XGBoost dự báo RESIDUAL; serving dựng ETA = max(5.0, baseline_eta_p50_sec + delta).
 """
 
@@ -12,13 +12,9 @@ import logging
 import os
 from typing import Any, Dict, Optional, Tuple
 
-from config.system_config import DEFAULT_DB_PATH  # noqa: F401  (giữ import config để đồng bộ SSOT)
 from modules.eta.training.causal_eta_training import ResidualETA
 
 logger = logging.getLogger(__name__)
-
-BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-CAUSAL_MODEL_DIR = os.path.join(BASE_DIR, "data", "models", "causal_eta_v3")
 
 
 def assign_horizon_bucket(n_stations_ahead: int) -> int:
@@ -56,8 +52,10 @@ class ModelRuntime:
 
     @classmethod
     def load(cls, model_dir: Optional[str] = None) -> "ModelRuntime":
-        """Nạp bundle causal-eta.v1; trả instance unavailable nếu lỗi (không ném ra ngoài)."""
-        effective_dir = str(model_dir or os.environ.get("CAUSAL_MODEL_DIR") or CAUSAL_MODEL_DIR)
+        """Nạp bundle causal-eta.v1 từ model_dir tường minh; trả unavailable nếu thiếu/lỗi."""
+        if not model_dir or not str(model_dir).strip():
+            return cls(residual_eta=None, model_dir=None)
+        effective_dir = str(model_dir)
         try:
             import json as _json
 
@@ -122,7 +120,9 @@ class ModelRuntime:
         if not self.available:
             return "model_unavailable"
         if not self.baseline_build_id:
-            return "legacy_unchecked"
+            logger.error("Model manifest thiếu provenance.baseline_build_id; vô hiệu hóa ML runtime (fail-closed).")
+            self._residual_eta = None
+            return "missing_provenance"
         db_meta = db_manifest or {}
         db_build_id = db_meta.get("build_id")
         db_fit_end = db_meta.get("fit_end_date")
