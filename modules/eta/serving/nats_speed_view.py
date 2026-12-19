@@ -35,15 +35,13 @@ except Exception as _nats_exc:  # pragma: no cover - nhánh thiếu dependency
 else:
     _NATS_IMPORT_ERROR = None
 
+from config.system_config import DEFAULT_HEALTH_STALE_SEC, DEFAULT_SPEED_VIEW_TTL_SEC
+
 logger = logging.getLogger(__name__)
 
 ROLE_WRITER = "writer"
 ROLE_READER = "reader"
 VALID_ROLES = (ROLE_WRITER, ROLE_READER)
-
-#: Khớp mặc định của `SpeedViewStore` mà không import store ở đây.
-DEFAULT_SPEED_VIEW_TTL_SEC = 3600.0
-DEFAULT_HEALTH_STALE_SEC = 120.0
 
 SPEED_NATS_URLS_ENV = "SPEED_NATS_URLS"
 SPEED_NATS_USER_ENV = "SPEED_NATS_USER"

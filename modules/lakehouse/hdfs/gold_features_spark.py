@@ -60,11 +60,11 @@ def execute(spec, args, source, baseline_manifest):
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
 
-    from config.system_config import BASELINE_FIT_END_DATE
+    from config.system_config import BASELINE_FIT_END_DATE, HDFS_DEFAULT_ROOT
     from modules.lakehouse.hdfs.hf_bronze import digest, encoded
     from modules.lakehouse.hdfs.gold_publication import publish_gold
 
-    hdfs_root = "hdfs://namenode:8020/bus-eta/v1"
+    hdfs_root = HDFS_DEFAULT_ROOT
     gold_baseline_root_prefix = hdfs_root + "/gold/agg_segment_travel_times"
     gold_features_root_prefix = hdfs_root + "/gold/causal_features"
 

@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import (
     CONFIG_FILE,
+    DAILY_HEALTH_FILE,
     BUS_MICRO_BATCH_SIZE,
     get_hanoi_time
 )
@@ -42,7 +43,6 @@ from modules.ingestion import (
     fetch_single_bus_raw, load_cluster_config, save_cluster_config
 )
 
-VEHICLES_CATALOG_FILE = "data/metadata/vehicles_catalog.json"
 BUSMAP_SALT = ":Bus2019M@p_"
 SSL_UNVERIFIED_CTX = ssl._create_unverified_context()
 
@@ -263,8 +263,8 @@ def run_daily_catalog_refresh():
         "pruned_zombies_count": len(pruned_zombies)
     }
     
-    os.makedirs("data/metadata", exist_ok=True)
-    with open("data/metadata/daily_catalog_health.json", "w", encoding="utf-8") as f:
+    os.makedirs(os.path.dirname(DAILY_HEALTH_FILE), exist_ok=True)
+    with open(DAILY_HEALTH_FILE, "w", encoding="utf-8") as f:
         json.dump(health_report, f, ensure_ascii=False, indent=2)
 
     print(f"[{hn_time.strftime('%H:%M:%S')}] 🎉 HOÀN TẤT RÀ SOÁT DANH BẠ ĐẦU NGÀY!\n", flush=True)

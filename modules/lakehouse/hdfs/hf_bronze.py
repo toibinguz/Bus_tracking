@@ -8,8 +8,10 @@ import re
 import subprocess
 from uuid import uuid4
 
-RAW_ROOT = '/bus-eta/v1/bronze/hf_raw'
-LEDGER_ROOT = '/bus-eta/v1/_received/hf_batch'
+from config.system_config import HDFS_BASE_PREFIX
+
+RAW_ROOT = f'{HDFS_BASE_PREFIX}/bronze/hf_raw'
+LEDGER_ROOT = f'{HDFS_BASE_PREFIX}/_received/hf_batch'
 
 
 def atomic_write(path, content):

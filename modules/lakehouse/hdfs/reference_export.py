@@ -6,6 +6,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
+from config.system_config import HDFS_BASE_PREFIX, HDFS_DEFAULT_NAMENODE
 from modules.lakehouse.hdfs.hf_bronze import DockerHdfs, atomic_write, digest, encoded, ensure_object
 
 
@@ -26,9 +27,9 @@ def main(database, output):
     if target.exists() and target.read_bytes() != content:
         raise ValueError('local reference output already differs')
     atomic_write(target, content)
-    remote = '/bus-eta/v1/reference/history/sha256='+digest(content)+'/reference.json'
+    remote = f'{HDFS_BASE_PREFIX}/reference/history/sha256='+digest(content)+'/reference.json'
     ensure_object(DockerHdfs(ROOT/'docker-compose.hdfs.yml'), remote, content)
-    print('hdfs://namenode:8020'+remote, flush=True)
+    print(f'{HDFS_DEFAULT_NAMENODE}'+remote, flush=True)
 
 
 if __name__ == '__main__':

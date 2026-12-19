@@ -14,7 +14,6 @@ from config.system_config import (
     TEST_SPLIT_END_DATE, TZ_HANOI,
 )
 
-FEATURE_START = (date.fromisoformat(BASELINE_FIT_END_DATE) + timedelta(days=1)).isoformat()
 FORECAST_SECONDS = 120.0
 MAX_SESSION_EVENTS = 20000
 MAX_BATCH_BYTES = 16 * 1024 * 1024

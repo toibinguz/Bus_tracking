@@ -16,12 +16,12 @@ ssl_context = ssl.create_default_context()
 ssl_context.check_hostname = False
 ssl_context.verify_mode = ssl.CERT_NONE
 
+from config.system_config import SOCKET_RETRY_TIMEOUT_SEC, SOCKET_TIMEOUT_SEC
+
 _BUSMAP_HOST = "api.busmap.city"
 _BUSMAP_IP_CACHE = None
 _BUSMAP_IP_RESOLVED_AT = 0
 _IP_CACHE_LOCK = threading.Lock()
-SOCKET_TIMEOUT_SEC = 2.2       # Ngưỡng timeout tối ưu (gấp đôi thời gian phản hồi bình thường)
-SOCKET_RETRY_TIMEOUT_SEC = 1.5 # Ngưỡng timeout cho đợt retry nếu gặp 429
 
 def get_busmap_ip():
     """Cache phân giải IP của api.busmap.city trong RAM để triệt tiêu 504 lần truy vấn DNS/vòng."""

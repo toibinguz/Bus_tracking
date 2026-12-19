@@ -26,7 +26,7 @@ from config import (
     BUS_POLL_INTERVAL_SEC, WATCHDOG_MIN_RESPONSE_RATE,
     get_hanoi_time, is_operating_hours,
     get_tomtom_api_key, get_hf_token,
-    get_current_progressive_pool_size, MAX_POOL_SIZE
+    MAX_POOL_SIZE
 )
 from .socket_client import SOCKET_RETRY_TIMEOUT_SEC, SOCKET_TIMEOUT_SEC, fetch_single_bus_raw
 from .catalog_manager import load_cluster_config
@@ -84,8 +84,7 @@ def main():
     hf_token = get_hf_token()
 
     print(f"[INFO] Khởi động phiên cào {len(v_ids)} xe buýt ({len(target_route_ids)} tuyến hành lang)...", flush=True)
-    active_pool_size = get_current_progressive_pool_size()
-    print(f"[Stealth Pool] 🛡️ Bể thiết bị lũy tiến: {active_pool_size}/{MAX_POOL_SIZE} devices active (Tăng trưởng: +15/giờ) | Tải: ~{len(v_ids)/active_pool_size:.2f} req/chu kỳ/ID", flush=True)
+    print(f"[Stealth Pool] 🛡️ Bể thiết bị cố định: {MAX_POOL_SIZE}/{MAX_POOL_SIZE} devices active | Tải: ~{len(v_ids)/MAX_POOL_SIZE:.2f} req/chu kỳ/ID", flush=True)
 
     session_start = time.time()
     no_tomtom = "--no-tomtom" in sys.argv

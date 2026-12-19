@@ -3,8 +3,7 @@ import bisect
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, replace
 
-MAX_LABEL_BRACKET_SEC = 90.0
-MAX_LABEL_BRACKET_M = 600.0
+from config.system_config import MAX_LABEL_BRACKET_M, MAX_LABEL_BRACKET_SEC
 
 
 @dataclass(frozen=True)

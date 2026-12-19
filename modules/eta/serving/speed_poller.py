@@ -21,9 +21,19 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from uuid import uuid4
 
 from config.system_config import (
+    CIRCUIT_BREAKER_SEC,
+    CIRCUIT_ERROR_THRESHOLD,
+    GAP_COOLDOWN_SEC,
     MAX_CORRIDOR_CROSS_TRACK_M,
+    OFF_HOURS_SLEEP_SEC,
+    PARKED_COOLDOWN_SEC,
+    SPEED_POLL_INTERVAL_SEC,
     SPEED_POLLER_END_HHMM,
     SPEED_POLLER_START_HHMM,
+    STALE_TRIGGER_AGE_SEC,
+    TERMINAL_NEAR_M,
+    TIMBUS_GAP_WORKERS,
+    TIMBUS_STAGGER_DELAY_SEC,
     TZ_HANOI,
 )
 from modules.eta.serving.timbus_client import TimBusClient
@@ -39,17 +49,7 @@ from modules.eta.serving.live_feed import (
 
 logger = logging.getLogger(__name__)
 
-SPEED_POLL_INTERVAL_SEC = 45.0
-STALE_TRIGGER_AGE_SEC = 60.0
-PARKED_COOLDOWN_SEC = 180.0
-GAP_COOLDOWN_SEC = 45.0
-CIRCUIT_BREAKER_SEC = 90.0
-CIRCUIT_ERROR_THRESHOLD = 3
-TIMBUS_GAP_WORKERS = 2
-TIMBUS_STAGGER_DELAY_SEC = 0.15
 TIMBUS_STAGGER_ENV = "SPEED_TIMBUS_STAGGER_SEC"
-TERMINAL_NEAR_M = 300.0
-OFF_HOURS_SLEEP_SEC = 30.0
 
 
 def _stagger_from_env(default: float = TIMBUS_STAGGER_DELAY_SEC) -> float:

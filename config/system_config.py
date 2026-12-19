@@ -24,10 +24,11 @@ HF_DATASET_ID = os.environ.get("HF_DATASET_ID", "Toibinguz/hust-bus-data")
 DEFAULT_DB_PATH = "data/serving_bus_system.db"
 LOCAL_LAKEHOUSE_ROOT = "data/lakehouse"
 
-
-def get_database_path() -> str:
-    """Lay duong dan CSDL phuc vu chuan."""
-    return DEFAULT_DB_PATH
+# HDFS / Spark SSOT endpoints (env-overridable, normalized without trailing slash)
+HDFS_BASE_PREFIX = "/" + os.environ.get("HDFS_BASE_PREFIX", "/bus-eta/v1").strip("/")
+HDFS_DEFAULT_NAMENODE = os.environ.get("HDFS_NAMENODE_URI", "hdfs://namenode:8020").rstrip("/")
+WEBHDFS_DEFAULT_URL = os.environ.get("WEBHDFS_URL", "http://namenode:9870").rstrip("/")
+HDFS_DEFAULT_ROOT = f"{HDFS_DEFAULT_NAMENODE}{HDFS_BASE_PREFIX}"
 
 # -------------------------------------------------------------
 # 2. TOMTOM FREEMIUM BUDGET & LIMITS
@@ -52,69 +53,6 @@ HANOI_BBOX = {
 HUST_CORRIDOR_BBOX = "105.7000,20.9400,105.9200,21.0900"
 
 # -------------------------------------------------------------
-# 3.1. KEYLESS & HEADERLESS MAP TILE SERVERS (TESTING & VISUALIZATION)
-# -------------------------------------------------------------
-OSM_TILE_SERVERS = {
-    "osm_fr": {
-        "name": "OpenStreetMap France (Headerless & Keyless - Highest Fidelity)",
-        "url_template": "https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png",
-        "subdomains": "abc",
-        "attribution": "OpenStreetMap France, OpenStreetMap contributors",
-        "max_zoom": 20,
-        "requires_key": False,
-        "requires_custom_headers": False
-    },
-    "osm_standard": {
-        "name": "OpenStreetMap Standard",
-        "url_template": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-        "attribution": "OpenStreetMap contributors",
-        "max_zoom": 19,
-        "requires_key": False,
-        "requires_custom_headers": False
-    },
-    "carto_positron": {
-        "name": "CartoDB Positron (Light - Clean & High Contrast)",
-        "url_template": "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
-        "subdomains": "abcd",
-        "attribution": "OpenStreetMap contributors, CARTO",
-        "max_zoom": 20,
-        "requires_key": False,
-        "requires_custom_headers": False
-    },
-    "carto_voyager": {
-        "name": "CartoDB Voyager (Street Details)",
-        "url_template": "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
-        "subdomains": "abcd",
-        "attribution": "OpenStreetMap contributors, CARTO",
-        "max_zoom": 20,
-        "requires_key": False,
-        "requires_custom_headers": False
-    },
-    "carto_dark": {
-        "name": "CartoDB Dark Matter (Night Mode)",
-        "url_template": "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-        "subdomains": "abcd",
-        "attribution": "OpenStreetMap contributors, CARTO",
-        "max_zoom": 20,
-        "requires_key": False,
-        "requires_custom_headers": False
-    },
-    "esri_sat": {
-        "name": "Esri World Imagery (Satellite - Keyless and Headerless)",
-        "url_template": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-        "attribution": "Esri, Maxar, Earthstar Geographics, CNES/Airbus DS",
-        "max_zoom": 19,
-        "requires_key": False,
-        "requires_custom_headers": False
-    }
-}
-DEFAULT_TILE_SERVER = "osm_fr"
-
-def get_tile_layer_config(server_key: str = DEFAULT_TILE_SERVER) -> dict:
-    """Tra ve cau hinh tile layer mien phi, khong can API key va khong bat buoc custom headers."""
-    return OSM_TILE_SERVERS.get(server_key, OSM_TILE_SERVERS["osm_fr"])
-
-# -------------------------------------------------------------
 # 4. PACING, TIMING & SCHEDULING INTERVALS (QUY MÔ ~500 XE BUÝT)
 # -------------------------------------------------------------
 BUS_MICRO_BATCH_SIZE = 18                  # 18 xe / batch (28 batches cho 504 xe)
@@ -127,7 +65,6 @@ HF_SYNC_INTERVAL_SEC = 600                 # 10 phút đồng bộ lên Hugging 
 # 5. DATA QUALITY, FRENET PROJECTION & KINEMATIC THRESHOLDS
 # -------------------------------------------------------------
 CANONICAL_START_DATE = "2026-10-08"          # Ngày bắt đầu chiến dịch dữ liệu chuẩn
-MIN_CLUSTER_ROUTE_DAYS = 5                   # Tối thiểu 5 ngày hoạt động để xác định 48 tuyến cụm HUST
 RAW_DATA_DIR = "data/raw"                    # Thư mục chuẩn duy nhất chứa dữ liệu thô JSONL
 
 METERS_PER_DEG_LON_EQUATOR = 111320.0        # Hệ số quy đổi kinh độ sang mét tại xích đạo (WGS84)
@@ -158,26 +95,14 @@ TOMTOM_LIVE_TTL_SEC = 2700                   # Thời gian hiệu lực snapshot
 TOMTOM_MIN_COS_THETA = 0.50                  # Góc lệch tối đa (<= 60 độ) giữa vector sự cố và hướng tuyến
 TOMTOM_GRID_SCALE = 500.0                    # Độ chia lưới không gian O(1) chiếu sự cố (~220m)
 TOMTOM_BBOX_PAD_DEG = 0.00045                # Đệm khung bao không gian chiếu sự cố (~46m)
-BUS_STOPPED_SPEED_KMPH = 5.0             # Vận tốc xe bò/dừng đón trả khách
-CONGESTION_AVG_SPEED_KMPH = 13.0         # Ngưỡng vận tốc trung bình kích hoạt ùn tắc nút
-CONGESTION_CORE_CRITICAL_SPEED_KMPH = 10.0 # Ngưỡng ùn tắc nghiêm trọng tại nút lõi Bách Khoa
-CONGESTION_STOP_RATIO = 0.35             # 35% xe bò/dừng kích hoạt ùn tắc nút
-CONGESTION_CORE_STOP_RATIO = 0.50        # 50% xe dừng kích hoạt ùn tắc nút lõi
-HOTSPOT_RADIUS_METERS = 450.0            # Bán kính quanh 19 điểm nghẽn để gom xe probe
-INCIDENT_PROXIMITY_METERS = 500.0        # Bán kính quanh điểm nghẽn để hợp nhất sự cố
-INCIDENT_CRITICAL_DELAY_SEC = 300        # Sự cố gây trễ từ 5 phút trở lên
-INCIDENT_CRITICAL_MAGNITUDE = 3          # Mức độ nghiêm trọng của sự cố từ cấp 3
 STALE_DELTA_T_MIN_SEC = 3.0              # Khoảng cách tối thiểu để tính đạo hàm vận tốc
 STALE_DELTA_T_MAX_SEC = 300.0            # Khoảng cách tối đa (5 phút) coi là ping liên tục
 CATALOG_STALE_HOURS = 24.0                # TD-21: Xe có lastUpdateTime cũ hơn ngưỡng này bị coi là treo (STALE)
 CATALOG_PRUNE_STALE_HOURS = 48.0          # TD-24: Xe không cập nhật liên tục > 48h được coi là xe chết (ZOMBIE) cần thanh lọc
-CATALOG_MIN_ACTIVE_PER_ROUTE = 6          # TD-21: Số xe ACTIVE tối thiểu mỗi tuyến trước khi quét bổ sung
-CATALOG_SCAN_PREFIXES = (
-    [f"29B{n}" for n in range(10, 40)]
-    + [f"29F0{n}" for n in range(0, 10)]
-)                                         # TD-21: Tiền tố biển số quét tìm xe thay thế khi BusMap đổi dải ID
 WATCHDOG_MIN_RESPONSE_RATE = 0.60        # Cảnh báo nếu tỷ lệ phản hồi xe < 60%
 EMA_ALPHA = 0.65                         # Hệ số làm mịn vận tốc: v_smooth = 0.65*v_calc + 0.35*v_prev
+SOCKET_TIMEOUT_SEC = 2.2                 # Timeout chuẩn gọi BusMap socket/HTTP
+SOCKET_RETRY_TIMEOUT_SEC = 1.5           # Timeout khi retry gặp 429
 
 # -------------------------------------------------------------
 # 6. OPERATING SCHEDULES, TIMEZONE & MODULE 3 BASELINE CONFIG
@@ -226,65 +151,25 @@ def is_operating_hours(hn_time=None, run_24x7=False):
     hour_val = hn_time.hour + hn_time.minute / 60.0
     return OPERATING_START_HOUR <= hour_val <= OPERATING_END_HOUR
 
-def is_peak_hours(hn_time=None):
-    """
-    Xác định giờ cao điểm phân biệt Ngày trong tuần (Thứ 2 - Thứ 6) vs Cuối tuần (Thứ 7 - CN).
-    - Ngày thường: Cao điểm sáng 06:30 - 09:00, chiều 16:30 - 19:30 (đi làm, đi học).
-    - Cuối tuần: Cao điểm giãn 07:30 - 09:30 và 17:00 - 19:00 (lưu lượng giảm, tránh lãng phí budget).
-    """
-    if hn_time is None:
-        hn_time = get_hanoi_time()
-    hour_val = hn_time.hour + hn_time.minute / 60.0
-    is_weekend = hn_time.weekday() >= 5
-
-    if not is_weekend:
-        return (6.5 <= hour_val <= 9.0) or (16.5 <= hour_val <= 19.5)
-    else:
-        return (7.5 <= hour_val <= 9.5) or (17.0 <= hour_val <= 19.0)
-
 # ==============================================================================
-# PROGRESSIVE COMMUTER POOL (Bể Hành Khách Ảo Tăng Trưởng Lũy Tiến 300 -> 5000)
+# COMMUTER DEVICE POOL (Bể 5.000 Device-ID ổn định cho Crawler)
 # ==============================================================================
-POOL_START_DATE = "2026-10-12"
-BASE_POOL_SIZE = 300
 MAX_POOL_SIZE = 5000
-HOURLY_GROWTH_RATE = 15   # Thêm 15 thiết bị mới/giờ trong khung giờ 05:00 - 22:00
-DAILY_GROWTH_RATE = 250   # Tăng trưởng lũy tiến mỗi ngày
 
 MASTER_DEVICE_POOL = [
     hashlib.sha256(f"hust_commuter_device_{i:04d}".encode("utf-8")).hexdigest()[:16]
     for i in range(MAX_POOL_SIZE)
 ]
 
-def get_current_progressive_pool_size():
-    """Tính toán kích thước bể hiện tại dựa trên mốc thời gian trôi qua."""
-    hn_time = get_hanoi_time()
-    try:
-        start_dt = datetime.strptime(POOL_START_DATE, "%Y-%m-%d")
-        curr_dt = datetime(hn_time.year, hn_time.month, hn_time.day)
-        days_elapsed = max(0, (curr_dt - start_dt).days)
-    except Exception:
-        days_elapsed = 0
-
-    operating_hours = max(0, min(17, hn_time.hour - 5))
-    size = BASE_POOL_SIZE + (days_elapsed * DAILY_GROWTH_RATE) + (operating_hours * HOURLY_GROWTH_RATE)
-    return min(MAX_POOL_SIZE, max(BASE_POOL_SIZE, size))
-
 def get_busmap_device_id(bad_device_id=None, force_rotate=False):
-    """
-    Cấp phát Device-ID từ phân vùng active của Bể Tăng Trưởng Lũy Tiến:
-    - Nếu có biến môi trường BUSMAP_DEVICE_ID và không force_rotate: dùng biến môi trường.
-    - Ngược lại: bốc ngẫu nhiên 1 ID từ active_pool (kích thước hiện tại từ 300 -> 5.000).
-    - Tần suất mỗi ID cực thấp (< 1 req/phút), 100% không bao giờ bị 429.
-    """
+    """Cấp phát Device-ID ngẫu nhiên từ bể MAX_POOL_SIZE (ưu tiên BUSMAP_DEVICE_ID nếu có)."""
     env_id = os.environ.get("BUSMAP_DEVICE_ID")
     if env_id and not force_rotate:
         return env_id
-    active_size = get_current_progressive_pool_size()
-    idx = random.randint(0, active_size - 1)
+    idx = random.randint(0, MAX_POOL_SIZE - 1)
     chosen_id = MASTER_DEVICE_POOL[idx]
-    if force_rotate and bad_device_id and chosen_id == bad_device_id and active_size > 1:
-        idx = (idx + 1) % active_size
+    if force_rotate and bad_device_id and chosen_id == bad_device_id and MAX_POOL_SIZE > 1:
+        idx = (idx + 1) % MAX_POOL_SIZE
         chosen_id = MASTER_DEVICE_POOL[idx]
     return chosen_id
 
@@ -327,21 +212,12 @@ def normalize_direction(direction: Any) -> str:
     return "go"
 
 
-def normalize_direction_int(direction: Any) -> int:
-    """Trả về 0 cho 'go' và 1 cho 're'."""
-    return 1 if normalize_direction(direction) == "re" else 0
-
-
 # -------------------------------------------------------------
-# 7. STEP 3.4 ETA SERVING CONSTANTS (SPEC-15 §7.1 & SPEC-16 §5.2)
+# 7. STEP 3.4 ETA SERVING, FEATURES & SPEED POLLER CONSTANTS
 # -------------------------------------------------------------
 # Hàm bao suy giảm độ đệm cận bến kappa(d) trên [MIN, MAX] (m)
 STATION_BUFFER_ATTEN_MIN_M = 30.0
 STATION_BUFFER_ATTEN_MAX_M = 150.0
-
-# Dead-reckoning (HOÃN ở đợt này — SPEC-16 §2.12/P8; giữ hằng số theo SSOT)
-DEAD_RECKONING_TAU_HALF_LIFE_S = 20.0
-DEAD_RECKONING_MAX_HORIZON_S = 90.0
 
 # Lọc độ cũ gói tin viễn trắc (s)
 MAX_TELEMETRY_STALE_SEC = 300.0
@@ -360,12 +236,9 @@ THONG_THOANG_MAX_DELAY_SEC = 30.0
 DEFAULT_TIMBUS_DB_PATH = "data/metadata/timbus_hanoi.sqlite"
 TIMBUS_ETA_POLL_SEC = 5
 DEFAULT_ETA_POLL_SEC = 15
-CENTRAL_VEHICLE_RESCAN_SEC = 120.0
-TIMBUS_DETOUR_TRACK_MAX_M = 150.0
 TIMBUS_QUERY_TIMEOUT_SEC = 2.5
 TIMBUS_HOLD_FRESH_SEC = 20.0
 TIMBUS_LIVE_CACHE_TTL_SEC = 4.0
-TIMBUS_FLEET_MAX_WORKERS = 6
 
 # Bộ ước lượng vận tốc vĩ mô (Delta s / Delta t với Delta t > 120s)
 MACRO_SPEED_MIN_DT_SEC = 120.0
@@ -374,8 +247,7 @@ MACRO_SPEED_HISTORY_RETENTION_SEC = 360.0
 MACRO_SPEED_MIN_SAMPLE_DT_SEC = 4.0
 MACRO_SPEED_EMA_ALPHA = 0.35
 
-# Vận tốc bò vật lý tối thiểu & trần độ đệm an toàn
-MIN_PHYSICAL_CRAWL_SPEED_MPS = 0.556
+# Trần độ đệm an toàn
 MAX_SAFE_BUFFER_CEILING_SEC = 180.0
 
 # Hệ số độ đệm bất đối xứng LINEX (SPEC-15 §6.2)
@@ -384,26 +256,40 @@ BUFFER_BETA_TELEMETRY = 0.5
 TELEMETRY_HEARTBEAT_SEC = 15.0
 BUFFER_GAMMA_HORIZON = 0.04
 
-# Vận tốc ego hiệu dụng & tỷ lệ ùn tắc (SPEC-15/SPEC-16)
-EGO_SPEED_WEIGHT_OBS = 0.75
-CONGESTION_PROP_MAX = 2.5
-CONGESTION_PROP_EXP = 0.5
-
-# Online feature extractor (SPEC-16 §2.6, đồng bộ với causal_eta.py)
-RECENT_PROBE_WINDOW_SEC = 1800.0
-FLEET_ACTIVE_WINDOW_SEC = 300.0
-MIN_EGO_SAMPLE_ADVANCE_M = 150.0
-
-# Trộn vật lý họ (f)
-PHYS_W_PROBE = 0.35
-PHYS_W_EGO = 0.20
-PHYS_DECAY_M = 2500.0
-PHYS_INC_DELAY_FACTOR = 0.25
-PHYS_INC_DELAY_CAP = 180.0
-
 # Cache RAM live telemetry (s) — SPEC-16 §5.1
 LIVE_CACHE_TTL_SEC = 8.0
 
-# Thông điệp gợi ý giãn cách khi tuyến vắng xe (thuần hiển thị)
-NEXT_BUS_HEADWAY_HINT_TEXT = "~10-15 phút"
+# Causal ETA feature extraction & label replay (mirrored in core_cpp/bus_native_common.hpp)
+INCIDENT_SENTINEL_DIST_M = 25000.0
+MAX_POSITION_AGE = 90.0
+MAX_FLEET_SKEW = 45.0
+MAX_GAP = 120.0
+MIN_SPEED_WINDOW = 30.0
+WINDOW_TOLERANCE = 30.0
+MAX_LABEL_BRACKET_SEC = 90.0
+MAX_LABEL_BRACKET_M = 600.0
+
+# Serving proximity-cap & dwell/passed-station state machine thresholds
+PROXIMITY_CAP_FULL_M = 80.0
+PROXIMITY_CAP_FADE_M = 120.0
+PROXIMITY_CAP_SPEED_MPS = 2.5
+PROXIMITY_CAP_MARGIN_SEC = 15.0
+PASSED_STATION_TTL_SEC = 180.0
+PASSED_NEW_TRIP_RESET_M = 150.0
+DWELL_TRIM_MIN_SEC = 30.0
+DWELL_MOVE_OUT_M = 25.0
+
+# Speed Layer poller & view retention defaults
+SPEED_POLL_INTERVAL_SEC = 45.0
+STALE_TRIGGER_AGE_SEC = 60.0
+PARKED_COOLDOWN_SEC = 180.0
+GAP_COOLDOWN_SEC = 45.0
+CIRCUIT_BREAKER_SEC = 90.0
+CIRCUIT_ERROR_THRESHOLD = 3
+TIMBUS_GAP_WORKERS = 2
+TIMBUS_STAGGER_DELAY_SEC = 0.15
+TERMINAL_NEAR_M = 300.0
+OFF_HOURS_SLEEP_SEC = 30.0
+DEFAULT_SPEED_VIEW_TTL_SEC = 3600.0
+DEFAULT_HEALTH_STALE_SEC = 120.0
 

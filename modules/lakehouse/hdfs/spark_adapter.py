@@ -5,7 +5,7 @@ from pathlib import Path
 
 from config.system_config import CONFIG_FILE
 from modules.lakehouse.pipeline.spec import PipelineSpec, resolve_routes, FORECAST_SECONDS
-from config.system_config import BASELINE_FIT_END_DATE, CANONICAL_START_DATE
+from config.system_config import BASELINE_FIT_END_DATE, CANONICAL_START_DATE, HDFS_BASE_PREFIX
 
 
 def cli_spec(args, stages):
@@ -29,7 +29,7 @@ class SparkAdapter:
         snapshot = self.args.snapshot
         if len(snapshot) != 64 or any(c not in "0123456789abcdef" for c in snapshot):
             raise ValueError("invalid snapshot ID")
-        root = "/bus-eta/v1"
+        root = HDFS_BASE_PREFIX
         if product == "silver":
             path = f"{root}/_published/history_snapshots/{snapshot}.json"
         else:

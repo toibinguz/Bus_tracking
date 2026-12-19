@@ -6,20 +6,23 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 
 
+from config.system_config import HDFS_BASE_PREFIX, HDFS_DEFAULT_NAMENODE, WEBHDFS_DEFAULT_URL
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
         return None
 
 
 class PrivateWebHdfs:
-    def __init__(self, base_url: str = "http://namenode:9870", user_name: str = "root"):
-        self.base_url = base_url.rstrip("/")
+    def __init__(self, base_url: str | None = None, user_name: str = "root"):
+        self.base_url = (WEBHDFS_DEFAULT_URL if base_url is None else base_url).rstrip("/")
         self.user_name = user_name
 
     def url(self, path: str, operation: str) -> str:
-        if path.startswith("hdfs://namenode:8020"):
-            path = path[len("hdfs://namenode:8020"):]
-        if not path.startswith("/bus-eta/v1/"):
+        if path.startswith(HDFS_DEFAULT_NAMENODE):
+            path = path[len(HDFS_DEFAULT_NAMENODE):]
+        if not path.startswith(HDFS_BASE_PREFIX + "/"):
             raise ValueError("unexpected artifact namespace")
         return (
             f"{self.base_url}/webhdfs/v1/{quote(path.lstrip('/'))}"
@@ -56,7 +59,7 @@ class PrivateWebHdfs:
             raise RuntimeError("expected DataNode redirect")
         with build_opener().open(Request(location, data=content, method="PUT"), timeout=20):
             pass
-        destination = path[len("hdfs://namenode:8020"):] if path.startswith("hdfs://namenode:8020") else path
+        destination = path[len(HDFS_DEFAULT_NAMENODE):] if path.startswith(HDFS_DEFAULT_NAMENODE) else path
         with build_opener().open(
             Request(self.url(temporary, "RENAME&destination=" + quote(destination, safe="")), data=b"", method="PUT"),
             timeout=20,

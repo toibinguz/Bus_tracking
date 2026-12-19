@@ -12,7 +12,9 @@ from modules.lakehouse.hdfs.hf_bronze import encoded, digest
 from modules.lakehouse.hdfs.history_execution import read_batches
 from modules.lakehouse.pipeline.silver import merge_bus, project_vehicles, event_pair, ordered_event
 
-HDFS = 'hdfs://namenode:8020/bus-eta/v1'
+from config.system_config import BASELINE_FIT_END_DATE, HDFS_DEFAULT_ROOT
+
+HDFS = HDFS_DEFAULT_ROOT
 PUBLICATIONS = HDFS + '/_published/history_snapshots'
 
 
@@ -20,7 +22,6 @@ from modules.lakehouse.pipeline.spec import (
     FORECAST_SECONDS, MAX_SESSION_EVENTS, logic_version, run_pipeline, stage_manifest,
 )
 from modules.lakehouse.hdfs.spark_adapter import SparkAdapter, cli_spec
-from config.system_config import BASELINE_FIT_END_DATE
 
 
 def main():

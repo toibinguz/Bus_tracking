@@ -46,7 +46,7 @@ def main():
 
     os.makedirs(BUS_OUTPUT_DIR, exist_ok=True)
     os.makedirs(INCIDENT_OUTPUT_DIR, exist_ok=True)
-    os.makedirs("data/metadata", exist_ok=True)
+    os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
 
     if not os.path.exists(CONFIG_FILE):
         print(f"[ERROR] Chưa tìm thấy file cấu hình: {CONFIG_FILE}", flush=True)

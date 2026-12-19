@@ -11,11 +11,18 @@ from datetime import datetime
 from config.system_config import (
     BASELINE_MAX_HOUR_SLOT,
     BASELINE_MIN_HOUR_SLOT,
+    INCIDENT_SENTINEL_DIST_M,
+    MAX_FLEET_SKEW,
+    MAX_GAP,
     MAX_GPS_BACKWARD_JITTER_M,
+    MAX_POSITION_AGE,
+    MIN_SPEED_WINDOW,
     STALE_DELTA_T_MAX_SEC,
     TERMINAL_RESET_ZONE_M,
+    TERMINAL_STATIONARY_TOL_M,
     TOMTOM_DEFAULT_TTL_SEC,
     TZ_HANOI,
+    WINDOW_TOLERANCE,
 )
 from modules.ingestion.projection.route_matcher import (
     RouteHMM,
@@ -40,13 +47,7 @@ FEATURES = (
     'inc_ahead_jam_length_m', 'inc_info_age_sec',
 )
 CATEGORICAL = ('route_id_idx', 'direction_id', 'day_type', 'hour_slot')
-INCIDENT_SENTINEL_DIST_M = 25000.0
-MAX_POSITION_AGE = 90.0
-MAX_FLEET_SKEW = 45.0
-MAX_GAP = 120.0
-MIN_SPEED_WINDOW = 30.0
-WINDOW_TOLERANCE = 30.0
-STATIONARY_TOLERANCE_M = 15.0
+STATIONARY_TOLERANCE_M = TERMINAL_STATIONARY_TOL_M
 
 
 @dataclass(frozen=True)

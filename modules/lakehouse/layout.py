@@ -8,6 +8,8 @@ import re
 import shutil
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
+from config.system_config import HDFS_BASE_PREFIX
+
 ROOT = Path(__file__).resolve().parents[2]
 BUS_DATA_ROOT_ENV = "BUS_DATA_ROOT"
 
@@ -86,7 +88,7 @@ class DataLayout:
 
 
 def is_remote_uri(value: str) -> bool:
-    return value.startswith("hdfs://") or value.startswith("/bus-eta/")
+    return value.startswith("hdfs://") or value.startswith(HDFS_BASE_PREFIX + "/")
 
 
 def to_relpath(path: Path | str, base: Path | str) -> str:

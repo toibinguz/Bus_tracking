@@ -5,7 +5,6 @@ Unified exports for the Canonical 3-Tier Architecture.
 
 from .crawler.device_pool import (
     get_busmap_device_id,
-    get_current_progressive_pool_size,
     MAX_POOL_SIZE
 )
 
@@ -70,7 +69,7 @@ except ImportError:
 
 __all__ = [
     # Step 1.1: Telemetry & Ingestion
-    "get_busmap_device_id", "get_current_progressive_pool_size", "MAX_POOL_SIZE",
+    "get_busmap_device_id", "MAX_POOL_SIZE",
     "fetch_single_bus_raw", "get_busmap_ip",
     "load_cluster_config", "save_cluster_config", "search_vehicles_by_query",
     "fetch_tomtom_incidents", "execute_tomtom_incident_poll",

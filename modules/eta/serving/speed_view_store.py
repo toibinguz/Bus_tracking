@@ -11,14 +11,12 @@ import time
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 from uuid import uuid4
 
-from config.system_config import DEFAULT_DB_PATH
+from config.system_config import DEFAULT_DB_PATH, DEFAULT_HEALTH_STALE_SEC, DEFAULT_SPEED_VIEW_TTL_SEC
 from modules.eta.serving.live_feed import parse_strict_incident_epoch
 from modules.eta.serving.speed_poller import is_operating_hours
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_SPEED_VIEW_TTL_SEC = 3600.0
-DEFAULT_HEALTH_STALE_SEC = 120.0
 #: Budget tổng cho bootstrap Serving khi backend phân trang (gồm connect/refresh/drain).
 SPEED_BOOTSTRAP_BUDGET_SEC = 30.0
 

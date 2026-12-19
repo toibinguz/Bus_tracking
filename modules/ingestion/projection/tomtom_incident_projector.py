@@ -557,8 +557,9 @@ def _read_raw_incidents_from_hdfs(snapshot_id: str, compose_file: Path):
 
     if len(snapshot_id) != 64 or any(c not in "0123456789abcdef" for c in snapshot_id):
         raise ValueError("invalid snapshot ID")
+    from config.system_config import HDFS_BASE_PREFIX
     hdfs = DockerHdfs(compose_file)
-    pub = json.loads(hdfs.read(f"/bus-eta/v1/_published/history_snapshots/{snapshot_id}.json"))
+    pub = json.loads(hdfs.read(f"{HDFS_BASE_PREFIX}/_published/history_snapshots/{snapshot_id}.json"))
     if not pub.get("incident_observations"):
         return []
     inc_path = pub["snapshot_path"].rstrip("/") + "/incident_observations"

@@ -234,8 +234,9 @@ def _pull_silver_snapshot_from_hdfs(
     if len(snapshot_id) != 64 or any(c not in '0123456789abcdef' for c in snapshot_id):
         raise ValueError('invalid snapshot ID')
 
+    from config.system_config import HDFS_BASE_PREFIX
     hdfs = DockerHdfs(compose_file)
-    pub_raw = hdfs.read(f'/bus-eta/v1/_published/history_snapshots/{snapshot_id}.json')
+    pub_raw = hdfs.read(f'{HDFS_BASE_PREFIX}/_published/history_snapshots/{snapshot_id}.json')
     pub = json.loads(pub_raw)
     if pub.get('snapshot_id') != snapshot_id:
         raise ValueError('snapshot ID mismatch in HDFS publication manifest')
@@ -261,7 +262,7 @@ def _pull_silver_snapshot_from_hdfs(
         target.write_bytes(hdfs.read(part_posix))
 
     local_inc: Path | None = None
-    hdfs_fact_inc = f'/bus-eta/v1/silver/fact_route_tomtom_incidents/snapshot={snapshot_id}'
+    hdfs_fact_inc = f'{HDFS_BASE_PREFIX}/silver/fact_route_tomtom_incidents/snapshot={snapshot_id}'
     if hdfs.exists(hdfs_fact_inc):
         inc_listing = hdfs.call('-ls', '-R', hdfs_fact_inc).decode('utf-8', errors='replace')
         inc_parts = sorted(

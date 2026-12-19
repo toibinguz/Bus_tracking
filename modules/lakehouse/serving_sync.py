@@ -16,7 +16,7 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from config.system_config import BASELINE_FIT_END_DATE, DEFAULT_DB_PATH
+from config.system_config import BASELINE_FIT_END_DATE, DEFAULT_DB_PATH, HDFS_BASE_PREFIX
 from modules.ingestion.gtfs import ingest_busmap_canonical as gtfs
 from modules.lakehouse.hdfs.hf_bronze import DockerHdfs
 from modules.lakehouse.layout import resolve_manifest
@@ -33,7 +33,7 @@ SERVING_TABLES = STATIC_GTFS_TABLES + (
     "agg_segment_travel_times",
     "eta_baseline_manifest",
 )
-HDFS_GOLD_ROOT = "/bus-eta/v1/gold/agg_segment_travel_times"
+HDFS_GOLD_ROOT = f"{HDFS_BASE_PREFIX}/gold/agg_segment_travel_times"
 
 AGG_BASELINE_DDL = """
 CREATE TABLE agg_segment_travel_times (

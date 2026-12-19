@@ -33,7 +33,6 @@ if not DATA_DIR.exists():
 ROUTES_GEOJSON = DATA_DIR / "hanoi_bus_routes.geojson"
 STATIONS_GEOJSON = DATA_DIR / "hanoi_bus_stations.geojson"
 ROUTEINFO_JSON = DATA_DIR / "hn.routeinfo.json"
-ROUTES_JSON = DATA_DIR / "hn.routes.json"
 
 
 def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:

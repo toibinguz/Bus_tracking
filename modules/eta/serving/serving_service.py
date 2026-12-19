@@ -22,6 +22,8 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from config.system_config import (
     CONGESTION_SPEED_THRESHOLD_KMPH,
     DEFAULT_ETA_POLL_SEC,
+    DWELL_MOVE_OUT_M,
+    DWELL_TRIM_MIN_SEC,
     FREEFLOW_SPEED_THRESHOLD_KMPH,
     GPS_DRIFT_MAX_SPEED_KMPH,
     MACRO_SPEED_EMA_ALPHA,
@@ -30,6 +32,12 @@ from config.system_config import (
     MACRO_SPEED_MIN_DT_SEC,
     MACRO_SPEED_MIN_SAMPLE_DT_SEC,
     MAX_CORRIDOR_CROSS_TRACK_M,
+    PASSED_NEW_TRIP_RESET_M,
+    PASSED_STATION_TTL_SEC,
+    PROXIMITY_CAP_FADE_M,
+    PROXIMITY_CAP_FULL_M,
+    PROXIMITY_CAP_MARGIN_SEC,
+    PROXIMITY_CAP_SPEED_MPS,
     TERMINAL_STATIONARY_TOL_M,
     TIMBUS_ETA_POLL_SEC,
     TIMBUS_HOLD_FRESH_SEC,
@@ -77,11 +85,6 @@ from modules.eta.serving.projection_tracker import RouteProjectionTracker
 
 logger = logging.getLogger(__name__)
 
-PROXIMITY_CAP_FULL_M = 80.0
-PROXIMITY_CAP_FADE_M = 120.0
-PROXIMITY_CAP_SPEED_MPS = 2.5
-PROXIMITY_CAP_MARGIN_SEC = 15.0
-
 
 def compute_proximity_capped_etas(
     distances_and_etas: List[Tuple[float, float]],
@@ -115,11 +118,6 @@ def compute_proximity_capped_etas(
         effective[behind_idx] = capped
         overrides[behind_idx] = capped
     return overrides
-
-PASSED_STATION_TTL_SEC = 180.0
-PASSED_NEW_TRIP_RESET_M = 150.0
-_DWELL_TRIM_MIN_SEC = 30.0
-_DWELL_MOVE_OUT_M = 25.0
 
 
 class MacroSpeedTracker:
@@ -180,7 +178,7 @@ class MacroSpeedTracker:
             return
         dwell_end = first_moved - 1
         dwell_dt = hist[dwell_end][0] - hist[0][0]
-        if dwell_dt >= _DWELL_TRIM_MIN_SEC and (s_bus - hist[dwell_end][1]) >= _DWELL_MOVE_OUT_M:
+        if dwell_dt >= DWELL_TRIM_MIN_SEC and (s_bus - hist[dwell_end][1]) >= DWELL_MOVE_OUT_M:
             del hist[:dwell_end]
             self._ema.pop(key, None)
             self._last_win_dt.pop(key, None)

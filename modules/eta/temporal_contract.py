@@ -1,12 +1,11 @@
 """Date boundaries shared by baseline fitting, label extraction and ML validation."""
-from datetime import date, timedelta
+from datetime import date
 import hashlib
 from itertools import groupby
 from pathlib import Path
 import json
 
 MODEL_VALIDATION_START_DATE = '2026-10-24'
-MODEL_BASELINE_FIT_END_DATE = (date.fromisoformat(MODEL_VALIDATION_START_DATE)-timedelta(days=1)).isoformat()
 
 
 def split_at_dates(pings, cutoffs):
