@@ -158,7 +158,7 @@ def test_ac4_3_valid_pointer_auto_adaptation_and_health_metadata(tmp_path, monke
     client = TestClient(web_app.app)
     health_ml = client.get("/api/health").json()
     assert health_ml["status"] == "healthy"
-    assert health_ml["model_status"] == "candidate_unverified"
+    assert health_ml["model_status"] == "verified"
     assert health_ml["model_available"] is True
     assert health_ml["release_id"] == "rel-ml"
     assert health_ml["batch_snapshot_id"] == res["silver"]["snapshot_id"]

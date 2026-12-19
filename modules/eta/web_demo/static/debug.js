@@ -543,6 +543,9 @@
     const srv = h.serving || {};
     const model = srv.model || {};
     const degraded = !h.healthy || !h.model_available;
+    const relId = h.release_id ? String(h.release_id) : '';
+    const relShort = relId ? (relId.length > 12 ? `${relId.slice(0, 12)}…` : relId) : '--';
+    const releaseLabel = h.release_mode ? `${relShort} (${h.release_mode})` : relShort;
     healthBadge.classList.toggle('is-degraded', degraded);
     healthText.textContent = `${String(h.status || '').toUpperCase()} | Model ${h.model_available ? 'OK' : 'OFF'}`;
     systemGrid.innerHTML = `
@@ -550,9 +553,12 @@
         <h3>Dịch vụ Serving</h3>
         <div class="kv-grid">
           <span class="kv-k">Trạng thái</span><span class="kv-v">${C.escapeHtml(h.status || 'unknown')}</span>
+          <span class="kv-k">Release</span><span class="kv-v" title="${C.escapeHtml(relId)}">${C.escapeHtml(releaseLabel)}</span>
           <span class="kv-k">Model khả dụng</span><span class="kv-v">${h.model_available ? 'TRUE' : 'FALSE'}</span>
-          <span class="kv-k">Schema / Trees</span><span class="kv-v">${C.escapeHtml(model.schema || '--')} (${model.best_iteration ?? '--'})</span>
+          <span class="kv-k">Model / Parity</span><span class="kv-v">${C.escapeHtml(h.model_status || '--')} / ${C.escapeHtml(h.baseline_parity || '--')}</span>
+          <span class="kv-k">Schema / Best iter</span><span class="kv-v">${C.escapeHtml(model.schema || '--')} (${model.best_iteration ?? '--'})</span>
           <span class="kv-k">Baseline routes</span><span class="kv-v">${(srv.baseline_routes || []).length}</span>
+          <span class="kv-k">Fit end date</span><span class="kv-v">${C.escapeHtml(h.batch_fit_end_date || '--')}</span>
           <span class="kv-k">Trace / Raw Capture</span><span class="kv-v">${h.capture?.backend_trace ? 'ON' : 'OFF'} / ${h.capture?.upstream_raw ? 'ON' : 'OFF'}</span>
         </div>
       </div>`;

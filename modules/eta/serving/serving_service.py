@@ -318,7 +318,7 @@ class BusMapServingService:
             if not self._runtime.available:
                 model_status = "unavailable"
             elif not self._runtime.validate_route_mapping(self._da.route_idx_by_code):
-                logger.error("Tắt causal_eta_v3 do route_id_idx SQLite lệch với manifest.json")
+                logger.error("Tắt model ML do route_id_idx SQLite lệch với manifest.json")
                 model_status = "unavailable"
             else:
                 baseline_parity = self._runtime.validate_baseline_compatibility(self._da.baseline_manifest)
@@ -326,8 +326,10 @@ class BusMapServingService:
                     model_status = "disabled_baseline_mismatch"
                 elif baseline_parity == "missing_provenance":
                     model_status = "disabled_missing_provenance"
+                elif baseline_parity == "verified":
+                    model_status = "verified"
                 else:
-                    model_status = "candidate_unverified"
+                    model_status = "unavailable"
         else:
             self._runtime = SimpleNamespace(available=False, identity=None)
             model_status = "unavailable"

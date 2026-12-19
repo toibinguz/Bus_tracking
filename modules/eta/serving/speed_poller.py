@@ -252,7 +252,7 @@ class SpeedLayerPoller:
 
                 t0 = time.monotonic()
                 try:
-                    result = self.run_once(now_epoch=now_epoch)
+                    result = self.run_once()
                 except Exception as exc:
                     logger.exception("SpeedLayerPoller cycle failed: %s", exc)
                     with self._state_lock:

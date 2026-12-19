@@ -788,3 +788,54 @@ def test_dod7_real_two_process_worker_smoke_and_clean_stop(tmp_path):
             if p.poll() is None:
                 p.kill()
                 p.wait(timeout=5)
+
+
+def test_poller_loop_records_end_of_cycle_heartbeat_epoch(tmp_path):
+    """_run_loop must stamp cycle completion and heartbeat_epoch at end_ts, not cycle start."""
+    from types import SimpleNamespace
+
+    view_db = tmp_path / "speed_view.db"
+    store = SpeedViewStore(view_db, read_only=False)
+    try:
+        noon_ts = datetime(2026, 10, 20, 12, 0, 0, tzinfo=TZ_HANOI).timestamp()
+        clock = [noon_ts]
+
+        def now_fn():
+            return clock[0]
+
+        def route_fetcher(route_id, direction):
+            # Simulate a 30s poll cycle elapsed before cycle completes
+            clock[0] = noon_ts + 30.0
+            return SimpleNamespace(upstream_status="ok", vehicles=[])
+
+        svc = SimpleNamespace(
+            get_poller_route_ids=lambda: [32],
+            ingest_speed_layer_vehicles=lambda *a, **kw: [],
+            get_timbus_anchors=lambda *a, **kw: (False, []),
+            get_recent_timbus_plates=lambda *a, **kw: set(),
+            sweep_stale_state=lambda *a, **kw: None,
+        )
+        poller = SpeedLayerPoller(
+            svc,
+            poll_interval_sec=45.0,
+            route_fetcher=route_fetcher,
+            now_fn=now_fn,
+            view_store=store,
+        )
+        # Stop after first cycle sleeps
+        orig_wait = poller._stop_event.wait
+
+        def stop_on_sleep(timeout=None):
+            poller._stop_event.set()
+            return True
+
+        poller._stop_event.wait = stop_on_sleep
+        poller._run_loop()
+        poller._stop_event.wait = orig_wait
+
+        saved = store.load_health(clock[0])
+        assert saved["cycle_count"] == 1
+        assert saved["last_cycle_epoch"] == noon_ts + 30.0
+        assert saved["heartbeat_epoch"] == noon_ts + 30.0
+    finally:
+        store.close()
