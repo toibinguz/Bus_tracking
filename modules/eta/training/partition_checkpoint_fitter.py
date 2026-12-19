@@ -178,8 +178,8 @@ def run(
             raise ValueError('validation contains routes absent from training')
         encode(validation, domains)
         counts = {'train': len(train), 'validation': len(validation)}
-        print(f'global training rows {counts}', flush=True)
-        model = build_xgb_regressor(rounds, max_depth=max_depth)
+        print(f'global training rows {counts} (device={device})', flush=True)
+        model = build_xgb_regressor(rounds, max_depth=max_depth, device=device)
         model.fit(train.loc[:, FEATURES], train.eta_seconds - train[BASE], sample_weight=weights(train),
                   eval_set=[(validation.loc[:, FEATURES], validation.eta_seconds - validation[BASE])],
                   sample_weight_eval_set=[weights(validation)], verbose=25)

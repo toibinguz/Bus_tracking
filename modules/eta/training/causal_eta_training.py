@@ -35,6 +35,7 @@ def build_xgb_regressor(
     rounds: int,
     early_stopping_rounds: int | None = 30,
     max_depth: int = 4,
+    device: str = 'cpu',
 ) -> xgb.XGBRegressor:
     """XGBRegressor với early stopping và ràng buộc đơn điệu (-1 tốc độ, +1 delay sự cố)."""
     constraints = tuple(
@@ -49,6 +50,7 @@ def build_xgb_regressor(
         max_depth=max_depth,
         learning_rate=0.05,
         tree_method='hist',
+        device=device,
         enable_categorical=True,
         monotone_constraints=constraints,
         random_state=42,
