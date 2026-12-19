@@ -202,7 +202,7 @@ class LocalAdapter:
             inc_db.execute("PRAGMA synchronous=OFF")
             inc_db.execute("PRAGMA temp_store=MEMORY")
             inc_db.execute("PRAGMA cache_size=-32768")
-            inc_db.execute("CREATE TABLE incidents(id TEXT, raw TEXT, batch TEXT, PRIMARY KEY(raw,batch)) WITHOUT ROWID")
+            inc_db.execute("CREATE TABLE incidents(id TEXT, obs_id TEXT, raw TEXT, batch TEXT, PRIMARY KEY(obs_id, batch))")
 
             raw_paths = [p for p in sorted(self.raw.glob("*/*/*.jsonl")) if p.parent.name in ("bus", "incidents", "traffic")]
             with (
@@ -248,9 +248,9 @@ class LocalAdapter:
                                     if len(buf) >= 8192:
                                         flush_route_buf(rid, tmp_dir, route_stack)
                                 else:
-                                    inc_batch.append((str(orjson.loads(row["raw_json"])["incident_id"]), row["raw_json"], bid))
+                                    inc_batch.append((str(orjson.loads(row["raw_json"])["incident_id"]), row["observation_id"], row["raw_json"], bid))
                             if inc_batch:
-                                inc_db.executemany("INSERT OR IGNORE INTO incidents VALUES(?,?,?)", inc_batch)
+                                inc_db.executemany("INSERT OR IGNORE INTO incidents VALUES(?,?,?,?)", inc_batch)
                     for rid in list(bus_bufs):
                         flush_route_buf(rid, tmp_dir, route_stack)
                     route_handles.clear()
@@ -362,9 +362,9 @@ class LocalAdapter:
             obs_dir = build / "incident_observations"
             obs_dir.mkdir()
             with pq.ParquetWriter(obs_dir / "part.parquet", obs_schema) as writer:
-                ordered = inc_db.execute("SELECT raw,batch FROM incidents ORDER BY id,raw,batch")
-                observations = (dict(raw_json=raw, observation_id=digest(raw.encode()), batch_ids=[b for _, b in group])
-                                for raw, group in groupby(ordered, key=lambda r: r[0]))
+                ordered = inc_db.execute("SELECT obs_id, raw, batch FROM incidents ORDER BY id, raw, batch")
+                observations = (dict(raw_json=raw, observation_id=obs_id, batch_ids=[b for _, _, b in group])
+                                for (obs_id, raw), group in groupby(ordered, key=lambda r: (r[0], r[1])))
                 for rows in chunks(observations):
                     writer.write_table(pa.Table.from_pylist(rows, schema=obs_schema))
                     counts["observations"] += len(rows)
