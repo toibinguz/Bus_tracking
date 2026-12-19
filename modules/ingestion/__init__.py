@@ -34,12 +34,6 @@ from .crawler.hf_lake_sync import (
     upload_batches_to_hf_native
 )
 
-from .crawler.local_partition_writer import (
-    append_jsonl_records,
-    save_bus_telemetry_batch,
-    save_incidents_batch
-)
-
 from .sanitizer.kinematic_engine import (
     haversine_distance
 )
@@ -76,8 +70,7 @@ __all__ = [
     "load_tomtom_quota_state", "save_tomtom_quota_state", "render_tomtom_cli_bar",
     "TOMTOM_CIRCUIT_OPEN",
     "get_hf_today_batch_count", "fetch_hf_tomtom_quota_state",
-    "upload_batches_to_hf_native", "append_jsonl_records",
-    "save_bus_telemetry_batch", "save_incidents_batch",
+    "upload_batches_to_hf_native",
 
     # Step 1.3: Kinematic Sanitizer & Trip Segmentation
     "haversine_distance", "sanitize_and_validate_telemetry", "segment_trajectory_into_trips",

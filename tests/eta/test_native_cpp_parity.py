@@ -24,22 +24,154 @@ from modules.eta.baseline.baseline_core import (
     build_route_baseline_rows,
     extract_fit_segment_samples,
 )
+from collections import defaultdict
+from itertools import groupby
+from config.system_config import MAX_POSITION_AGE
 from modules.eta.features.causal_eta import (
     FEATURES,
     CausalFeatures,
     Observation,
+    RouteIncidentInterval,
 )
 from modules.eta.training.causal_eta_training import (
     TrainingReplay,
     baseline_cutoff_epoch,
 )
-from modules.eta.training.silver_replay_trainer import (
-    load_incident_timeline,
-    replay_silver,
-    select_partitions,
-    silver_rows,
-)
 from modules.eta.serving.data_access import DataAccess
+
+
+def _select_partitions(silver_dir: Path, start_day: date, end_day: date, routes: list[str]):
+    out = {}
+    for rc in routes:
+        rdir = silver_dir / f"route_code={rc}"
+        if not rdir.is_dir():
+            continue
+        for dt_dir in sorted(rdir.glob("dt=*")):
+            day_str = dt_dir.name.split("=", 1)[1]
+            d = date.fromisoformat(day_str)
+            if start_day <= d <= end_day:
+                out.setdefault(day_str, []).extend(sorted(dt_dir.glob("*.parquet")))
+    return out
+
+
+def _silver_rows(paths):
+    import pyarrow.parquet as pq
+    for path in paths:
+        schema = pq.ParquetFile(path).schema_arrow.names
+        time_column = "device_epoch_s" if "device_epoch_s" in schema else "device_epoch"
+        has_s_bus = "s_bus_m" in schema
+        columns = ["route_id", "direction", "vehicle_id", "plate", time_column, "lat", "lon"]
+        if has_s_bus:
+            columns.append("s_bus_m")
+        tbl = pq.ParquetFile(path).read(columns=columns)
+        rids = tbl["route_id"].to_pylist()
+        dirs = tbl["direction"].to_pylist()
+        vids = tbl["vehicle_id"].to_pylist()
+        plates = tbl["plate"].to_pylist()
+        stamps = tbl[time_column].to_pylist()
+        lats = tbl["lat"].to_pylist()
+        lons = tbl["lon"].to_pylist()
+        s_vals = tbl["s_bus_m"].to_pylist() if has_s_bus else [None] * len(rids)
+        for rid, d_str, vid, pl, stamp, lat, lon, s_bus in zip(
+            rids, dirs, vids, plates, stamps, lats, lons, s_vals
+        ):
+            if d_str not in ("go", "re"):
+                continue
+            if rid is None or vid is None or stamp is None or lat is None or lon is None:
+                continue
+            plate = "".join(c for c in (pl or "").upper() if c.isalnum())
+            yield Observation(
+                int(rid),
+                int(d_str == "re"),
+                plate or f"id:{vid}",
+                "busmap",
+                stamp,
+                stamp,
+                lat,
+                lon,
+                "",
+                s_bus_m=float(s_bus) if s_bus is not None else None,
+            )
+
+
+def _load_incident_timeline(incidents_root: Path | None, data: DataAccess, route_codes=None):
+    import pyarrow.parquet as pq
+    timeline = defaultdict(list)
+    if not incidents_root or not incidents_root.is_dir():
+        return timeline
+    allowed = set(route_codes) if route_codes else None
+    for route_dir in sorted(incidents_root.glob("route_code=*")):
+        route_code = route_dir.name.removeprefix("route_code=")
+        if allowed is not None and route_code not in allowed:
+            continue
+        route_id = data.resolve_route_id(route_code)
+        if route_id is None:
+            continue
+        for parquet_path in sorted(route_dir.glob("*.parquet")):
+            table = pq.ParquetFile(parquet_path).read(
+                columns=["direction", "t_start_epoch", "t_end_epoch", "s_min_m", "s_max_m", "delay_seconds"]
+            )
+            for row in table.to_pylist():
+                direction_str = row.get("direction")
+                if direction_str not in ("go", "re"):
+                    continue
+                delay = float(row.get("delay_seconds") or 0.0)
+                if delay <= 0.0:
+                    continue
+                timeline[(int(route_id), int(direction_str == "re"))].append(
+                    RouteIncidentInterval(
+                        s_min_m=float(row["s_min_m"]),
+                        s_max_m=float(row["s_max_m"]),
+                        delay_seconds=delay,
+                        crawled_epoch=float(row["t_start_epoch"]),
+                        expires_epoch=float(row["t_end_epoch"]),
+                    )
+                )
+    for key in timeline:
+        timeline[key].sort(key=lambda iv: iv.crawled_epoch)
+    return timeline
+
+
+def _replay_silver(replay, partitions, baseline_end, cadence, incident_timeline=None):
+    members = defaultdict(dict)
+    next_forecast = {}
+    inc_ptrs = defaultdict(int)
+    active_incidents = defaultdict(list)
+    last_time = -float("inf")
+
+    def group_key(row):
+        return row.epoch, row.route_id, row.direction
+
+    for day in sorted(partitions):
+        rows = sorted(_silver_rows(partitions[day]), key=lambda o: (*group_key(o), o.vehicle, o.lat, o.lng))
+        for (now, route, direction), observations in groupby(rows, key=group_key):
+            if now < baseline_end or now < last_time:
+                raise ValueError("Silver partition timestamps overlap baseline fitting or arrive out of order")
+            last_time = now
+            key = (route, direction)
+            batch = list(observations)
+            active = {plate: t for plate, t in members[key].items() if now - t <= MAX_POSITION_AGE}
+            active.update((row.vehicle, now) for row in batch)
+            members[key] = active
+            replay.snapshot(route, direction, now, batch, active, fleet_valid=True)
+            if now < next_forecast.get(key, 0):
+                continue
+            next_forecast[key] = now + cadence
+            if incident_timeline is not None:
+                route_inc = incident_timeline.get(key, ())
+                ptr = inc_ptrs[key]
+                cur_active = active_incidents[key]
+                while ptr < len(route_inc) and route_inc[ptr].crawled_epoch <= now:
+                    if route_inc[ptr].expires_epoch >= now:
+                        cur_active.append(route_inc[ptr])
+                    ptr += 1
+                inc_ptrs[key] = ptr
+                if cur_active:
+                    cur_active = [iv for iv in cur_active if iv.expires_epoch >= now]
+                    active_incidents[key] = cur_active
+                replay.engine.observe_incidents(route, direction, cur_active)
+            for vehicle in sorted(active):
+                replay.forecast_all(route, direction, vehicle, now)
 
 
 def test_native_kernel_is_loaded():
@@ -146,14 +278,14 @@ def test_cpp_vs_python_causal_features_parity_on_real_route02():
         pytest.skip("real canonical data/lakehouse + serving_bus_system.db not present")
 
     data = DataAccess(db_path=str(db_path))
-    partitions = select_partitions(silver_dir, date(2026, 11, 12), date(2026, 11, 13), ["02"])
-    inc_timeline = load_incident_timeline(inc_dir, data, route_codes=["02"])
+    partitions = _select_partitions(silver_dir, date(2026, 11, 12), date(2026, 11, 13), ["02"])
+    inc_timeline = _load_incident_timeline(inc_dir, data, route_codes=["02"])
     cutoff = baseline_cutoff_epoch("2026-10-21")
     val_ep = datetime(2026, 11, 13, tzinfo=TZ_HANOI).timestamp()
     test_ep = val_ep
 
     replay = TrainingReplay(CausalFeatures(data))
-    replay_silver(replay, partitions, cutoff, 120.0, inc_timeline)
+    _replay_silver(replay, partitions, cutoff, 120.0, inc_timeline)
     py_rows = list(replay.labeled(val_ep, test_ep))
     assert len(py_rows) > 100
 
@@ -162,7 +294,7 @@ def test_cpp_vs_python_causal_features_parity_on_real_route02():
     obs_all = [
         (float(o.epoch), int(o.direction), o.vehicle, float(o.s_bus_m), o.lat, o.lng)
         for day in sorted(partitions)
-        for o in silver_rows(partitions[day])
+        for o in _silver_rows(partitions[day])
         if o.s_bus_m is not None
     ]
     obs_all.sort(key=lambda x: (x[0], x[1], x[2], x[4], x[5]))

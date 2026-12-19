@@ -182,41 +182,6 @@ def test_tomtom_incident_features_causal_and_legacy_compat():
     assert legacy_runner.predict_one(feats) == pytest.approx(feats['baseline_eta_p50_sec'] + 10.0)
 
 
-def test_silver_replay_trainer_source_validation_and_single_db_default(tmp_path):
-    from config.system_config import DEFAULT_DB_PATH
-    from modules.eta.training import silver_replay_trainer as srt
-    from modules.eta.serving.data_access import DataAccess
-
-    parser = srt.build_parser()
-    parsed = parser.parse_args([
-        '--silver', str(tmp_path / 'silver'),
-        '--from-day', '2026-11-01',
-        '--to-day', '2026-11-10',
-        '--test-start', '2026-11-08',
-    ])
-    assert parsed.db_path == (srt.ROOT / DEFAULT_DB_PATH)
-
-    args_neither = parser.parse_args([
-        '--from-day', '2026-11-01', '--to-day', '2026-11-10', '--test-start', '2026-11-08',
-    ])
-    with pytest.raises(ValueError, match='exactly one of --silver or --hdfs-snapshot'):
-        srt.run(args_neither)
-
-    args_both = parser.parse_args([
-        '--silver', str(tmp_path / 'silver'),
-        '--hdfs-snapshot', 'a' * 64,
-        '--from-day', '2026-11-01', '--to-day', '2026-11-10', '--test-start', '2026-11-08',
-    ])
-    with pytest.raises(ValueError, match='exactly one of --silver or --hdfs-snapshot'):
-        srt.run(args_both)
-
-    import inspect
-    params = list(inspect.signature(DataAccess.__init__).parameters)
-    assert 'baseline_db_path' not in params
-    assert 'db_path' in params
-    assert srt._split_epoch('2026-11-13') == srt._split_epoch('2026-11-13T00:00:00+07:00')
-
-
 def test_features_all_targets_matches_single_target_and_preprojected_s_bus():
     engine_seq = CausalFeatures(StraightRoute())
     engine_batch = CausalFeatures(StraightRoute())

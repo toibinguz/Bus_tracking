@@ -104,7 +104,6 @@ def test_ac6_2_zero_dangling_old_script_references():
         ["scripts/batch.py", "rollback", "--help"],
         ["scripts/batch.py", "hdfs", "--help"],
         ["scripts/batch.py", "hdfs", "export-ref", "--help"],
-        ["scripts/batch.py", "local", "--help"],
         ["scripts/batch.py", "gtfs", "--help"],
         ["scripts/crawl.py", "--help"],
         ["scripts/crawl.py", "cloud", "--help"],
@@ -178,3 +177,10 @@ def test_ac6_3_batch_run_cleanup_rollback_and_hdfs_export_ref_dispatch(tmp_path)
     with patch("modules.lakehouse.hdfs.reference_export.main") as mock_exp:
         assert batch.main(["hdfs", "export-ref", "in.db", "out.json"]) == 0
         mock_exp.assert_called_once_with("in.db", "out.json")
+
+    for removed_cmd in ("local", "train"):
+        res = subprocess.run(
+            [sys.executable, "scripts/batch.py", removed_cmd],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=30,
+        )
+        assert res.returncode != 0, f"Removed subcommand {removed_cmd!r} should fail"

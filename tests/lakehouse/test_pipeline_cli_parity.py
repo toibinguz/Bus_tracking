@@ -13,7 +13,43 @@ import pytest
 from modules.ingestion.gtfs import ingest_busmap_canonical as gtfs
 from modules.lakehouse.hdfs.hf_bronze import descriptor
 from modules.lakehouse.hdfs.reference_export import load_reference
-from modules.lakehouse.pipeline.spec import digest, encoded
+from modules.lakehouse.local_adapter import LocalAdapter
+from modules.lakehouse.pipeline.spec import PipelineSpec, digest, encoded, resolve_routes, run_pipeline
+
+
+def _run_local_parity(raw_dir: Path, workspace: Path, *, dataset: str = "fixture", workers: int = 1) -> dict:
+    from tempfile import TemporaryDirectory
+    from config.system_config import CONFIG_FILE
+
+    root_repo = Path(__file__).resolve().parents[2]
+    lakehouse_dir = workspace / "lakehouse"
+    serving_db = workspace / "serving.db"
+    lakehouse_dir.mkdir(parents=True, exist_ok=True)
+    catalog = json.loads((root_repo / CONFIG_FILE).read_text(encoding="utf-8"))
+    spec = PipelineSpec(
+        stages=("silver", "baseline", "features", "serving"),
+        routes=resolve_routes(None, False, catalog),
+        silver_start="2026-10-21",
+        fit_end_date="2026-10-21",
+        from_day="2026-10-22",
+        to_day="2026-10-22",
+        test_start="2026-10-22",
+        feature_routes=("02",),
+    )
+    with TemporaryDirectory(dir=lakehouse_dir) as tmp:
+        static_db = Path(tmp) / "catalog.sqlite"
+        gtfs.main(static_db)
+        adapter = LocalAdapter(raw_dir, lakehouse_dir, load_reference(static_db), static_db, serving_db, dataset, workers)
+        result = run_pipeline(spec, adapter)
+    return dict(
+        mode="local",
+        lakehouse_dir=str(lakehouse_dir),
+        serving_db_path=str(serving_db),
+        silver=result["silver"],
+        gold_baseline=result["baseline"],
+        causal_features=result["features"],
+        serving_db=result["serving"],
+    )
 
 
 def command(*args, **kwargs):
@@ -65,13 +101,7 @@ def sample(tmp_path_factory):
 @pytest.fixture(scope="module")
 def local(sample):
     root, raw, _ = sample
-    out = command(sys.executable, "scripts/batch.py", "local", "--raw-dir", str(raw),
-                  "--workspace", str(root / "local"), "--export-features", "--dataset", "fixture",
-                  "--silver-start", "2026-10-21", "--fit-end-date", "2026-10-21",
-                  "--train-from-day", "2026-10-22", "--train-to-day", "2026-10-22",
-                  "--test-start", "2026-10-22", "--feature-routes", "02", "--workers", "1").decode("utf-8", errors="replace")
-    out = out.replace("\r\n", "\n")
-    return json.loads(out[out.index('{\n  "mode"'):])
+    return _run_local_parity(raw, root / "local", dataset="fixture", workers=1)
 
 
 def test_local_pipeline(local):
@@ -100,7 +130,6 @@ def parquet_rows(path, partitioned=False):
 
 def test_fallback_and_rebatched_input(sample, local, monkeypatch):
     from core_cpp import native_bridge
-    from modules.lakehouse.local_batch import run_local_batch_pipeline
 
     root, raw, _ = sample
     other = root / "rebatched"
@@ -112,10 +141,7 @@ def test_fallback_and_rebatched_input(sample, local, monkeypatch):
             (folder / f"{i}.jsonl").write_bytes(b"".join(line+b"\n" for line in reversed(lines[i::3])))
     monkeypatch.setattr(native_bridge, "_LIB", None)
     monkeypatch.setattr(native_bridge, "_LOAD_TRIED", True)
-    result = run_local_batch_pipeline(raw_dir=other, workspace=root / "fallback", export_features=True,
-                                     silver_start="2026-10-21", fit_end_date="2026-10-21",
-                                     train_from_day="2026-10-22", train_to_day="2026-10-22",
-                                     test_start="2026-10-22", feature_routes=["02"], dataset="fixture", workers=1)
+    result = _run_local_parity(other, root / "fallback", dataset="fixture", workers=1)
     for key, path, columns in (
         ("silver", "silver_path", ["event_id"]),
         ("gold_baseline", "gold_data_path", ["route_code","direction","from_station_order","to_station_order","day_type","hour_slot"]),

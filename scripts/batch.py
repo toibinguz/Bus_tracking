@@ -165,23 +165,19 @@ def _run_hdfs(rest: Sequence[str]) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     direct_targets = {
-        "local": "modules.lakehouse.local_batch",
         "sync": "modules.lakehouse.serving_sync",
-        "train": "modules.eta.training.silver_replay_trainer",
         "gtfs": "modules.ingestion.gtfs.ingest_busmap_canonical",
     }
-    all_cmds = ("run", "cleanup", "rollback", "local", "hdfs", "sync", "train", "gtfs")
+    all_cmds = ("run", "cleanup", "rollback", "hdfs", "sync", "gtfs")
     if not args or args[0] in ("-h", "--help"):
         print(
-            "usage: batch.py {run,cleanup,rollback,local,hdfs,sync,train,gtfs} [args ...]\n\n"
+            "usage: batch.py {run,cleanup,rollback,hdfs,sync,gtfs} [args ...]\n\n"
             "Batch & ML operations:\n"
             "  run       Continuous end-to-end reprocessing pipeline\n"
             "  cleanup   Clean temp/incomplete artifacts and prune old builds/releases\n"
             "  rollback  Atomically roll back serving_current.json\n"
-            "  local     Local DuckDB batch pipeline\n"
             "  hdfs      HDFS/Spark lakehouse commands\n"
             "  sync      Sync Gold baseline parquet to serving SQLite DB\n"
-            "  train     Silver replay causal ETA XGBoost training\n"
             "  gtfs      Ingest canonical BusMap master GeoJSON",
             flush=True,
         )

@@ -25,10 +25,52 @@ from modules.lakehouse.layout import (
     strip_abs_paths_for_disk,
 )
 from modules.lakehouse.local_adapter import LocalAdapter
-from modules.lakehouse.local_batch import run_local_batch_pipeline
 from modules.lakehouse.pipeline.baseline import compute_route_baseline
 from modules.lakehouse.pipeline.spec import PipelineSpec, encoded, logic_version, run_pipeline
 from modules.lakehouse.serving_sync import SERVING_TABLES, _resolve_local_gold_dir, sync_gold_to_serving_db
+
+
+def _run_local_helper(
+    *,
+    data_root: Path,
+    routes: list[str],
+    silver_start: str | None = None,
+    fit_end_date: str | None = None,
+    window_policy: WindowPolicy | None = None,
+    export_features: bool = False,
+    workers: int = 1,
+) -> dict:
+    from tempfile import TemporaryDirectory
+
+    layout = DataLayout(data_root)
+    if window_policy is not None:
+        win = window_policy.resolve(discover_raw_days(layout.raw_dir), require_features=export_features)
+        silver_start = silver_start or win["silver_start"]
+        fit_end_date = fit_end_date or win["fit_end_date"]
+        from_day = win["from_day"]
+        to_day = win["to_day"]
+        test_start = win["test_start"]
+        val_start = win["validation_start"]
+    else:
+        from_day = to_day = test_start = val_start = None
+    stages = ("silver", "baseline", "features", "serving") if export_features else ("silver", "baseline", "serving")
+    spec = PipelineSpec(
+        stages=stages,
+        routes=tuple(sorted(set(routes))),
+        silver_start=silver_start,
+        fit_end_date=fit_end_date,
+        from_day=from_day,
+        to_day=to_day,
+        test_start=test_start,
+        validation_start=val_start,
+    )
+    layout.lakehouse_dir.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=layout.lakehouse_dir) as tmp:
+        static_db = Path(tmp) / "catalog.sqlite"
+        gtfs.main(static_db)
+        adapter = LocalAdapter(layout.raw_dir, layout.lakehouse_dir, load_reference(static_db), static_db, layout.legacy_serving_db, "test", workers)
+        result = run_pipeline(spec, adapter)
+    return dict(silver=result["silver"], gold_baseline=result["baseline"], serving_db=result["serving"])
 
 
 def _build_multi_day_data_root(root: Path, days: tuple[str, ...], *, route_code: str = "02") -> tuple[DataLayout, dict]:
@@ -332,7 +374,7 @@ def test_ac1_6_zero_temp_leak_on_failures(tmp_path):
     # Failure 1: crash inside os.replace during atomic_write
     with patch("modules.lakehouse.hdfs.hf_bronze.os.replace", side_effect=OSError("disk full")):
         with pytest.raises(OSError, match="disk full"):
-            run_local_batch_pipeline(
+            _run_local_helper(
                 data_root=root,
                 silver_start="2026-12-03",
                 fit_end_date="2026-12-04",
@@ -343,7 +385,7 @@ def test_ac1_6_zero_temp_leak_on_failures(tmp_path):
     assert find_temp_artifacts(root) == []
 
     # Run clean baseline_only first, then inject failure inside serving_sync os.replace
-    res = run_local_batch_pipeline(
+    res = _run_local_helper(
         data_root=root,
         window_policy=WindowPolicy(fit_days=3),
         routes=["02"],
@@ -379,7 +421,7 @@ def test_b01_audit_regression_post_nov19_baseline_and_relpath_safety(tmp_path, m
     layout_1, reference = _build_multi_day_data_root(root_1, days, route_code="02")
     _build_multi_day_data_root(root_2, days, route_code="02")
 
-    res_1 = run_local_batch_pipeline(
+    res_1 = _run_local_helper(
         data_root=root_1,
         silver_start="2026-12-03",
         fit_end_date="2026-12-05",
@@ -387,7 +429,7 @@ def test_b01_audit_regression_post_nov19_baseline_and_relpath_safety(tmp_path, m
         export_features=False,
         workers=1,
     )
-    res_2 = run_local_batch_pipeline(
+    res_2 = _run_local_helper(
         data_root=root_2,
         silver_start="2026-12-03",
         fit_end_date="2026-12-04",

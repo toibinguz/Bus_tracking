@@ -13,7 +13,6 @@ import pyarrow.parquet as pq
 import pytest
 
 from core_cpp.native_bridge import build_route_baseline_native
-from modules.eta.baseline.baseline_matrix_builder import build_and_evaluate_baseline_matrix
 from modules.ingestion.crawler.dataset_sync import sync_from_hf
 from modules.lakehouse.hdfs import gold_features_spark
 from modules.lakehouse.hdfs.spark_adapter import cli_spec
@@ -159,10 +158,6 @@ def test_ac2_3_sync_native_builder_crawler_and_cli_fail_fast(tmp_path, monkeypat
         )
     with pytest.raises(ValueError, match="fit_end_date"):
         build_route_baseline_native(100.0, [], 100.0, [], empty_i, empty_i, empty_f, empty_f, "")
-
-    # Case 8b: build_and_evaluate_baseline_matrix requires fit_end_date
-    with pytest.raises(TypeError):
-        build_and_evaluate_baseline_matrix()  # type: ignore[call-arg]
 
     # Case 9: sync_from_hf requires from_date and to_date (Python + CLI)
     with pytest.raises(TypeError):

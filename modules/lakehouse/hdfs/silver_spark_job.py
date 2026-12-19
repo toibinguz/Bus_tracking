@@ -98,7 +98,7 @@ def execute(spec, args):
         from config import system_config as policy
         policy_keys = ['MAX_CORRIDOR_CROSS_TRACK_M','MAX_GPS_BACKWARD_JITTER_M','FRENET_MIN_FORWARD_WINDOW_M','FRENET_MAX_SPEED_MPS','GPS_DRIFT_MAX_SPEED_KMPH','STALE_DELTA_T_MAX_SEC','TERMINAL_RESET_ZONE_M','METERS_PER_DEG_LON_EQUATOR','METERS_PER_DEG_LAT']
         policy_values = {key:getattr(policy,key) for key in policy_keys}
-        source_files = [Path(__file__), ROOT/'modules/lakehouse/hdfs/history_execution.py', ROOT/'modules/lakehouse/hdfs/artifact_transport.py', ROOT/'modules/lakehouse/hdfs/history_snapshot.py', ROOT/'modules/lakehouse/hdfs/contract.py', ROOT/'modules/lakehouse/hdfs/hf_bronze.py', ROOT/'modules/ingestion/projection/projection_boundary.py', ROOT/'modules/ingestion/projection/route_matcher.py']
+        source_files = [Path(__file__), ROOT/'modules/lakehouse/hdfs/history_execution.py', ROOT/'modules/lakehouse/hdfs/artifact_transport.py', ROOT/'modules/lakehouse/pipeline/silver.py', ROOT/'modules/lakehouse/hdfs/contract.py', ROOT/'modules/lakehouse/hdfs/hf_bronze.py', ROOT/'modules/ingestion/projection/projection_boundary.py', ROOT/'modules/ingestion/projection/route_matcher.py']
         code_hash = digest(encoded({str(p.relative_to(ROOT)):digest(p.read_bytes()) for p in source_files}))
         identity = dict(schema_version='history-snapshot.v1', batches=[(m['batch_id'],m['content_sha256']) for m in manifests], reference_sha256=digest(ref_raw), code_sha256=code_hash, policy=policy_values, logic_version=logic_version(), silver_routes=spec.routes, silver_start=spec.silver_start)
         key = digest(encoded(identity))

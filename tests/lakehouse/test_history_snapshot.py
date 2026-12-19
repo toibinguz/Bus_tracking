@@ -2,7 +2,7 @@ import json
 import pytest
 from unittest.mock import patch
 
-from modules.lakehouse.hdfs.history_snapshot import normalize_bus, normalize_incident, merge_event, project_group
+from modules.lakehouse.pipeline.silver import normalize_bus, normalize_incident, merge_event, project_group
 
 
 def reference():

@@ -20,11 +20,10 @@ from modules.lakehouse.hdfs.gold_baseline_spark import (
     build_route_baseline_spark,
     extract_partition_samples,
 )
-from modules.eta.baseline import (
-    baseline_matrix_builder as local_builder,
-)
 from modules.eta.baseline.baseline_core import (
     GOLD_BASELINE_COLUMNS,
+    build_route_baseline_rows,
+    extract_fit_segment_samples,
 )
 from modules.eta.serving.data_access import DataAccess
 from modules.lakehouse.serving_sync import SERVING_TABLES, sync_gold_to_serving_db
@@ -110,52 +109,54 @@ print(json.dumps({
     assert json.loads(res.stdout) == {"pandas": False, "pyarrow": False}
 
 
-def test_gold_baseline_spark_matches_local_builder_exactly(tmp_path, monkeypatch):
+def test_gold_baseline_spark_matches_local_builder_exactly(tmp_path):
+    from collections import defaultdict
+
     db_path = tmp_path / "source.db"
-    silver_dir = tmp_path / "silver" / "route_projected_telemetry"
-    gold_dir = tmp_path / "gold" / "agg_segment_travel_times"
     reference = _build_fixture_db_and_reference(db_path)
 
     # Create weekday (2026-10-27), Saturday (2026-10-31), and test day (2026-11-01) Silver data
     silver_rows = []
     for day_str, vid_base in (("2026-10-27", 10), ("2026-10-31", 20), ("2026-11-01", 30)):
-        day_dir = silver_dir / "route_code=02" / f"dt={day_str}"
-        day_dir.mkdir(parents=True, exist_ok=True)
-        day_records = []
         for trip_idx in range(3):
             vid = vid_base + trip_idx
             t0 = datetime.fromisoformat(f"{day_str}T08:{trip_idx * 10:02d}:00+07:00")
             for step_i, s_val in enumerate((150.0, 250.0, 450.0, 550.0, 750.0, 850.0)):
                 ep = t0.timestamp() + step_i * 25.0
-                rec = {
-                    "route_code": "02",
-                    "dt": day_str,
-                    "vehicle_id": vid,
-                    "device_epoch": ep,
-                    "device_epoch_s": ep,
-                    "direction": "go",
-                    "s_bus_m": s_val,
-                    "derived_speed_kmh": 20.0,
-                }
-                day_records.append(rec)
-                silver_rows.append(rec)
-        pd.DataFrame(
-            [{k: r[k] for k in ("vehicle_id", "device_epoch", "direction", "s_bus_m", "derived_speed_kmh")} for r in day_records]
-        ).to_parquet(day_dir / "part.parquet", index=False)
+                silver_rows.append(
+                    {
+                        "route_code": "02",
+                        "dt": day_str,
+                        "vehicle_id": vid,
+                        "device_epoch": ep,
+                        "device_epoch_s": ep,
+                        "direction": "go",
+                        "s_bus_m": s_val,
+                        "derived_speed_kmh": 20.0,
+                    }
+                )
 
-    monkeypatch.setattr(local_builder, "DB_PATH", str(db_path))
-    monkeypatch.setattr(local_builder, "SILVER_TEL_DIR", str(silver_dir))
-    monkeypatch.setattr(local_builder, "GOLD_BASELINE_DIR", str(gold_dir))
-    local_builder.build_and_evaluate_baseline_matrix(fit_end_date="2026-10-31")
-
-    with sqlite3.connect(db_path) as conn:
-        expected_rows = conn.execute(
-            f"SELECT {', '.join(GOLD_BASELINE_COLUMNS)} FROM agg_segment_travel_times "
-            "ORDER BY route_code, direction, from_station_order, to_station_order, day_type, hour_slot"
-        ).fetchall()
+    # Compute local reference rows directly via canonical baseline_core
+    shape_len_map, stations_map = build_reference_lookup(reference)
+    grouped = defaultdict(list)
+    for r in silver_rows:
+        grouped[(r["direction"], r["vehicle_id"])].append((r["dt"], r["device_epoch_s"], r["s_bus_m"]))
+    samples_by_dir = defaultdict(list)
+    for (d_str, _vid), pings in grouped.items():
+        pings.sort(key=lambda x: x[1])
+        samples_by_dir[d_str].extend(
+            extract_fit_segment_samples(
+                pings, shape_len_map[("02", d_str)], stations_map[("02", d_str)], "2026-10-31"
+            )
+        )
+    stations_by_dir = {d_str: sts for (rc, d_str), sts in stations_map.items() if rc == "02"}
+    local_rows, _ = build_route_baseline_rows("02", stations_by_dir, samples_by_dir)
+    expected_rows = sorted(
+        local_rows,
+        key=lambda row: (row[0], row[1], row[2], row[3], row[9], row[10]),
+    )
 
     # Run Spark helper pipeline on the exact same Silver rows
-    shape_len_map, stations_map = build_reference_lookup(reference)
     fit_keyed = sorted(
         (
             ((r["route_code"], r["direction"], r["vehicle_id"], r["device_epoch_s"]), r)

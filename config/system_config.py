@@ -22,7 +22,6 @@ HF_TOKEN_FILE = "access_token_hf.txt"
 HF_DATASET_ID = os.environ.get("HF_DATASET_ID", "Toibinguz/hust-bus-data")
 
 DEFAULT_DB_PATH = "data/serving_bus_system.db"
-LOCAL_LAKEHOUSE_ROOT = "data/lakehouse"
 
 # HDFS / Spark SSOT endpoints (env-overridable, normalized without trailing slash)
 HDFS_BASE_PREFIX = "/" + os.environ.get("HDFS_BASE_PREFIX", "/bus-eta/v1").strip("/")

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from modules.lakehouse.hdfs.history_execution import merge_bus, project_vehicles, read_batches
-from modules.lakehouse.hdfs.history_snapshot import normalize_bus, merge_event, project_group
+from modules.lakehouse.pipeline.silver import normalize_bus, merge_event, project_group
 from modules.lakehouse.hdfs.hf_bronze import descriptor
 
 
