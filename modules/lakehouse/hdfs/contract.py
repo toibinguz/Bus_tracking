@@ -28,6 +28,12 @@ def _epoch_milliseconds(value: Any) -> int:
     return int(parsed.astimezone(timezone.utc).timestamp() * 1000)
 
 
+try:
+    import orjson as _orjson
+except ImportError:
+    _orjson = None
+
+
 def canonical_event_id(
     *,
     source_name: str,
@@ -48,6 +54,8 @@ def canonical_event_id(
         "source_record_id": "" if source_record_id is None else str(source_record_id),
         "vehicle_id": int(vehicle_id),
     }
+    if _orjson is not None:
+        return sha256(_orjson.dumps(identity)).hexdigest()
     encoded = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return sha256(encoded.encode("utf-8")).hexdigest()
 

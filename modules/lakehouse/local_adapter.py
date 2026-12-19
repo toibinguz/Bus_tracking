@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import ExitStack, closing
 from itertools import groupby, islice
 import json
 from pathlib import Path
@@ -143,6 +143,7 @@ class LocalAdapter:
         batches = []
         bus_bufs: dict[int, list[bytes]] = {}
         route_files: dict[int, Path] = {}
+        route_handles: dict[int, Any] = {}
         reject_rows: list[dict] = []
         incident_reject_rows: list[dict] = []
         lineage_schema = pa.schema([
@@ -165,16 +166,17 @@ class LocalAdapter:
         ])
         silver_fields = arrow_schema(schema.SILVER + (("dt", "string", True),))
 
-        def flush_route_buf(rid: int, tmp_dir: Path) -> None:
+        def flush_route_buf(rid: int, tmp_dir: Path, stack: ExitStack) -> None:
             buf = bus_bufs.get(rid)
             if not buf:
                 return
-            rpath = route_files.get(rid)
-            if rpath is None:
+            handle = route_handles.get(rid)
+            if handle is None:
                 rpath = tmp_dir / f"r_{rid}.ndjson"
                 route_files[rid] = rpath
-            with rpath.open("ab") as rf:
-                rf.write(b"".join(buf))
+                handle = stack.enter_context(rpath.open("wb", buffering=1024 * 1024))
+                route_handles[rid] = handle
+            handle.write(b"".join(buf))
             buf.clear()
 
         def flush_rejects(writer, rows, sch):
@@ -182,6 +184,17 @@ class LocalAdapter:
                 return
             writer.write_table(pa.Table.from_pylist(rows, schema=sch))
             rows.clear()
+
+        def read_raw_batch(path: Path):
+            category = path.parent.name
+            logical_path = "raw_data/" + path.relative_to(self.raw).as_posix()
+            with path.open("rb") as stream:
+                raw = stream.read(MAX_BATCH_BYTES + 1)
+            if len(raw) > MAX_BATCH_BYTES:
+                raise ValueError("raw batch exceeds byte limit: " + logical_path)
+            sha = digest(raw)
+            bid = batch_identity(self.dataset, logical_path, sha)
+            return category, logical_path, sha, bid, raw
 
         with TemporaryDirectory(dir=build) as tmp, closing(sqlite3.connect(Path(tmp) / "incidents.db")) as inc_db:
             tmp_dir = Path(tmp)
@@ -191,65 +204,58 @@ class LocalAdapter:
             inc_db.execute("PRAGMA cache_size=-32768")
             inc_db.execute("CREATE TABLE incidents(id TEXT, raw TEXT, batch TEXT, PRIMARY KEY(raw,batch)) WITHOUT ROWID")
 
+            raw_paths = [p for p in sorted(self.raw.glob("*/*/*.jsonl")) if p.parent.name in ("bus", "incidents", "traffic")]
             with (
                 pq.ParquetWriter(build / "rejects.parquet", reject_schema, compression="zstd") as rej_writer,
                 pq.ParquetWriter(build / "incident_rejects.parquet", inc_reject_schema, compression="zstd") as irej_writer,
             ):
-                for path in sorted(self.raw.glob("*/*/*.jsonl")):
-                    category = path.parent.name
-                    if category not in ("bus", "incidents", "traffic"):
-                        continue
-                    logical_path = "raw_data/" + path.relative_to(self.raw).as_posix()
-                    # A batch is the transport unit; never accumulate a day's raw files.
-                    with path.open("rb") as stream:
-                        raw = stream.read(MAX_BATCH_BYTES + 1)
-                    if len(raw) > MAX_BATCH_BYTES:
-                        raise ValueError("raw batch exceeds byte limit: " + logical_path)
-                    sha = digest(raw)
-                    bid = batch_identity(self.dataset, logical_path, sha)
-                    batches.append(dict(batch_id=bid, path=logical_path, content_sha256=sha, category=category))
-                    if category == "traffic":
-                        continue
-                    inc_batch: list[tuple[str, str, str]] = []
-                    for kind, row in silver.normalize_batch(category, raw, bid, self.reference):
-                        counts["raw_" + category] += 1
-                        if kind == "reject":
-                            if category == "bus":
-                                reject_rows.append(dict(
-                                    reason=row.get("reason"), event_id=row.get("event_id"),
-                                    batch_id=row.get("batch_id"), raw_json=row.get("raw_json"),
-                                ))
-                                if len(reject_rows) >= 8192:
-                                    flush_rejects(rej_writer, reject_rows, reject_schema)
-                            else:
-                                incident_reject_rows.append(dict(
-                                    reason=row.get("reason"), batch_id=row.get("batch_id"),
-                                    raw_json=row.get("raw_json"),
-                                ))
-                                if len(incident_reject_rows) >= 8192:
-                                    flush_rejects(irej_writer, incident_reject_rows, inc_reject_schema)
-                            counts["reject_" + category] += 1
-                        elif category == "bus":
-                            rid = row["route_id"]
-                            buf = bus_bufs.get(rid)
-                            if buf is None:
-                                buf = []
-                                bus_bufs[rid] = buf
-                            buf.append(orjson.dumps((
-                                row["vehicle_id"], row["observed_ms"], row["event_id"],
-                                row["captured_ms"], row["lat"], row["lon"],
-                                row["route_code"], row["batch_id"], row["raw_json"],
-                            )) + b"\n")
-                            if len(buf) >= 4096:
-                                flush_route_buf(rid, tmp_dir)
-                        else:
-                            inc_batch.append((str(orjson.loads(row["raw_json"])["incident_id"]), row["raw_json"], bid))
-                    if inc_batch:
-                        inc_db.executemany("INSERT OR IGNORE INTO incidents VALUES(?,?,?)", inc_batch)
+                with ExitStack() as route_stack, ThreadPoolExecutor(max_workers=8) as io_pool:
+                    for batch_paths in chunks(raw_paths, 64):
+                        for category, logical_path, sha, bid, raw in io_pool.map(read_raw_batch, batch_paths):
+                            batches.append(dict(batch_id=bid, path=logical_path, content_sha256=sha, category=category))
+                            if category == "traffic":
+                                continue
+                            inc_batch: list[tuple[str, str, str]] = []
+                            for kind, row in silver.normalize_batch(category, raw, bid, self.reference):
+                                counts["raw_" + category] += 1
+                                if kind == "reject":
+                                    if category == "bus":
+                                        reject_rows.append(dict(
+                                            reason=row.get("reason"), event_id=row.get("event_id"),
+                                            batch_id=row.get("batch_id"), raw_json=row.get("raw_json"),
+                                        ))
+                                        if len(reject_rows) >= 8192:
+                                            flush_rejects(rej_writer, reject_rows, reject_schema)
+                                    else:
+                                        incident_reject_rows.append(dict(
+                                            reason=row.get("reason"), batch_id=row.get("batch_id"),
+                                            raw_json=row.get("raw_json"),
+                                        ))
+                                        if len(incident_reject_rows) >= 8192:
+                                            flush_rejects(irej_writer, incident_reject_rows, inc_reject_schema)
+                                    counts["reject_" + category] += 1
+                                elif category == "bus":
+                                    rid = row["route_id"]
+                                    buf = bus_bufs.get(rid)
+                                    if buf is None:
+                                        buf = []
+                                        bus_bufs[rid] = buf
+                                    buf.append(orjson.dumps((
+                                        row["vehicle_id"], row["observed_ms"], row["event_id"],
+                                        row["captured_ms"], row["lat"], row["lon"],
+                                        row["route_code"], row["batch_id"], row["raw_json"],
+                                    )) + b"\n")
+                                    if len(buf) >= 8192:
+                                        flush_route_buf(rid, tmp_dir, route_stack)
+                                else:
+                                    inc_batch.append((str(orjson.loads(row["raw_json"])["incident_id"]), row["raw_json"], bid))
+                            if inc_batch:
+                                inc_db.executemany("INSERT OR IGNORE INTO incidents VALUES(?,?,?)", inc_batch)
+                    for rid in list(bus_bufs):
+                        flush_route_buf(rid, tmp_dir, route_stack)
+                    route_handles.clear()
+                    bus_bufs.clear()
                 inc_db.commit()
-                for rid in list(bus_bufs):
-                    flush_route_buf(rid, tmp_dir)
-                bus_bufs.clear()
                 if not any(b["category"] == "bus" for b in batches):
                     raise ValueError("no bus batches in selected input")
 

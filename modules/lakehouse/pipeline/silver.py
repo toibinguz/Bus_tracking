@@ -115,7 +115,6 @@ def _get_reference_cache(reference):
 
 
 def project_group(pair, reference):
-    import json
     from core_cpp.native_bridge import (
         is_native_available,
         project_route_pings_native,
@@ -135,7 +134,7 @@ def project_group(pair, reference):
     lookup = cache['lookup_by_route'].get(route_id, {})
     raw_shapes = reference['shapes'].get(str(route_id), {})
 
-    parsed_raws = [json.loads(row['raw_json']) for row in rows]
+    parsed_raws = [_loads_json(row['raw_json']) for row in rows]
     route_code = rows[0]['route_code']
 
     if is_native_available() and getattr(project_route_events, '__module__', '') == ProjectableEvent.__module__:
