@@ -11,11 +11,22 @@ import math
 from modules.lakehouse.hdfs.contract import canonical_event_id
 from .spec import encoded, digest
 
+try:
+    import orjson as _orjson
+except ImportError:
+    _orjson = None
+
+
+def _loads_json(raw):
+    if _orjson is not None:
+        return _orjson.loads(raw)
+    import json
+    return json.loads(raw)
+
 
 def normalize_bus(raw, batch_id, reference):
-    import json
     try:
-        value = json.loads(raw)
+        value = _loads_json(raw)
         if not isinstance(value,dict):
             raise ValueError('bus record must be an object')
         if value.get('provenance','observed')!='observed':
@@ -48,9 +59,8 @@ def normalize_bus(raw, batch_id, reference):
 
 
 def normalize_incident(raw, batch_id):
-    import json
     try:
-        value = json.loads(raw)
+        value = _loads_json(raw)
         timestamp = datetime.fromisoformat(value['timestamp'].replace('Z','+00:00'))
         if timestamp.tzinfo is None or not value['incident_id']:
             raise ValueError('incident identity/time missing')

@@ -196,6 +196,160 @@ def extract_route_causal_features_partition(
     ))
 
 
+def compute_route_features_table(
+    route_code: str,
+    silver_table: Any,
+    incident_intervals_by_dir: Mapping[int, Sequence[Tuple[float, float, float, float, float]]],
+    meta: Mapping[str, Any],
+    *,
+    fit_end_date: str,
+    validation_epoch: float,
+    test_epoch: float,
+    cadence_sec: float,
+    record_engine=None,
+) -> Optional[Tuple[Any, Dict[str, int]]]:
+    """Columnar C++17 -> PyArrow path for Gold causal features (returns None if native unavailable)."""
+    if not is_native_available():
+        return None
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    route_id = meta["code_to_id"].get(route_code)
+    route_idx = meta["route_idx_by_code"].get(route_code)
+    if route_id is None or route_idx is None:
+        return None
+
+    lookup = RouteReferenceLookup(
+        route_code=route_code,
+        route_id=route_id,
+        route_idx=route_idx,
+        shapes_by_dir=meta["shapes_by_code"].get(route_code, {}),
+        stations_by_dir=meta["stations_by_code"].get(route_code, {}),
+        baseline_rows=meta["baseline_by_code"].get(route_code, ()),
+    )
+    from .schema import CAUSAL
+
+    causal_schema = pa.schema([pa.field(name, kind, nullable) for name, kind, nullable in CAUSAL])
+    if silver_table is None or silver_table.num_rows == 0:
+        if record_engine:
+            record_engine("cpp_native")
+        return pa.Table.from_arrays([pa.array([], type=f.type) for f in causal_schema], schema=causal_schema), {}
+
+    dir_col = silver_table["direction"]
+    valid_mask = pc.and_(
+        pc.is_in(dir_col, value_set=pa.array(["go", "re"], type=pa.string())),
+        pc.is_valid(silver_table["device_epoch_s"]),
+    )
+    for col_name in ("s_bus_m", "vehicle_id", "lat", "lon"):
+        valid_mask = pc.and_(valid_mask, pc.is_valid(silver_table[col_name]))
+    filtered = silver_table.filter(valid_mask)
+    if filtered.num_rows == 0:
+        if record_engine:
+            record_engine("cpp_native")
+        return pa.Table.from_arrays([pa.array([], type=f.type) for f in causal_schema], schema=causal_schema), {}
+
+    cutoff_ep = _baseline_cutoff_epoch(fit_end_date)
+    stamp_arr = filtered["device_epoch_s"].to_numpy(zero_copy_only=False).astype(np.float64, copy=False)
+    s_bus_arr = filtered["s_bus_m"].to_numpy(zero_copy_only=False).astype(np.float64, copy=False)
+    lat_arr = filtered["lat"].to_numpy(zero_copy_only=False).astype(np.float64, copy=False)
+    lon_arr = filtered["lon"].to_numpy(zero_copy_only=False).astype(np.float64, copy=False)
+    d_int_arr = pc.if_else(
+        pc.equal(filtered["direction"], pa.scalar("re")),
+        pa.scalar(1, pa.int32()),
+        pa.scalar(0, pa.int32()),
+    ).to_numpy(zero_copy_only=False).astype(np.int32, copy=False)
+
+    # Match exact plate normalization: alnum uppercase or f"id:{vid}".
+    plate_raw = filtered["plate"].to_pylist()
+    vid_raw = filtered["vehicle_id"].to_pylist()
+    norm_plates = [
+        ("".join(c for c in p.upper() if c.isalnum()) if p else "") or f"id:{v}"
+        for p, v in zip(plate_raw, vid_raw)
+    ]
+    veh_names = sorted(set(norm_plates))
+    vmap = {name: idx for idx, name in enumerate(veh_names)}
+    veh_idx_arr = np.fromiter((vmap[p] for p in norm_plates), dtype=np.int32, count=len(norm_plates))
+
+    # Exact tie-break parity with Python obs_all.sort(key=(stamp, dir, plate, lat, lon, s_bus)).
+    # Because veh_names is sorted lexicographically, veh_idx_arr preserves plate string order.
+    order = np.lexsort((s_bus_arr, lon_arr, lat_arr, veh_idx_arr, d_int_arr, stamp_arr))
+    obs_epoch = np.ascontiguousarray(stamp_arr[order], dtype=np.float64)
+    obs_dir = np.ascontiguousarray(d_int_arr[order], dtype=np.int32)
+    obs_veh_idx = np.ascontiguousarray(veh_idx_arr[order], dtype=np.int32)
+    obs_s_bus = np.ascontiguousarray(s_bus_arr[order], dtype=np.float64)
+
+    corridors_by_dir = {d: lookup.get_corridor_stations(route_id, ("go", "re")[d]) for d in (0, 1)}
+    route_len_by_dir, bspd_by_dir, spac_by_dir = {}, {}, {}
+    for d in (0, 1):
+        bspd, spac, rlen = lookup.get_route_profile(route_id, ("go", "re")[d])
+        bspd_by_dir[d] = bspd
+        spac_by_dir[d] = spac
+        route_len_by_dir[d] = rlen
+    inc_sorted_map = {
+        d: sorted(incident_intervals_by_dir.get(d, ()), key=lambda iv: iv[3])
+        for d in (0, 1)
+    }
+    res = extract_route_causal_features_native(
+        route_id_idx=route_idx,
+        route_len_by_dir=route_len_by_dir,
+        route_base_speed_by_dir=bspd_by_dir,
+        route_spacing_by_dir=spac_by_dir,
+        corridors_by_dir=corridors_by_dir,
+        baseline_lookup=lookup,
+        route_id_for_lookup=route_id,
+        incidents_by_dir=inc_sorted_map,
+        n_vehicles=len(veh_names),
+        obs_epoch=obs_epoch,
+        obs_dir=obs_dir,
+        obs_veh_idx=obs_veh_idx,
+        obs_s_bus=obs_s_bus,
+        baseline_cutoff_epoch=cutoff_ep,
+        validation_epoch=validation_epoch,
+        test_epoch=test_epoch,
+        cadence_sec=cadence_sec,
+    )
+    if res is None:
+        return None
+    if record_engine:
+        record_engine("cpp_native")
+    arrs, _ = res
+    n_out = len(arrs["eta_seconds"])
+    if n_out == 0:
+        return pa.Table.from_arrays([pa.array([], type=f.type) for f in causal_schema], schema=causal_schema), {}
+
+    feats = np.asarray(arrs["features"], dtype=np.float32)
+    columns = [
+        pa.array(feats[:, i], type=pa.float32(), from_pandas=True)
+        for i in range(feats.shape[1])
+    ]
+    vh_arr = pa.DictionaryArray.from_arrays(
+        np.asarray(arrs["veh_idx"], dtype=np.int32),
+        pa.array(veh_names, type=pa.string()),
+    ).cast(pa.string())
+    spl_indices = np.asarray(arrs["split"], dtype=np.int32)
+    spl_arr = pa.DictionaryArray.from_arrays(
+        spl_indices,
+        pa.array(SPLIT_NAMES, type=pa.string()),
+    ).cast(pa.string())
+    columns.extend([
+        pa.repeat(pa.scalar(route_code, type=pa.string()), n_out),
+        vh_arr,
+        pa.array(np.asarray(arrs["journey"], dtype=np.int64), type=pa.int64()),
+        pa.array(np.asarray(arrs["target"], dtype=np.int64), type=pa.int64()),
+        spl_arr,
+        pa.array(np.asarray(arrs["as_of"], dtype=np.float64), type=pa.float64()),
+        pa.array(np.asarray(arrs["eta_seconds"], dtype=np.float64), type=pa.float64()),
+        pa.array(np.asarray(arrs["bracket_before"], dtype=np.float64), type=pa.float64()),
+        pa.array(np.asarray(arrs["bracket_after"], dtype=np.float64), type=pa.float64()),
+        pa.array(np.asarray(arrs["crossing_epoch"], dtype=np.float64), type=pa.float64()),
+        pa.array(np.asarray(arrs["history_seconds"], dtype=np.float64), type=pa.float64()),
+    ])
+    table = pa.Table.from_arrays(columns, schema=causal_schema)
+    counts_raw = np.bincount(spl_indices, minlength=len(SPLIT_NAMES))
+    splits = {SPLIT_NAMES[i]: int(counts_raw[i]) for i in range(len(SPLIT_NAMES)) if counts_raw[i] > 0}
+    return table, splits
+
+
 def compute_route_features(
     route_code: str,
     silver_rows: Iterable[Mapping[str, Any]],

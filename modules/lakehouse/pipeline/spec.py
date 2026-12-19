@@ -9,6 +9,11 @@ import math
 from pathlib import Path
 from typing import Optional, Tuple
 
+try:
+    import orjson as _orjson
+except ImportError:
+    _orjson = None
+
 from config.system_config import TZ_HANOI
 
 FORECAST_SECONDS = 120.0
@@ -18,6 +23,11 @@ STAGES = ("silver", "baseline", "features", "train", "serving")
 
 
 def encoded(value):
+    if _orjson is not None:
+        try:
+            return _orjson.dumps(value, option=_orjson.OPT_SORT_KEYS)
+        except TypeError:
+            pass
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
