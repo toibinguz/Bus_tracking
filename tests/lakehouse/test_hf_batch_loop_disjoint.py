@@ -167,11 +167,11 @@ def test_batch_cli_hf_loop_flags_and_crawl_dates_validation(tmp_path):
         mock_run.return_value = {"release_id": "r-hf", "published": True}
         rc = batch.main([
             "run", "--data-root", str(tmp_path), "--release-mode", "full_ml",
-            "--silver-start", "2026-10-08", "--fit-end-date", "2026-10-10",
-            "--from-day", "2026-10-12", "--train-end", "2026-10-13",
-            "--validation-start", "2026-10-15", "--validation-end", "2026-10-16",
-            "--test-start", "2026-10-18", "--to-day", "2026-10-19",
-            "--sync-hf", "--refresh-raw", "--prune-outside-window",
+            "--fit-start", "2026-10-08", "--fit-end", "2026-10-10",
+            "--train-start", "2026-10-12", "--train-end", "2026-10-13",
+            "--valid-start", "2026-10-15", "--valid-end", "2026-10-16",
+            "--test-start", "2026-10-18", "--test-end", "2026-10-19",
+            "--sync-hf", "--refresh-raw", "--prune-raw",
         ])
         assert rc == 0
         kw = mock_run.call_args.kwargs
@@ -183,8 +183,8 @@ def test_batch_cli_hf_loop_flags_and_crawl_dates_validation(tmp_path):
 
     for bad_argv in (
         ["run", "--data-root", str(tmp_path), "--sync-hf"],
-        ["run", "--data-root", str(tmp_path), "--prune-outside-window"],
-        ["run", "--data-root", str(tmp_path), "--silver-start", "2026-10-08", "--fit-end-date", "2026-10-10", "--release-mode", "baseline_only", "--refresh-raw"],
+        ["run", "--data-root", str(tmp_path), "--prune-raw"],
+        ["run", "--data-root", str(tmp_path), "--fit-start", "2026-10-08", "--fit-end", "2026-10-10", "--release-mode", "baseline_only", "--refresh-raw"],
     ):
         with pytest.raises(SystemExit) as exc:
             batch.main(bad_argv)

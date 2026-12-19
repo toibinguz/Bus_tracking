@@ -39,17 +39,17 @@ def _run_continuous(rest: Sequence[str]) -> int:
     parser.add_argument("--release-mode", choices=("full_ml", "baseline_only"), default="full_ml")
     parser.add_argument("--routes", nargs="*")
     parser.add_argument("--all-routes", action="store_true")
-    parser.add_argument("--silver-start", default=None)
-    parser.add_argument("--fit-end-date", default=None)
-    parser.add_argument("--from-day", default=None)
+    parser.add_argument("--fit-start", default=None)
+    parser.add_argument("--fit-end", default=None)
+    parser.add_argument("--train-start", default=None)
     parser.add_argument("--train-end", default=None)
-    parser.add_argument("--validation-start", default=None)
-    parser.add_argument("--validation-end", default=None)
+    parser.add_argument("--valid-start", default=None)
+    parser.add_argument("--valid-end", default=None)
     parser.add_argument("--test-start", default=None)
-    parser.add_argument("--to-day", default=None)
+    parser.add_argument("--test-end", default=None)
     parser.add_argument("--sync-hf", action="store_true")
     parser.add_argument("--refresh-raw", action="store_true")
-    parser.add_argument("--prune-outside-window", action="store_true")
+    parser.add_argument("--prune-raw", action="store_true")
     parser.add_argument("--fit-days", type=int, default=None)
     parser.add_argument("--valid-days", type=int, default=None)
     parser.add_argument("--test-days", type=int, default=None)
@@ -68,44 +68,44 @@ def _run_continuous(rest: Sequence[str]) -> int:
     args = parser.parse_args(list(rest))
 
     explicit_flags = (
-        args.silver_start,
-        args.fit_end_date,
-        args.from_day,
+        args.fit_start,
+        args.fit_end,
+        args.train_start,
         args.train_end,
-        args.validation_start,
-        args.validation_end,
+        args.valid_start,
+        args.valid_end,
         args.test_start,
-        args.to_day,
+        args.test_end,
     )
     count_flags = (args.fit_days, args.valid_days, args.test_days, args.min_train_days)
     has_explicit = any(v is not None for v in explicit_flags)
     has_counts = any(v is not None for v in count_flags)
     if has_explicit and has_counts:
-        parser.error("cannot mix explicit date flags (--silver-start/...) with day-count flags (--fit-days/...)")
-    if (args.sync_hf or args.refresh_raw or args.prune_outside_window) and not has_explicit:
-        parser.error("--sync-hf, --refresh-raw, and --prune-outside-window require explicit date flags")
+        parser.error("cannot mix explicit date flags (--fit-start/...) with day-count flags (--fit-days/...)")
+    if (args.sync_hf or args.refresh_raw or args.prune_raw) and not has_explicit:
+        parser.error("--sync-hf, --refresh-raw, and --prune-raw require explicit date flags")
     if args.refresh_raw and not args.sync_hf:
         parser.error("--refresh-raw requires --sync-hf")
 
     explicit_window = None
     policy = None
     if has_explicit:
-        if not args.silver_start or not args.fit_end_date:
-            parser.error("explicit window requires --silver-start and --fit-end-date")
-        if args.release_mode == "full_ml" and (not args.from_day or not args.test_start or not args.to_day):
-            parser.error("full_ml explicit window requires --from-day, --test-start, and --to-day")
+        if not args.fit_start or not args.fit_end:
+            parser.error("explicit window requires --fit-start and --fit-end")
+        if args.release_mode == "full_ml" and (not args.train_start or not args.test_start or not args.test_end):
+            parser.error("full_ml explicit window requires --train-start, --test-start, and --test-end")
         explicit_window = {
-            "silver_start": args.silver_start,
-            "fit_end_date": args.fit_end_date,
-            "from_day": args.from_day,
-            "validation_start": args.validation_start,
+            "silver_start": args.fit_start,
+            "fit_end_date": args.fit_end,
+            "from_day": args.train_start,
+            "validation_start": args.valid_start,
             "test_start": args.test_start,
-            "to_day": args.to_day,
+            "to_day": args.test_end,
         }
         if args.train_end is not None:
             explicit_window["train_end"] = args.train_end
-        if args.validation_end is not None:
-            explicit_window["validation_end"] = args.validation_end
+        if args.valid_end is not None:
+            explicit_window["validation_end"] = args.valid_end
     else:
         valid_days = (
             args.valid_days
@@ -139,7 +139,7 @@ def _run_continuous(rest: Sequence[str]) -> int:
         dataset=args.dataset,
         sync_hf=args.sync_hf,
         refresh_raw=args.refresh_raw,
-        prune_outside_window=args.prune_outside_window,
+        prune_outside_window=args.prune_raw,
     )
     print(json.dumps(receipt, indent=2), flush=True)
     return 0

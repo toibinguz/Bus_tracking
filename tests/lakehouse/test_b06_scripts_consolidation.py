@@ -198,9 +198,9 @@ def test_batch_run_explicit_dates_missing_days_and_baseline_fit_days(tmp_path):
         mock_run.return_value = {"release_id": "r-exp", "published": False}
         rc = batch.main([
             "run", "--data-root", str(tmp_path), "--release-mode", "full_ml",
-            "--silver-start", "2026-10-08", "--fit-end-date", "2026-10-21",
-            "--from-day", "2026-10-22", "--validation-start", "2026-11-12",
-            "--test-start", "2026-11-13", "--to-day", "2026-11-19", "--dry-run",
+            "--fit-start", "2026-10-08", "--fit-end", "2026-10-21",
+            "--train-start", "2026-10-22", "--valid-start", "2026-11-12",
+            "--test-start", "2026-11-13", "--test-end", "2026-11-19", "--dry-run",
         ])
         assert rc == 0
         kw = mock_run.call_args.kwargs
@@ -216,9 +216,9 @@ def test_batch_run_explicit_dates_missing_days_and_baseline_fit_days(tmp_path):
 
     # 2. Mixing explicit dates and day counts, or omitting required explicit flags -> exit 2
     bad_argvs = [
-        ["run", "--data-root", str(tmp_path), "--silver-start", "2026-10-08", "--fit-end-date", "2026-10-21", "--fit-days", "14"],
-        ["run", "--data-root", str(tmp_path), "--release-mode", "baseline_only", "--fit-end-date", "2026-10-21"],
-        ["run", "--data-root", str(tmp_path), "--release-mode", "full_ml", "--silver-start", "2026-10-08", "--fit-end-date", "2026-10-21"],
+        ["run", "--data-root", str(tmp_path), "--fit-start", "2026-10-08", "--fit-end", "2026-10-21", "--fit-days", "14"],
+        ["run", "--data-root", str(tmp_path), "--release-mode", "baseline_only", "--fit-end", "2026-10-21"],
+        ["run", "--data-root", str(tmp_path), "--release-mode", "full_ml", "--fit-start", "2026-10-08", "--fit-end", "2026-10-21"],
     ]
     for argv in bad_argvs:
         with pytest.raises(SystemExit) as exc:
