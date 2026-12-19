@@ -6,6 +6,7 @@ import ctypes
 from datetime import date
 import os
 from pathlib import Path
+import threading
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
@@ -13,6 +14,7 @@ import numpy as np
 _NATIVE_DIR = Path(__file__).resolve().parent
 _LIB: Optional[ctypes.CDLL] = None
 _LOAD_TRIED = False
+_LOAD_LOCK = threading.Lock()
 
 
 def _find_native_binary() -> Optional[Path]:
@@ -32,73 +34,78 @@ def _load_native_lib() -> Optional[ctypes.CDLL]:
     global _LIB, _LOAD_TRIED
     if _LOAD_TRIED:
         return _LIB
-    _LOAD_TRIED = True
-    bin_path = _find_native_binary()
-    if bin_path is None:
-        return None
-    try:
-        if os.name == "nt" and hasattr(os, "add_dll_directory") and os.path.isdir(r"C:\msys64\ucrt64\bin"):
-            os.add_dll_directory(r"C:\msys64\ucrt64\bin")
-        lib = ctypes.CDLL(str(bin_path))
+    with _LOAD_LOCK:
+        if _LOAD_TRIED:
+            return _LIB
+        bin_path = _find_native_binary()
+        if bin_path is None:
+            _LOAD_TRIED = True
+            return None
+        try:
+            if os.name == "nt" and hasattr(os, "add_dll_directory") and os.path.isdir(r"C:\msys64\ucrt64\bin"):
+                os.add_dll_directory(r"C:\msys64\ucrt64\bin")
+            lib = ctypes.CDLL(str(bin_path))
 
-        f32 = np.ctypeslib.ndpointer(dtype=np.float32, flags="C_CONTIGUOUS")
-        f64 = np.ctypeslib.ndpointer(dtype=np.float64, flags="C_CONTIGUOUS")
-        u8 = np.ctypeslib.ndpointer(dtype=np.uint8, flags="C_CONTIGUOUS")
-        i32 = np.ctypeslib.ndpointer(dtype=np.int32, flags="C_CONTIGUOUS")
-        i64 = np.ctypeslib.ndpointer(dtype=np.int64, flags="C_CONTIGUOUS")
+            f32 = np.ctypeslib.ndpointer(dtype=np.float32, flags="C_CONTIGUOUS")
+            f64 = np.ctypeslib.ndpointer(dtype=np.float64, flags="C_CONTIGUOUS")
+            u8 = np.ctypeslib.ndpointer(dtype=np.uint8, flags="C_CONTIGUOUS")
+            i32 = np.ctypeslib.ndpointer(dtype=np.int32, flags="C_CONTIGUOUS")
+            i64 = np.ctypeslib.ndpointer(dtype=np.int64, flags="C_CONTIGUOUS")
 
-        lib.cpp_project_route_full.argtypes = [
-            ctypes.c_int, f64, f64, f64,
-            ctypes.c_int, f64, f64, f64,
-            ctypes.c_int, i32, i32,
-            ctypes.c_int, i64, i32, f64, i32, f64, f64, i32,
-            ctypes.POINTER(ctypes.c_int32),
-            i32, i32, f64, f64, i32, f64,
-        ]
-        lib.cpp_project_route_full.restype = None
+            lib.cpp_project_route_full.argtypes = [
+                ctypes.c_int, f64, f64, f64,
+                ctypes.c_int, f64, f64, f64,
+                ctypes.c_int, i32, i32,
+                ctypes.c_int, i64, i32, f64, i32, f64, f64, i32,
+                ctypes.POINTER(ctypes.c_int32),
+                i32, i32, f64, f64, i32, f64,
+            ]
+            lib.cpp_project_route_full.restype = None
 
-        lib.cpp_build_route_baseline.argtypes = [
-            ctypes.c_double, ctypes.c_int, f64,
-            ctypes.c_double, ctypes.c_int, f64,
-            ctypes.c_int64, ctypes.c_int64,
-            ctypes.c_int, i32, i32, f64, f64,
-            ctypes.POINTER(ctypes.c_int32),
-            i32, i32, i32, i32, i32, i32, f64, f64, f64, f64, f64, f64,
-        ]
-        lib.cpp_build_route_baseline.restype = None
+            lib.cpp_build_route_baseline.argtypes = [
+                ctypes.c_double, ctypes.c_int, f64,
+                ctypes.c_double, ctypes.c_int, f64,
+                ctypes.c_int64, ctypes.c_int64,
+                ctypes.c_int, i32, i32, f64, f64,
+                ctypes.POINTER(ctypes.c_int32),
+                i32, i32, i32, i32, i32, i32, f64, f64, f64, f64, f64, f64,
+            ]
+            lib.cpp_build_route_baseline.restype = None
 
-        lib.cpp_extract_route_causal_features.argtypes = [
-            ctypes.c_int32,
-            f64, f64, f64,
-            i32, i64, f64,
-            u8, f64, f64, f64, f64, f64, i32,
-            i32, f64, f64, f64, f64, f64,
-            ctypes.c_int32, ctypes.c_int32, f64, i32, i32, f64,
-            ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
-            ctypes.POINTER(ctypes.c_int32),
-        ]
-        lib.cpp_extract_route_causal_features.restype = ctypes.c_void_p
+            lib.cpp_extract_route_causal_features.argtypes = [
+                ctypes.c_int32,
+                f64, f64, f64,
+                i32, i64, f64,
+                u8, f64, f64, f64, f64, f64, i32,
+                i32, f64, f64, f64, f64, f64,
+                ctypes.c_int32, ctypes.c_int32, f64, i32, i32, f64,
+                ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
+                ctypes.POINTER(ctypes.c_int32),
+            ]
+            lib.cpp_extract_route_causal_features.restype = ctypes.c_void_p
 
-        lib.cpp_get_causal_feature_counts.argtypes = [
-            ctypes.c_void_p,
-            ctypes.POINTER(ctypes.c_int64),
-            i64,
-        ]
-        lib.cpp_get_causal_feature_counts.restype = None
+            lib.cpp_get_causal_feature_counts.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_int64),
+                i64,
+            ]
+            lib.cpp_get_causal_feature_counts.restype = None
 
-        lib.cpp_copy_causal_features.argtypes = [
-            ctypes.c_void_p,
-            f32, i32, i64, i64, i32, f64, f64, f64, f64, f64, f64,
-        ]
-        lib.cpp_copy_causal_features.restype = None
+            lib.cpp_copy_causal_features.argtypes = [
+                ctypes.c_void_p,
+                f32, i32, i64, i64, i32, f64, f64, f64, f64, f64, f64,
+            ]
+            lib.cpp_copy_causal_features.restype = None
 
-        lib.cpp_free_causal_features.argtypes = [ctypes.c_void_p]
-        lib.cpp_free_causal_features.restype = None
+            lib.cpp_free_causal_features.argtypes = [ctypes.c_void_p]
+            lib.cpp_free_causal_features.restype = None
 
-        _LIB = lib
-    except Exception:
-        _LIB = None
-    return _LIB
+            _LIB = lib
+        except Exception:
+            _LIB = None
+        finally:
+            _LOAD_TRIED = True
+        return _LIB
 
 
 def is_native_available() -> bool:
