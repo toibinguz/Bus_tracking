@@ -2,9 +2,10 @@
 Module 3 - Step 3.1: Historical Baseline Travel Time Matrix & Temporal Split Engine
 Strictly complies with docs/03_SILVER_TRAJECTORY_CONTINUITY_AND_ETA_CHECKLIST.md
 and docs/04_TECHNICAL_DEBT_AND_OPEN_ISSUES_LEDGER.md:
-- Enforces strict temporal split:
-    * Train Set : dt <= TRAIN_SPLIT_END_DATE ('2026-10-31')
-    * Test Set  : dt >= TEST_SPLIT_START_DATE ('2026-11-01')
+- Enforces strict temporal split via explicit caller parameters:
+    * Fit Set   : dt <= fit_end_date
+    * Train Set : dt <= train_end_date
+    * Test Set  : dt >= test_start_date
 - Uses continuity-aware trip segmentation (`segment_trajectory_into_trips` with `trim_terminals=True`).
 - Extracts station arrival timestamps via linear trajectory interpolation ONLY when bracketed
   by consecutive pings satisfying `0 < dt <= BRACKET_MAX_DT_SEC` (150s) and `0 < ds <= BRACKET_MAX_DS_M` (1000m).
@@ -22,8 +23,7 @@ import sys
 import time
 from uuid import uuid4
 from collections import defaultdict
-from datetime import datetime
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -43,18 +43,14 @@ sys.path.insert(0, BASE_DIR)
 
 from config.hardware_guard import check_memory_pressure, set_process_below_normal_priority
 from config.system_config import (
-    BASELINE_FIT_END_DATE,
     BASELINE_MAX_HOUR_SLOT,
     BASELINE_MIN_HOUR_SLOT,
-    CANONICAL_START_DATE,
     DAY_TYPE_SATURDAY,
     DAY_TYPE_SUNDAY,
     DAY_TYPE_WEEKDAY,
     DEFAULT_DB_PATH,
     SEGMENT_MAX_SPEED_KMPH,
     SEGMENT_MIN_SPEED_KMPH,
-    TEST_SPLIT_START_DATE,
-    TRAIN_SPLIT_END_DATE,
     TZ_HANOI,
 )
 from modules.ingestion.sanitizer.trip_segmenter import (
@@ -93,10 +89,12 @@ def _vehicle_frames(dataset):
 
 
 def build_and_evaluate_baseline_matrix(
-    fit_end_date: Optional[str] = None,
+    fit_end_date: str,
     db_path: Optional[str] = None,
     silver_tel_dir: Optional[str] = None,
     gold_baseline_dir: Optional[str] = None,
+    train_end_date: Optional[str] = None,
+    test_start_date: Optional[str] = None,
 ) -> Dict[str, Any]:
     set_process_below_normal_priority()
     resolved_db = str(db_path) if db_path is not None else DB_PATH
@@ -106,15 +104,20 @@ def build_and_evaluate_baseline_matrix(
         raise ValueError("silver_tel_dir and gold_baseline_dir must be provided")
 
     t0 = time.time()
-    fit_end_date = fit_end_date or BASELINE_FIT_END_DATE
-    date.fromisoformat(fit_end_date)
-    if fit_end_date > TRAIN_SPLIT_END_DATE:
-        raise ValueError('baseline fit cutoff must not extend into test')
+    if not fit_end_date or not str(fit_end_date).strip():
+        raise ValueError("fit_end_date is required")
+    d_fit = date.fromisoformat(fit_end_date)
+    resolved_train_end = train_end_date or fit_end_date
+    d_train_end = date.fromisoformat(resolved_train_end)
+    resolved_test_start = test_start_date or (d_train_end + timedelta(days=1)).isoformat()
+    d_test_start = date.fromisoformat(resolved_test_start)
+    if d_fit > d_train_end or d_train_end >= d_test_start:
+        raise ValueError("expected fit_end_date <= train_end_date < test_start_date")
     print("=" * 88, flush=True)
     print("STEP 3.1 & 3.2: TEMPORAL SPLIT, TRIP SEGMENTATION & LEAK-FREE BASELINE MATRIX", flush=True)
     print(
-        f"Baseline Fit: [{CANONICAL_START_DATE} .. {fit_end_date}] | "
-        f"Train <= {TRAIN_SPLIT_END_DATE} | Test >= {TEST_SPLIT_START_DATE}",
+        f"Baseline Fit <= {fit_end_date} | "
+        f"Train <= {resolved_train_end} | Test >= {resolved_test_start}",
         flush=True,
     )
     print("=" * 88, flush=True)
@@ -189,8 +192,8 @@ def build_and_evaluate_baseline_matrix(
         df_route = df_route.sort_values(["vehicle_id", "direction", "device_epoch"]).reset_index(drop=True)
 
         n_route = len(df_route)
-        n_route_train = int((df_route["dt"] <= TRAIN_SPLIT_END_DATE).sum())
-        n_route_test = int((df_route["dt"] >= TEST_SPLIT_START_DATE).sum())
+        n_route_train = int((df_route["dt"] <= resolved_train_end).sum())
+        n_route_test = int((df_route["dt"] >= resolved_test_start).sum())
         total_pings += n_route
         train_pings += n_route_train
         test_pings += n_route_test
@@ -212,13 +215,13 @@ def build_and_evaluate_baseline_matrix(
                 )
             )
             for dt_s in grp["dt"].tolist():
-                if dt_s <= TRAIN_SPLIT_END_DATE:
+                if dt_s <= resolved_train_end:
                     route_eda_stats[r_code]["train_pings"] += 1
                 else:
                     route_eda_stats[r_code]["test_pings"] += 1
 
             trips = []
-            for window in split_at_dates(pings_tuples, [fit_end_date, TRAIN_SPLIT_END_DATE]):
+            for window in split_at_dates(pings_tuples, [fit_end_date, resolved_train_end]):
                 trips.extend(
                     segment_trajectory_into_trips(
                         window, epoch_idx=1, s_idx=2, shape_len_m=r_len, trim_terminals=True
@@ -227,7 +230,7 @@ def build_and_evaluate_baseline_matrix(
 
             for tr in trips:
                 tr_dt = tr[0][0]
-                is_train = tr_dt <= TRAIN_SPLIT_END_DATE
+                is_train = tr_dt <= resolved_train_end
                 is_fit = tr[-1][0] <= fit_end_date
                 if is_fit:
                     fit_trip_count += 1
@@ -366,7 +369,7 @@ def build_and_evaluate_baseline_matrix(
     cur.execute("CREATE TABLE eta_baseline_manifest(fit_end_date TEXT, train_end_date TEXT, "
                 "test_start_date TEXT, source TEXT, snapshot_id TEXT, build_id TEXT)")
     cur.execute("INSERT INTO eta_baseline_manifest VALUES (?, ?, ?, 'local', NULL, ?)",
-                (fit_end_date, TRAIN_SPLIT_END_DATE, TEST_SPLIT_START_DATE, build_id))
+                (fit_end_date, resolved_train_end, resolved_test_start, build_id))
 
     os.makedirs(resolved_gold, exist_ok=True)
     df_matrix = pd.DataFrame(matrix_rows, columns=list(GOLD_BASELINE_COLUMNS))
@@ -549,4 +552,14 @@ def build_and_evaluate_baseline_matrix(
 
 
 if __name__ == "__main__":
-    build_and_evaluate_baseline_matrix()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--fit-end-date", required=True)
+    parser.add_argument("--train-end-date", default=None)
+    parser.add_argument("--test-start-date", default=None)
+    cli_args = parser.parse_args()
+    build_and_evaluate_baseline_matrix(
+        fit_end_date=cli_args.fit_end_date,
+        train_end_date=cli_args.train_end_date,
+        test_start_date=cli_args.test_start_date,
+    )

@@ -67,7 +67,9 @@ def local(sample):
     root, raw, _ = sample
     out = command(sys.executable, "scripts/batch.py", "local", "--raw-dir", str(raw),
                   "--workspace", str(root / "local"), "--export-features", "--dataset", "fixture",
-                  "--train-to-day", "2026-10-22", "--feature-routes", "02", "--workers", "1").decode("utf-8", errors="replace")
+                  "--silver-start", "2026-10-21", "--fit-end-date", "2026-10-21",
+                  "--train-from-day", "2026-10-22", "--train-to-day", "2026-10-22",
+                  "--test-start", "2026-10-22", "--feature-routes", "02", "--workers", "1").decode("utf-8", errors="replace")
     out = out.replace("\r\n", "\n")
     return json.loads(out[out.index('{\n  "mode"'):])
 
@@ -111,7 +113,9 @@ def test_fallback_and_rebatched_input(sample, local, monkeypatch):
     monkeypatch.setattr(native_bridge, "_LIB", None)
     monkeypatch.setattr(native_bridge, "_LOAD_TRIED", True)
     result = run_local_batch_pipeline(raw_dir=other, workspace=root / "fallback", export_features=True,
-                                     train_to_day="2026-10-22", feature_routes=["02"], dataset="fixture", workers=1)
+                                     silver_start="2026-10-21", fit_end_date="2026-10-21",
+                                     train_from_day="2026-10-22", train_to_day="2026-10-22",
+                                     test_start="2026-10-22", feature_routes=["02"], dataset="fixture", workers=1)
     for key, path, columns in (
         ("silver", "silver_path", ["event_id"]),
         ("gold_baseline", "gold_data_path", ["route_code","direction","from_station_order","to_station_order","day_type","hour_slot"]),
@@ -175,7 +179,10 @@ def test_docker_pipeline_matches_local(sample, local):
            "--total-executor-cores", "1", "--conf", "spark.executorEnv.PYTHONPATH=/workspace",
            "--conf", "spark.ui.enabled=false", "/workspace/scripts/batch.py", "hdfs", "silver",
            "--reference", "hdfs://namenode:8020"+ns+"/"+ref_path, "--batch-id", *batch_ids,
-           "--partitions", "2", "--export-features", "--to-day", "2026-10-22", "--feature-routes", "02"]
+           "--partitions", "2", "--export-features",
+           "--silver-start", "2026-10-21", "--fit-end-date", "2026-10-21",
+           "--from-day", "2026-10-22", "--to-day", "2026-10-22", "--test-start", "2026-10-22",
+           "--feature-routes", "02"]
     res = subprocess.run(cmd, capture_output=True, timeout=360)
     assert res.returncode == 0, res.stderr.decode(errors="replace")[-9000:]
     results = dict(line.split("=",1) for line in res.stdout.decode().splitlines() if "_RESULT=" in line)

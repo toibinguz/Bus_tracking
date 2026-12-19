@@ -9,10 +9,7 @@ import math
 from pathlib import Path
 from typing import Optional, Tuple
 
-from config.system_config import (
-    BASELINE_FIT_END_DATE, CANONICAL_START_DATE, TEST_SPLIT_START_DATE,
-    TEST_SPLIT_END_DATE, TZ_HANOI,
-)
+from config.system_config import TZ_HANOI
 
 FORECAST_SECONDS = 120.0
 MAX_SESSION_EVENTS = 20000
@@ -53,40 +50,62 @@ def split_epoch(value):
 class PipelineSpec:
     stages: Tuple[str, ...]
     routes: Optional[Tuple[str, ...]]
-    fit_end_date: str = BASELINE_FIT_END_DATE
+    fit_end_date: Optional[str] = None
     from_day: Optional[str] = None
     to_day: Optional[str] = None
     test_start: Optional[str] = None
     validation_start: Optional[str] = None
     forecast_every: float = FORECAST_SECONDS
-    silver_start: str = CANONICAL_START_DATE
+    silver_start: Optional[str] = None
     feature_routes: Optional[Tuple[str, ...]] = None
 
     def __post_init__(self):
-        if self.from_day is None:
-            computed_from = (date.fromisoformat(self.fit_end_date) + timedelta(days=1)).isoformat()
-            object.__setattr__(self, "from_day", computed_from)
-        if self.to_day is None:
-            default_to = TEST_SPLIT_END_DATE if "features" in self.stages else self.fit_end_date
-            object.__setattr__(self, "to_day", default_to)
-        if self.test_start is None:
-            default_test = TEST_SPLIT_START_DATE if "features" in self.stages else self.from_day
-            object.__setattr__(self, "test_start", default_test)
         if not self.stages or set(self.stages).difference(STAGES):
             raise ValueError("unknown or empty pipeline stages")
-        d_silver = date.fromisoformat(self.silver_start)
-        d_fit = date.fromisoformat(self.fit_end_date)
-        if d_silver > d_fit:
+
+        if "silver" in self.stages:
+            if not self.silver_start or not str(self.silver_start).strip():
+                raise ValueError("silver_start is required when 'silver' stage is enabled")
+        if "baseline" in self.stages or "serving" in self.stages:
+            if not self.fit_end_date or not str(self.fit_end_date).strip():
+                raise ValueError("fit_end_date is required when 'baseline' or 'serving' stage is enabled")
+
+        d_silver = date.fromisoformat(self.silver_start) if self.silver_start is not None else None
+        d_fit = date.fromisoformat(self.fit_end_date) if self.fit_end_date is not None else None
+        if d_silver is not None and d_fit is not None and d_silver > d_fit:
             raise ValueError("silver_start exceeds baseline fit_end_date")
-        date.fromisoformat(self.from_day)
-        date.fromisoformat(self.to_day)
-        date.fromisoformat(self.test_start)
-        if self.validation_start:
+
+        if self.from_day is None and d_fit is not None:
+            object.__setattr__(self, "from_day", (d_fit + timedelta(days=1)).isoformat())
+
+        if "features" in self.stages:
+            if not self.from_day or not str(self.from_day).strip():
+                raise ValueError("from_day is required when 'features' stage is enabled")
+            if not self.to_day or not str(self.to_day).strip():
+                raise ValueError("to_day is required when 'features' stage is enabled")
+            if not self.test_start or not str(self.test_start).strip():
+                raise ValueError("test_start is required when 'features' stage is enabled")
+        elif d_fit is not None:
+            if self.to_day is None:
+                object.__setattr__(self, "to_day", self.fit_end_date)
+            if self.test_start is None:
+                object.__setattr__(self, "test_start", self.from_day)
+
+        if self.from_day is not None:
+            date.fromisoformat(self.from_day)
+        if self.to_day is not None:
+            date.fromisoformat(self.to_day)
+        if self.test_start is not None:
+            date.fromisoformat(self.test_start)
+        if self.validation_start is not None:
             date.fromisoformat(self.validation_start)
+
         if self.feature_routes is not None and self.routes is not None and set(self.feature_routes).difference(self.routes):
             raise ValueError("feature routes must belong to Silver scope")
         if "features" in self.stages:
-            if d_fit >= date.fromisoformat(self.from_day) or date.fromisoformat(self.from_day) > date.fromisoformat(self.to_day):
+            d_from = date.fromisoformat(self.from_day)
+            d_to = date.fromisoformat(self.to_day)
+            if (d_fit is not None and d_fit >= d_from) or d_from > d_to:
                 raise ValueError("feature window overlaps fitting or is reversed")
             if not math.isfinite(self.forecast_every) or self.forecast_every <= 0:
                 raise ValueError("forecast cadence must be positive")
@@ -99,6 +118,8 @@ class PipelineSpec:
         d_from = date.fromisoformat(self.from_day)
         if d_test > d_from:
             return min(date.fromisoformat(self.to_day), d_test - timedelta(days=1)).isoformat()
+        if self.fit_end_date is None:
+            return str(self.to_day)
         return max(self.fit_end_date, self.to_day)
 
     @property
@@ -159,6 +180,7 @@ def run_pipeline(spec, adapter):
                 feat_spec = results["features"].get("spec") if isinstance(results["features"].get("spec"), dict) else {}
                 spec = replace(
                     spec,
+                    silver_start=feat_spec.get("silver_start", spec.silver_start),
                     fit_end_date=results["baseline"]["fit_end_date"],
                     from_day=feat_spec.get("from_day", spec.from_day),
                     to_day=feat_spec.get("to_day", spec.to_day),

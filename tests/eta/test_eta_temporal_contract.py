@@ -17,15 +17,15 @@ def test_trip_windows_cannot_share_label_brackets_across_splits():
 
 
 def test_new_training_rejects_missing_overlapping_or_corrupt_feature_provenance(tmp_path):
-    with pytest.raises(ValueError,match='lacks provenance'):require_validation_provenance(tmp_path)
+    with pytest.raises(ValueError,match='lacks provenance'):require_validation_provenance(tmp_path,'2026-10-24')
     part=tmp_path/'part.parquet';part.write_bytes(b'input')
     manifest=dict(baseline_fit_end_date='2026-10-24',files={'part.parquet':hashlib.sha256(part.read_bytes()).hexdigest()})
     path=tmp_path/'feature_store_manifest.json';path.write_text(json.dumps(manifest))
-    with pytest.raises(ValueError,match='overlaps validation'):require_validation_provenance(tmp_path)
+    with pytest.raises(ValueError,match='overlaps validation'):require_validation_provenance(tmp_path,'2026-10-24')
     manifest['baseline_fit_end_date']='2026-10-23';path.write_text(json.dumps(manifest))
-    assert require_validation_provenance(tmp_path)==manifest
+    assert require_validation_provenance(tmp_path,'2026-10-24')==manifest
     part.write_bytes(b'changed')
-    with pytest.raises(ValueError,match='hash mismatch'):require_validation_provenance(tmp_path)
+    with pytest.raises(ValueError,match='hash mismatch'):require_validation_provenance(tmp_path,'2026-10-24')
 
 
 @pytest.mark.parametrize('fit_end,expected_fit',[('2026-10-31',1),('2026-10-23',0),('2026-10-26',0)])

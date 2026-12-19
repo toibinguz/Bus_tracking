@@ -217,7 +217,9 @@ def test_sync_gold_to_serving_db_produces_5_tables_and_loads_in_data_access(tmp_
     # A truncated build must leave the previously published DB readable.
     (gold_dir.parent / "manifest.json").write_text(json.dumps({"row_count": len(rows) + 1}))
     with pytest.raises(ValueError, match="row count mismatch"):
-        sync_gold_to_serving_db(source_db=source_db, output_db=output_db, gold_parquet_dir=gold_dir)
+        sync_gold_to_serving_db(
+            source_db=source_db, output_db=output_db, gold_parquet_dir=gold_dir, fit_end_date="2026-10-23"
+        )
 
     da = DataAccess(db_path=str(output_db))
     assert "02" in da.route_idx_by_code

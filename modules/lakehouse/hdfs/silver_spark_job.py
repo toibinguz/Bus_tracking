@@ -12,7 +12,7 @@ from modules.lakehouse.hdfs.hf_bronze import encoded, digest
 from modules.lakehouse.hdfs.history_execution import read_batches
 from modules.lakehouse.pipeline.silver import merge_bus, project_vehicles, event_pair, ordered_event
 
-from config.system_config import BASELINE_FIT_END_DATE, HDFS_DEFAULT_ROOT
+from config.system_config import HDFS_DEFAULT_ROOT
 
 HDFS = HDFS_DEFAULT_ROOT
 PUBLICATIONS = HDFS + '/_published/history_snapshots'
@@ -38,9 +38,10 @@ def main():
     parser.add_argument("--routes", nargs="+")
     parser.add_argument("--build-gold", action="store_true")
     parser.add_argument("--export-features", action="store_true")
+    parser.add_argument("--silver-start", required=True)
     parser.add_argument("--from-day", default=None)
     parser.add_argument("--to-day", default=None)
-    parser.add_argument("--fit-end-date", default=BASELINE_FIT_END_DATE)
+    parser.add_argument("--fit-end-date", default=None)
     parser.add_argument("--test-start", default=None)
     parser.add_argument("--validation-start")
     parser.add_argument("--forecast-every", type=float, default=FORECAST_SECONDS)

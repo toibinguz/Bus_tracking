@@ -3,20 +3,19 @@ from argparse import Namespace
 import json
 from pathlib import Path
 
-from config.system_config import CONFIG_FILE
+from config.system_config import CONFIG_FILE, HDFS_BASE_PREFIX
 from modules.lakehouse.pipeline.spec import PipelineSpec, resolve_routes, FORECAST_SECONDS
-from config.system_config import BASELINE_FIT_END_DATE, CANONICAL_START_DATE, HDFS_BASE_PREFIX
 
 
 def cli_spec(args, stages):
     catalog = json.loads((Path(__file__).resolve().parents[3] / CONFIG_FILE).read_text(encoding="utf-8"))
     routes = resolve_routes(args.routes, args.all_routes, catalog)
-    return PipelineSpec(stages, routes, getattr(args, "fit_end_date", BASELINE_FIT_END_DATE),
+    return PipelineSpec(stages, routes, getattr(args, "fit_end_date", None),
                         getattr(args, "from_day", None), getattr(args, "to_day", None),
                         getattr(args, "test_start", None),
                         None if getattr(args, "no_valid", False) else getattr(args, "validation_start", None),
                         getattr(args, "forecast_every", FORECAST_SECONDS),
-                        silver_start=getattr(args, "silver_start", CANONICAL_START_DATE),
+                        silver_start=getattr(args, "silver_start", None),
                         feature_routes=tuple(sorted(set(args.feature_routes))) if getattr(args, "feature_routes", None) else None)
 
 

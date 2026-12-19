@@ -125,6 +125,7 @@ def test_ac1_1_post_nov19_window_and_logic_version_invariance(tmp_path):
     args = SimpleNamespace(
         routes=["02"],
         all_routes=False,
+        silver_start="2026-12-01",
         fit_end_date="2026-12-05",
         to_day="2026-12-15",
         test_start="2026-12-12",
@@ -333,6 +334,7 @@ def test_ac1_6_zero_temp_leak_on_failures(tmp_path):
         with pytest.raises(OSError, match="disk full"):
             run_local_batch_pipeline(
                 data_root=root,
+                silver_start="2026-12-03",
                 fit_end_date="2026-12-04",
                 routes=["02"],
                 export_features=False,
@@ -379,6 +381,7 @@ def test_b01_audit_regression_post_nov19_baseline_and_relpath_safety(tmp_path, m
 
     res_1 = run_local_batch_pipeline(
         data_root=root_1,
+        silver_start="2026-12-03",
         fit_end_date="2026-12-05",
         routes=["02"],
         export_features=False,
@@ -386,6 +389,7 @@ def test_b01_audit_regression_post_nov19_baseline_and_relpath_safety(tmp_path, m
     )
     res_2 = run_local_batch_pipeline(
         data_root=root_2,
+        silver_start="2026-12-03",
         fit_end_date="2026-12-04",
         routes=["02"],
         export_features=False,

@@ -1,7 +1,7 @@
 """
 Sync tool: Download canonical bus and incident data from Hugging Face Dataset
 directly into canonical local hierarchy: data/raw/YYYY-MM-DD/{bus,incidents}/*.jsonl
-Usage: python scripts/crawl.py sync [--from-date 2026-10-08] [--to-date 2026-11-19] [--categories bus incidents] [--prune-extra]
+Usage: python scripts/crawl.py sync --from-date YYYY-MM-DD --to-date YYYY-MM-DD [--categories bus incidents] [--prune-extra]
 """
 
 import argparse
@@ -21,10 +21,8 @@ if sys.stdout.encoding != "utf-8":
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from config import (
-    CANONICAL_START_DATE,
     HF_DATASET_ID,
     RAW_DATA_DIR,
-    TEST_SPLIT_END_DATE,
     get_hf_token,
 )
 
@@ -64,8 +62,8 @@ def _prune_extra_local(output_dir: Path, valid_dates: set[str], valid_categories
 
 def sync_from_hf(
     *,
-    from_date: str = CANONICAL_START_DATE,
-    to_date: str = TEST_SPLIT_END_DATE,
+    from_date: str,
+    to_date: str,
     categories: list[str] | tuple[str, ...] = ("bus", "incidents"),
     output_dir: str | Path = RAW_DATA_DIR,
     prune_extra: bool = False,
@@ -135,8 +133,8 @@ def sync_from_hf(
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--from-date", default=CANONICAL_START_DATE)
-    parser.add_argument("--to-date", default=TEST_SPLIT_END_DATE)
+    parser.add_argument("--from-date", required=True)
+    parser.add_argument("--to-date", required=True)
     parser.add_argument("--categories", nargs="+", default=["bus", "incidents"])
     parser.add_argument("--output-dir", default=RAW_DATA_DIR)
     parser.add_argument("--prune-extra", action="store_true")

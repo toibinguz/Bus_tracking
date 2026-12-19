@@ -10,8 +10,6 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
-from config.system_config import BASELINE_FIT_END_DATE
-
 _NATIVE_DIR = Path(__file__).resolve().parent
 _LIB: Optional[ctypes.CDLL] = None
 _LOAD_TRIED = False
@@ -218,10 +216,20 @@ def build_route_baseline_native(
     dir_ints: np.ndarray,
     epochs: np.ndarray,
     s_vals: np.ndarray,
-    fit_end_date: str = BASELINE_FIT_END_DATE,
+    fit_end_date: str,
     train_end_date: Optional[str] = None,
 ) -> Optional[List[Dict[str, Any]]]:
     """Compute segment baseline cells for 1 route in C++17; returns None if binary unavailable."""
+    if not isinstance(fit_end_date, str) or not fit_end_date.strip():
+        raise ValueError("fit_end_date is required")
+    fit_day = (date.fromisoformat(fit_end_date) - date(1970, 1, 1)).days
+    if train_end_date is not None:
+        if not isinstance(train_end_date, str) or not train_end_date.strip():
+            raise ValueError("train_end_date must be a valid ISO date string when provided")
+        train_day = (date.fromisoformat(train_end_date) - date(1970, 1, 1)).days
+    else:
+        train_day = fit_day
+
     lib = _load_native_lib()
     if lib is None:
         return None
@@ -234,8 +242,6 @@ def build_route_baseline_native(
 
     s_go_arr = np.ascontiguousarray([float(x[3]) for x in stations_go_full], dtype=np.float64)
     s_re_arr = np.ascontiguousarray([float(x[3]) for x in stations_re_full], dtype=np.float64)
-    fit_day = (date.fromisoformat(fit_end_date) - date(1970, 1, 1)).days
-    train_day = (date.fromisoformat(train_end_date or fit_end_date) - date(1970, 1, 1)).days
 
     v_arr = np.ascontiguousarray(vehicle_ids, dtype=np.int32)
     d_arr = np.ascontiguousarray(dir_ints, dtype=np.int32)

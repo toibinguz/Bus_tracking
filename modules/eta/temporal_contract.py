@@ -5,8 +5,6 @@ from itertools import groupby
 from pathlib import Path
 import json
 
-MODEL_VALIDATION_START_DATE = '2026-10-24'
-
 
 def split_at_dates(pings, cutoffs):
     cutoffs=sorted(set(cutoffs))
@@ -18,7 +16,10 @@ def split_at_dates(pings, cutoffs):
     return [list(group) for _,group in groupby(pings,key=window)]
 
 
-def require_validation_provenance(feature_root, validation_start=MODEL_VALIDATION_START_DATE):
+def require_validation_provenance(feature_root, validation_start):
+    if not validation_start:
+        raise ValueError('validation_start is required')
+    date.fromisoformat(validation_start)
     path=Path(feature_root)/'feature_store_manifest.json'
     if not path.is_file():
         raise ValueError('feature store lacks provenance; rebuild before training a new accepted model')

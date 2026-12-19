@@ -6,8 +6,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from config.system_config import (BASELINE_FIT_END_DATE, CANONICAL_START_DATE, CONFIG_FILE, DEFAULT_DB_PATH,
-                                  HF_DATASET_ID, LOCAL_LAKEHOUSE_ROOT, TEST_SPLIT_END_DATE, TEST_SPLIT_START_DATE)
+from config.system_config import CONFIG_FILE, DEFAULT_DB_PATH, HF_DATASET_ID, LOCAL_LAKEHOUSE_ROOT
 from modules.ingestion.gtfs import ingest_busmap_canonical as gtfs
 from modules.lakehouse.hdfs.reference_export import load_reference
 from modules.lakehouse.layout import DataLayout, WindowPolicy, discover_raw_days
@@ -61,12 +60,6 @@ def run_local_batch_pipeline(
         validation_start = validation_start if validation_start is not None else resolved["validation_start"]
         test_start = test_start or resolved["test_start"]
         train_to_day = train_to_day or resolved["to_day"]
-    else:
-        silver_start = silver_start or CANONICAL_START_DATE
-        fit_end_date = fit_end_date or BASELINE_FIT_END_DATE
-        if export_features or stage == "features":
-            train_to_day = train_to_day or TEST_SPLIT_END_DATE
-            test_start = test_start or TEST_SPLIT_START_DATE
 
     catalog = json.loads((ROOT / CONFIG_FILE).read_text(encoding="utf-8"))
     selected = resolve_routes(routes, not active_routes_only, catalog)
@@ -102,6 +95,7 @@ def main():
     parser.add_argument("--lakehouse-dir", type=Path, default=None)
     parser.add_argument("--db-path", type=Path, default=None)
     parser.add_argument("--workspace", type=Path, default=None, help="Optional isolated workspace dir overriding --lakehouse-dir/--db-path")
+    parser.add_argument("--silver-start", default=None)
     parser.add_argument("--fit-end-date", default=None)
     parser.add_argument("--all-routes", action="store_true", help="Include discontinued routes outside CONFIG_FILE")
     parser.add_argument("--no-clean", action="store_true", help="Compatibility flag; versioned builds always retain prior publications")
@@ -124,6 +118,7 @@ def main():
         db_path=args.db_path,
         workspace=args.workspace,
         data_root=args.data_root,
+        silver_start=args.silver_start,
         fit_end_date=args.fit_end_date,
         active_routes_only=not args.all_routes,
         clean=not args.no_clean, feature_routes=args.feature_routes, validation_start=args.validation_start,

@@ -21,10 +21,10 @@ def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--snapshot", required=True, help="Published 64-hex Silver/Gold snapshot ID")
-    parser.add_argument("--from-day", default=None)
-    parser.add_argument("--to-day", default=None)
+    parser.add_argument("--from-day", required=True)
+    parser.add_argument("--to-day", required=True)
     parser.add_argument("--validation-start", default=None)
-    parser.add_argument("--test-start", default=None)
+    parser.add_argument("--test-start", required=True)
     parser.add_argument("--no-valid", action="store_true")
     parser.add_argument("--forecast-every", type=float, default=FORECAST_SECONDS)
     parser.add_argument("--routes", nargs="+", help="Optional subset of route_code values")
@@ -60,7 +60,7 @@ def execute(spec, args, source, baseline_manifest):
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
 
-    from config.system_config import BASELINE_FIT_END_DATE, HDFS_DEFAULT_ROOT
+    from config.system_config import HDFS_DEFAULT_ROOT
     from modules.lakehouse.hdfs.hf_bronze import digest, encoded
     from modules.lakehouse.hdfs.gold_publication import publish_gold
 
@@ -71,6 +71,12 @@ def execute(spec, args, source, baseline_manifest):
 
     if len(args.snapshot) != 64 or any(c not in "0123456789abcdef" for c in args.snapshot):
         raise ValueError("invalid snapshot ID")
+    if not isinstance(baseline_manifest, dict):
+        raise ValueError("baseline manifest must be a dict")
+    fit_end_date = baseline_manifest.get("fit_end_date")
+    if not isinstance(fit_end_date, str) or not fit_end_date.strip():
+        raise ValueError("baseline manifest missing required fit_end_date")
+    date.fromisoformat(fit_end_date)
     first_day = date.fromisoformat(spec.from_day)
     last_day = date.fromisoformat(spec.to_day)
     if first_day > last_day or args.forecast_every <= 0 or args.partitions < 1:
@@ -100,7 +106,6 @@ def execute(spec, args, source, baseline_manifest):
         reference = json.loads(ref_raw)
 
         gold_baseline_root = f"{gold_baseline_root_prefix}/snapshot={args.snapshot}"
-        fit_end_date = baseline_manifest.get("fit_end_date", BASELINE_FIT_END_DATE)
         validation_day = spec.validation_start or spec.test_start
         validation_epoch, test_epoch = spec.validation_epoch, spec.test_epoch
         if date.fromisoformat(fit_end_date) >= first_day:

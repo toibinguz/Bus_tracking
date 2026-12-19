@@ -64,7 +64,6 @@ HF_SYNC_INTERVAL_SEC = 600                 # 10 phút đồng bộ lên Hugging 
 # -------------------------------------------------------------
 # 5. DATA QUALITY, FRENET PROJECTION & KINEMATIC THRESHOLDS
 # -------------------------------------------------------------
-CANONICAL_START_DATE = "2026-10-08"          # Ngày bắt đầu chiến dịch dữ liệu chuẩn
 RAW_DATA_DIR = "data/raw"                    # Thư mục chuẩn duy nhất chứa dữ liệu thô JSONL
 
 METERS_PER_DEG_LON_EQUATOR = 111320.0        # Hệ số quy đổi kinh độ sang mét tại xích đạo (WGS84)
@@ -111,11 +110,6 @@ OPERATING_START_HOUR = 5.0
 OPERATING_END_HOUR = 22.0
 SPEED_POLLER_START_HHMM = (4, 45)
 SPEED_POLLER_END_HHMM = (22, 30)
-
-BASELINE_FIT_END_DATE = "2026-10-21"         # Ngày kết thúc tập fit Baseline (2026-10-08 -> 2026-10-21)
-TRAIN_SPLIT_END_DATE = "2026-11-12"          # Ngày kết thúc tập Train ML (2026-10-22 -> 2026-11-12)
-TEST_SPLIT_START_DATE = "2026-11-13"         # Ngày bắt đầu tập Test độc lập (2026-11-13 ->)
-TEST_SPLIT_END_DATE = "2026-11-19"           # Ngày kết thúc tập Test chuẩn (đồng bộ causal_eta_v3)
 
 BRACKET_MAX_DT_SEC = 150.0                   # Khoảng kẹp thời gian tối đa nội suy thời điểm qua trạm (s)
 BRACKET_MAX_DS_M = 1000.0                    # Khoảng kẹp không gian cơ sở nội suy thời điểm qua trạm (m)

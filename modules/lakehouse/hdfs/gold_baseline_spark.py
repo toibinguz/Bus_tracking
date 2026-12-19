@@ -12,14 +12,13 @@ build_route_baseline_spark = compute_route_baseline
 
 from modules.lakehouse.pipeline.spec import run_pipeline, stage_manifest, validate_counts
 from modules.lakehouse.hdfs.spark_adapter import SparkAdapter, cli_spec
-from config.system_config import BASELINE_FIT_END_DATE
 
 
 def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--snapshot", required=True, help="Published 64-hex Silver snapshot ID")
-    parser.add_argument("--fit-end-date", default=BASELINE_FIT_END_DATE)
+    parser.add_argument("--fit-end-date", required=True)
     parser.add_argument("--routes", nargs="+", help="Optional subset of route_code values")
     parser.add_argument("--partitions", type=int, default=16)
     parser.add_argument("--all-routes", action="store_true")

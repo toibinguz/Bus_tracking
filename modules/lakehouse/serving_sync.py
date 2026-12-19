@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import date
 import hashlib
 import subprocess
 import tempfile
@@ -16,7 +17,7 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from config.system_config import BASELINE_FIT_END_DATE, DEFAULT_DB_PATH, HDFS_BASE_PREFIX
+from config.system_config import DEFAULT_DB_PATH, HDFS_BASE_PREFIX
 from modules.ingestion.gtfs import ingest_busmap_canonical as gtfs
 from modules.lakehouse.hdfs.hf_bronze import DockerHdfs
 from modules.lakehouse.layout import resolve_manifest
@@ -114,7 +115,7 @@ def _resolve_local_gold_dir(gold_dir: Path, published: dict) -> tuple[Path, Path
     return Path(published["gold_data_path"]), None
 
 
-def _read_gold_from_local(gold_dir: Path, fit_end_date: str):
+def _read_gold_from_local(gold_dir: Path, fit_end_date: str | None = None):
     import pyarrow.dataset as ds
 
     if not gold_dir.exists():
@@ -159,7 +160,7 @@ def sync_gold_to_serving_db(
     output_db: Path,
     snapshot_id: str | None = None,
     gold_parquet_dir: Path | None = None,
-    fit_end_date: str = BASELINE_FIT_END_DATE,
+    fit_end_date: str | None = None,
     train_end_date: str | None = None,
     test_start_date: str | None = None,
     compose_file: Path = ROOT / "docker-compose.hdfs.yml",
@@ -179,18 +180,30 @@ def sync_gold_to_serving_db(
         batches, manifest = _read_gold_from_local(Path(gold_parquet_dir).resolve(), fit_end_date)
 
     spec_meta = manifest.get("spec") if isinstance(manifest.get("spec"), dict) else {}
-    resolved_fit = str(manifest.get("fit_end_date") or spec_meta.get("fit_end_date") or fit_end_date)
+    if "fit_end_date" in manifest and (not isinstance(manifest["fit_end_date"], str) or not manifest["fit_end_date"].strip()):
+        raise ValueError("Gold manifest contains empty or invalid fit_end_date")
+    resolved_fit_raw = (
+        manifest["fit_end_date"]
+        if "fit_end_date" in manifest
+        else (spec_meta.get("fit_end_date") if spec_meta.get("fit_end_date") is not None else fit_end_date)
+    )
+    if not isinstance(resolved_fit_raw, str) or not resolved_fit_raw.strip():
+        raise ValueError("fit_end_date is required when Gold manifest does not specify fit_end_date")
+    resolved_fit = resolved_fit_raw
+    date.fromisoformat(resolved_fit)
     resolved_train_end = str(
         train_end_date
         or manifest.get("train_end_date")
         or resolved_fit
     )
+    date.fromisoformat(resolved_train_end)
     resolved_test_start = str(
         test_start_date
         or manifest.get("test_start_date")
         or spec_meta.get("test_start")
         or resolved_train_end
     )
+    date.fromisoformat(resolved_test_start)
 
     num_rows = 0
 
@@ -295,7 +308,7 @@ def main():
     src_group = parser.add_mutually_exclusive_group(required=True)
     src_group.add_argument("--snapshot", help="64-hex HDFS snapshot ID to pull Gold Baseline from")
     src_group.add_argument("--gold-parquet", type=Path, help="Local Gold Parquet directory")
-    parser.add_argument("--fit-end-date", default=BASELINE_FIT_END_DATE)
+    parser.add_argument("--fit-end-date", default=None)
     args = parser.parse_args()
 
     result = sync_gold_to_serving_db(
