@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+import time
 from uuid import uuid4
 
 import pyarrow as pa
@@ -92,6 +93,7 @@ class LocalAdapter:
         train_max_depth: int = 4,
         train_device: str = "cpu",
         train_use_validation: bool = True,
+        logger=None,
     ):
         self.raw = raw
         self.root = lakehouse
@@ -106,8 +108,13 @@ class LocalAdapter:
         self.train_max_depth = int(train_max_depth)
         self.train_device = str(train_device)
         self.train_use_validation = bool(train_use_validation)
+        self.logger = logger
         set_process_below_normal_priority()
         self.workers = recommend_workers(workers, per_worker_ram_gb=0.6, min_free_ram_gb=1.5, max_cpu_frac=0.75)
+
+    def _log(self, msg: str, *args) -> None:
+        if self.logger is not None:
+            self.logger.info(msg, *args)
 
     def pin(self, product, inputs):
         if product == "silver" and "baseline" in inputs:
@@ -135,9 +142,11 @@ class LocalAdapter:
     def silver(self, spec, inputs):
         import orjson
 
+        t_stage = time.monotonic()
         build = new_build(self.root / "silver")
         output = build / "route_projected_telemetry"
         output.mkdir()
+        self._log("[silver] START build=%s raw=%s silver_out=%s", build, self.raw, output)
         counts = Counter()
         engines = set()
         batches = []
@@ -205,12 +214,19 @@ class LocalAdapter:
             inc_db.execute("CREATE TABLE incidents(id TEXT, obs_id TEXT, raw TEXT, batch TEXT, PRIMARY KEY(obs_id, batch))")
 
             raw_paths = [p for p in sorted(self.raw.glob("*/*/*.jsonl")) if p.parent.name in ("bus", "incidents", "traffic")]
+            cat_counts = Counter(p.parent.name for p in raw_paths)
+            self._log(
+                "[silver] tmp=%s raw_files=%d (bus=%d incidents=%d traffic=%d)",
+                tmp_dir, len(raw_paths), cat_counts["bus"], cat_counts["incidents"], cat_counts["traffic"],
+            )
+            t_raw = time.monotonic()
             with (
                 pq.ParquetWriter(build / "rejects.parquet", reject_schema, compression="zstd") as rej_writer,
                 pq.ParquetWriter(build / "incident_rejects.parquet", inc_reject_schema, compression="zstd") as irej_writer,
             ):
                 with ExitStack() as route_stack, ThreadPoolExecutor(max_workers=8) as io_pool:
-                    for batch_paths in chunks(raw_paths, 64):
+                    raw_batches = list(chunks(raw_paths, 64))
+                    for bi, batch_paths in enumerate(raw_batches, 1):
                         for category, logical_path, sha, bid, raw in io_pool.map(read_raw_batch, batch_paths):
                             batches.append(dict(batch_id=bid, path=logical_path, content_sha256=sha, category=category))
                             if category == "traffic":
@@ -251,6 +267,12 @@ class LocalAdapter:
                                     inc_batch.append((str(orjson.loads(row["raw_json"])["incident_id"]), row["observation_id"], row["raw_json"], bid))
                             if inc_batch:
                                 inc_db.executemany("INSERT OR IGNORE INTO incidents VALUES(?,?,?,?)", inc_batch)
+                        if bi == len(raw_batches) or bi % 10 == 0:
+                            self._log(
+                                "[silver] raw chunk %d/%d | files=%d/%d | bus=%d inc=%d | %.1fs",
+                                bi, len(raw_batches), len(batches), len(raw_paths),
+                                counts["raw_bus"], counts["raw_incidents"], time.monotonic() - t_raw,
+                            )
                     for rid in list(bus_bufs):
                         flush_route_buf(rid, tmp_dir, route_stack)
                     route_handles.clear()
@@ -305,10 +327,12 @@ class LocalAdapter:
                     if self.workers > 1:
                         silver._get_reference_cache(self.reference)
                     with ThreadPoolExecutor(max(self.workers, 1)) as pool:
-                        for rid in sorted_rids:
+                        for ri, rid in enumerate(sorted_rids, 1):
+                            t_rt = time.monotonic()
                             check_memory_pressure(label="local_silver")
                             route_events = load_unique_route(rid)
                             counts["unique"] += len(route_events)
+                            r_code = route_events[0][1]["route_code"] if route_events else str(rid)
                             lin_rows = [row for _, row in route_events]
                             for batch in chunks(lin_rows, 16384):
                                 lin_writer.write_table(pa.Table.from_pylist(batch, schema=lineage_schema))
@@ -325,6 +349,7 @@ class LocalAdapter:
                                 proj_iter = (project_one(sa) for sa in sessions_iter)
 
                             route_accepted: list[dict] = []
+                            route_rej = 0
                             ses_rows: list[dict] = []
                             for session in proj_iter:
                                 ses_rows.append({
@@ -340,6 +365,7 @@ class LocalAdapter:
                                     if len(reject_rows) >= 8192:
                                         flush_rejects(rej_writer, reject_rows, reject_schema)
                                     counts["projection_reject"] += 1
+                                    route_rej += 1
                                 route_accepted.extend(session["rows"])
                             if ses_rows:
                                 ses_writer.write_table(pa.Table.from_pylist(ses_rows, schema=session_schema))
@@ -353,6 +379,11 @@ class LocalAdapter:
                                     )
                                     part_idx += 1
                                     counts["accepted"] += len(batch)
+                            self._log(
+                                "[silver] route %d/%d code=%s (id=%d) unique=%d accepted=%d rej=%d %.2fs",
+                                ri, len(sorted_rids), r_code, rid,
+                                len(route_events), len(route_accepted), route_rej, time.monotonic() - t_rt,
+                            )
                 flush_rejects(rej_writer, reject_rows, reject_schema)
                 flush_rejects(irej_writer, incident_reject_rows, inc_reject_schema)
 
@@ -385,6 +416,13 @@ class LocalAdapter:
                              basename_template=f"part-{index}-{{i}}.parquet", existing_data_behavior="overwrite_or_ignore")
         fact_count = parquet_count(facts_dir)
         atomic_write(build / "reference.json", encoded(self.reference))
+        self._log(
+            "[silver] DONE id=%s raw_bus=%d unique=%d accepted=%d rej=%d obs=%d inc_facts=%d "
+            "engines=%s facts_out=%s %.2fs",
+            build.name, counts["raw_bus"], counts["unique"], counts["accepted"],
+            counts["reject_bus"] + counts["projection_reject"], counts["observations"], fact_count,
+            sorted(engines), facts_dir, time.monotonic() - t_stage,
+        )
         return publish(build, stage_manifest("silver", spec, engines, build_id=build.name, snapshot_id=build.name,
             silver_path=str(output), snapshot_path=str(build), source_manifests=batches,
             reference_sha256=digest(encoded(self.reference)), accepted_bus_rows=counts["accepted"],
@@ -402,6 +440,7 @@ class LocalAdapter:
                 raise ValueError(f"route has {total} rows, exceeding local limit {self.max_route_events}")
 
     def baseline(self, spec, inputs):
+        t_stage = time.monotonic()
         source = inputs["silver"]
         routes = sorted(Path(source["silver_path"]).glob("route_code=*"))
         if not routes:
@@ -411,6 +450,10 @@ class LocalAdapter:
         data = build / "data"
         data.mkdir()
         fields = arrow_schema(schema.BASELINE)
+        self._log(
+            "[baseline] START build=%s silver=%s out=%s routes=%d fit_end=%s train_end=%s",
+            build, source["silver_path"], data, len(routes), spec.fit_end_date, spec.train_end_date,
+        )
 
         def write_route(route):
             code = route.name.split("=", 1)[1]
@@ -445,12 +488,18 @@ class LocalAdapter:
 
         tiers, engines = Counter(), set()
         with ThreadPoolExecutor(self.workers) as pool:
-            for counts, used in pool.map(write_route, routes):
+            for bi, (counts, used) in enumerate(pool.map(write_route, routes), 1):
                 check_memory_pressure(label="local_baseline")
                 tiers.update(counts)
                 engines.update(used)
+                if bi == len(routes) or bi % 12 == 0:
+                    self._log("[baseline] progress %d/%d routes (tiers=%s)", bi, len(routes), dict(tiers))
         total = parquet_count(data)
         validate_counts(tiers, total, range(4))
+        self._log(
+            "[baseline] DONE id=%s rows=%d tiers=%s engines=%s %.2fs",
+            build.name, total, dict(tiers), sorted(engines), time.monotonic() - t_stage,
+        )
         return publish(build, stage_manifest("baseline", spec, engines, build_id=build.name,
             snapshot_id=source["snapshot_id"], reference_sha256=source["reference_sha256"], fit_end_date=spec.fit_end_date,
             train_end_date=spec.train_end_date, test_start_date=spec.test_start,
@@ -459,6 +508,7 @@ class LocalAdapter:
             self.root)
 
     def features(self, spec, inputs):
+        t_stage = time.monotonic()
         source, base = inputs["silver"], inputs["baseline"]
         build = new_build(self.root / "gold" / "causal_features")
         data = build / "features"
@@ -469,6 +519,10 @@ class LocalAdapter:
         routes = sorted({p.parent.parent.name.split("=",1)[1] for p in parts})
         if not routes:
             raise ValueError("no Silver routes in chosen feature window")
+        self._log(
+            "[features] START build=%s silver=%s baseline=%s out=%s routes=%d silver_parts=%d",
+            build, silver_root, base["gold_data_path"], data, len(routes), len(parts),
+        )
         baseline_rows = list(part_rows(sorted(Path(base["gold_data_path"]).glob("*.parquet"))))
         catalog = sorted({row["route_code"] for row in baseline_rows})
         meta = features.build_route_feature_metadata(self.pinned_reference(source), routes, baseline_rows, catalog)
@@ -516,18 +570,24 @@ class LocalAdapter:
 
         if self.workers > 1 and len(routes) > 1:
             with ThreadPoolExecutor(self.workers) as pool:
-                for counts, used in pool.map(process_route, routes):
+                for fi, (route, (counts, used)) in enumerate(zip(routes, pool.map(process_route, routes)), 1):
                     check_memory_pressure(label="local_features")
                     splits.update(counts)
                     engines.update(used)
+                    self._log("[features] route %d/%d code=%s rows=%d splits=%s", fi, len(routes), route, sum(counts.values()), dict(counts))
         else:
-            for route in routes:
+            for fi, route in enumerate(routes, 1):
                 check_memory_pressure(label="local_features")
                 counts, used = process_route(route)
                 splits.update(counts)
                 engines.update(used)
+                self._log("[features] route %d/%d code=%s rows=%d splits=%s", fi, len(routes), route, sum(counts.values()), dict(counts))
         total = parquet_count(data)
         validate_counts(splits, total, features.SPLIT_NAMES)
+        self._log(
+            "[features] DONE id=%s rows=%d splits=%s engines=%s %.2fs",
+            build.name, total, dict(splits), sorted(engines), time.monotonic() - t_stage,
+        )
         atomic_write(build / "feature_inputs.json", encoded(dict(input_mode="busmap_silver",
             baseline_fit_end_date=spec.fit_end_date, baseline_build_id=base["build_id"], **dict(spec.manifest(), routes=routes))))
         return publish(build, stage_manifest("features", spec, engines, build_id=build.name, snapshot_id=source["snapshot_id"],
@@ -550,6 +610,11 @@ class LocalAdapter:
         feat_build_dir = feat_data_dir.parent
         feat_spec = feat.get("spec") if isinstance(feat.get("spec"), dict) else {}
         build = new_build(self.root / "models")
+        t_stage = time.monotonic()
+        self._log(
+            "[train] START build=%s features_dir=%s device=%s rounds=%d max_depth=%d use_validation=%s",
+            build, feat_data_dir, self.train_device, self.train_rounds, self.train_max_depth, self.train_use_validation,
+        )
         extra_prov = {
             "snapshot_id": source["snapshot_id"],
             "baseline_build_id": base["build_id"],
@@ -595,12 +660,19 @@ class LocalAdapter:
         content = encoded(stage_doc)
         atomic_write(build / "stage_manifest.json", content)
         atomic_write(self.root / "models" / "manifest.json", content)
+        self._log(
+            "[train] DONE id=%s best_iter=%s early_stopped_on_test=%s overall=%s %.2fs",
+            build.name, model_meta["best_iteration"], model_meta["early_stopped_on_test"],
+            model_meta["evaluation"]["overall"], time.monotonic() - t_stage,
+        )
         return resolve_manifest(stage_doc, self.root)
 
     def serving(self, spec, inputs):
+        t_stage = time.monotonic()
         if digest(encoded(self.reference)) != inputs["baseline"]["reference_sha256"]:
             raise ValueError("serving reference differs from pinned Gold baseline")
-        return sync_gold_to_serving_db(
+        self._log("[serving] START gold=%s out_db=%s", inputs["baseline"]["gold_data_path"], self.serving_db)
+        res = sync_gold_to_serving_db(
             source_db=self.static_db,
             output_db=self.serving_db,
             gold_parquet_dir=Path(inputs["baseline"]["gold_data_path"]),
@@ -608,3 +680,5 @@ class LocalAdapter:
             train_end_date=spec.train_end_date,
             test_start_date=spec.test_start,
         )
+        self._log("[serving] DONE out_db=%s build_id=%s fit_end=%s %.2fs", self.serving_db, res.get("build_id"), res.get("fit_end_date"), time.monotonic() - t_stage)
+        return res

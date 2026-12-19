@@ -300,97 +300,158 @@ def run_continuous_batch(
             "use scripts/batch.py hdfs ... + sync --snapshot."
         )
 
+    from config.hardware_guard import inspect_hardware
+    from modules.lakehouse.run_log import batch_run_log, format_hardware_summary
+
     required_days = spec.required_days()
     sync_report: Optional[Dict[str, Any]] = None
-    if sync_hf:
-        from modules.ingestion.crawler.dataset_sync import sync_dates_from_hf
-
-        sync_report = sync_dates_from_hf(
-            dates=required_days,
-            output_dir=layout.raw_dir,
-            refresh=refresh_raw,
-            prune_extra=False,
-            check_remote=True,
+    with batch_run_log(layout.lakehouse_dir / "logs", tag=f"{mode}_{release_mode}") as (log, log_path):
+        hw = inspect_hardware(str(layout.data_root))
+        log.info("=== BATCH RUN START ===")
+        log.info("log_file=%s", log_path)
+        log.info("hardware: %s", format_hardware_summary(hw))
+        log.info(
+            "config: mode=%s release_mode=%s dataset=%s requested_workers=%d "
+            "publish=%s prune=%s keep_releases=%d keep_builds=%d "
+            "sync_hf=%s refresh_raw=%s prune_raw=%s",
+            mode, release_mode, dataset, workers,
+            publish, prune, keep_releases, keep_builds,
+            sync_hf, refresh_raw, prune_outside_window,
         )
-        days = discover_raw_days(layout.raw_dir)
-
-    present_set = set(days)
-    missing_days = [d for d in required_days if d not in present_set]
-    avail_range = f"{days[0]}..{days[-1]}" if days else "none"
-    train_span = f"{win['from_day']}..{win.get('train_end') or (win.get('validation_start') or win['test_start'])}" if require_features else "skip"
-    val_span = f"{win.get('validation_start')}..{win.get('validation_end')}" if (require_features and win.get("validation_start") and win.get("validation_end")) else str(win.get("validation_start"))
-    test_span = f"{win['test_start']}..{win['to_day']}" if require_features else "skip"
-    print(
-        f"[BatchWindow] mode={release_mode} available={len(days)} ({avail_range}) "
-        f"| required={len(required_days)} | silver={win['silver_start']}..{win['fit_end_date']} "
-        f"| train={train_span} | val={val_span} | test={test_span}",
-        flush=True,
-    )
-    if missing_days:
-        print(
-            f"[BatchWindow] WARNING missing_days ({len(missing_days)}): {missing_days}",
-            flush=True,
+        if require_features:
+            log.info(
+                "train_config: device=%s rounds=%d max_depth=%d use_validation=%s",
+                train_device, train_rounds, train_max_depth, train_use_validation,
+            )
+        log.info(
+            "paths: data_root=%s raw_dir=%s lakehouse_dir=%s releases_dir=%s pointer=%s",
+            layout.data_root, layout.raw_dir, layout.lakehouse_dir,
+            layout.releases_dir, layout.current_pointer,
+        )
+        log.info(
+            "routes: %s",
+            "ALL" if selected is None else f"{len(selected)} ({','.join(selected[:8])}{'...' if len(selected) > 8 else ''})",
         )
 
-    layout.lakehouse_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        with TemporaryDirectory() as stage_tmp:
-            tmp_dir = Path(stage_tmp)
-            static_db = tmp_dir / "static_catalog.sqlite"
-            staging_serving_db = tmp_dir / "serving_staging.db"
-            gtfs.main(static_db)
-            reference = load_reference(static_db)
-            adapter = LocalAdapter(
-                layout.raw_dir,
-                layout.lakehouse_dir,
-                reference,
-                static_db,
-                staging_serving_db,
-                dataset,
-                workers,
-                train_rounds=train_rounds,
-                train_max_depth=train_max_depth,
-                train_device=train_device,
-                train_use_validation=train_use_validation,
-            )
-            results = run_pipeline(spec, adapter)
-            silver_res = results["silver"]
-            base_res = results["baseline"]
-            feat_res = results.get("features")
-            train_res = results.get("train")
+        if sync_hf:
+            from modules.ingestion.crawler.dataset_sync import sync_dates_from_hf
 
-            release_dir = package_release(
-                layout.data_root,
-                serving_db_src=staging_serving_db,
-                mode=release_mode,
-                snapshot_id=silver_res["snapshot_id"],
-                baseline_build_id=base_res["build_id"],
-                fit_end_date=base_res["fit_end_date"],
-                routes=base_res["routes"],
-                model_dir_src=train_res["model_dir"] if require_features else None,
-                release_id=release_id,
+            log.info("[hf-sync] checking/syncing %d required days (refresh=%s)...", len(required_days), refresh_raw)
+            sync_report = sync_dates_from_hf(
+                dates=required_days,
+                output_dir=layout.raw_dir,
+                refresh=refresh_raw,
+                prune_extra=False,
+                check_remote=True,
             )
-    except BaseException:
-        _clean_incomplete_layer_builds(layout)
-        cleanup_temp_artifacts(layout.data_root)
-        raise
-
-    release_manifest = _read_json_dict(release_dir / "release_manifest.json", "release_manifest")
-    pointer: Optional[Dict[str, Any]] = None
-    cleanup_summary: Optional[Dict[str, List[str]]] = None
-    pruned_raw_days: List[str] = []
-    if publish:
-        pointer = publish_release(layout.data_root, release_dir)
-        if prune:
-            cleanup_summary = cleanup_workspace(
-                layout.data_root, keep_releases=keep_releases, keep_builds=keep_builds
+            log.info(
+                "[hf-sync] already_local=%d downloaded=%d moved_files=%d missing_on_hf=%s extra_local=%d",
+                len(sync_report.get("already_local_days") or []),
+                len(sync_report.get("download_days") or []),
+                sync_report.get("moved_files", 0),
+                sync_report.get("missing_on_hf_days"),
+                len(sync_report.get("extra_local_days") or []),
             )
-        if prune_outside_window:
-            from modules.ingestion.crawler.dataset_sync import prune_outside_days
+            days = discover_raw_days(layout.raw_dir)
 
-            pruned_raw_days = prune_outside_days(layout.raw_dir, keep_days=required_days)
-    else:
-        cleanup_temp_artifacts(layout.data_root)
+        present_set = set(days)
+        missing_days = [d for d in required_days if d not in present_set]
+        avail_range = f"{days[0]}..{days[-1]}" if days else "none"
+        train_span = f"{win['from_day']}..{win.get('train_end') or (win.get('validation_start') or win['test_start'])}" if require_features else "skip"
+        val_span = f"{win.get('validation_start')}..{win.get('validation_end')}" if (require_features and win.get("validation_start") and win.get("validation_end")) else str(win.get("validation_start"))
+        test_span = f"{win['test_start']}..{win['to_day']}" if require_features else "skip"
+        log.info(
+            "[window] available=%d (%s) required=%d | fit=%s..%s | train=%s | val=%s | test=%s",
+            len(days), avail_range, len(required_days),
+            win["silver_start"], win["fit_end_date"], train_span, val_span, test_span,
+        )
+        if missing_days:
+            log.warning("[window] missing_days (%d): %s", len(missing_days), missing_days)
+
+        layout.lakehouse_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            with TemporaryDirectory() as stage_tmp:
+                tmp_dir = Path(stage_tmp)
+                static_db = tmp_dir / "static_catalog.sqlite"
+                staging_serving_db = tmp_dir / "serving_staging.db"
+                log.info("[staging] tmp_dir=%s static_db=%s staging_serving_db=%s", tmp_dir, static_db, staging_serving_db)
+                gtfs.main(static_db)
+                reference = load_reference(static_db)
+                log.info(
+                    "[reference] routes=%d stations=%d shapes=%d",
+                    len(reference.get("routes", {})),
+                    len(reference.get("stations", [])),
+                    len(reference.get("shapes", {})),
+                )
+                adapter = LocalAdapter(
+                    layout.raw_dir,
+                    layout.lakehouse_dir,
+                    reference,
+                    static_db,
+                    staging_serving_db,
+                    dataset,
+                    workers,
+                    train_rounds=train_rounds,
+                    train_max_depth=train_max_depth,
+                    train_device=train_device,
+                    train_use_validation=train_use_validation,
+                    logger=log,
+                )
+                log.info("[pipeline] effective_workers=%d stages=%s", adapter.workers, stages)
+                results = run_pipeline(spec, adapter)
+                silver_res = results["silver"]
+                base_res = results["baseline"]
+                feat_res = results.get("features")
+                train_res = results.get("train")
+
+                release_dir = package_release(
+                    layout.data_root,
+                    serving_db_src=staging_serving_db,
+                    mode=release_mode,
+                    snapshot_id=silver_res["snapshot_id"],
+                    baseline_build_id=base_res["build_id"],
+                    fit_end_date=base_res["fit_end_date"],
+                    routes=base_res["routes"],
+                    model_dir_src=train_res["model_dir"] if require_features else None,
+                    release_id=release_id,
+                )
+                log.info("[release] packaged release_dir=%s", release_dir)
+        except BaseException:
+            log.exception("[batch] FAILED after %.2fs (log_file=%s)", time.monotonic() - started, log_path)
+            _clean_incomplete_layer_builds(layout)
+            cleanup_temp_artifacts(layout.data_root)
+            raise
+
+        release_manifest = _read_json_dict(release_dir / "release_manifest.json", "release_manifest")
+        pointer: Optional[Dict[str, Any]] = None
+        cleanup_summary: Optional[Dict[str, List[str]]] = None
+        pruned_raw_days: List[str] = []
+        if publish:
+            pointer = publish_release(layout.data_root, release_dir)
+            log.info("[publish] switched pointer=%s -> release_id=%s", layout.current_pointer, pointer.get("release_id"))
+            if prune:
+                cleanup_summary = cleanup_workspace(
+                    layout.data_root, keep_releases=keep_releases, keep_builds=keep_builds
+                )
+                log.info("[cleanup] %s", cleanup_summary)
+            if prune_outside_window:
+                from modules.ingestion.crawler.dataset_sync import prune_outside_days
+
+                pruned_raw_days = prune_outside_days(layout.raw_dir, keep_days=required_days)
+                log.info("[prune-raw] removed %d day(s): %s", len(pruned_raw_days), pruned_raw_days)
+        else:
+            cleanup_temp_artifacts(layout.data_root)
+            log.info("[publish] skipped (no_publish=True); serving pointer unchanged")
+
+        elapsed = round(time.monotonic() - started, 3)
+        log.info(
+            "[release] id=%s db_sha256=%s model_sha256=%s preflight=PASS published=%s",
+            release_dir.name,
+            release_manifest.get("db_sha256"),
+            release_manifest.get("model_sha256"),
+            bool(publish),
+        )
+        log.info("=== BATCH RUN DONE elapsed=%.2fs log_file=%s ===", elapsed, log_path)
 
     return {
         "data_root": str(layout.data_root),
@@ -402,6 +463,7 @@ def run_continuous_batch(
         "missing_days": missing_days,
         "sync_report": sync_report,
         "pruned_raw_days": pruned_raw_days,
+        "log_path": str(log_path),
         "logic_version": silver_res["logic_version"],
         "snapshot_id": silver_res["snapshot_id"],
         "baseline_build_id": base_res["build_id"],
@@ -414,5 +476,5 @@ def run_continuous_batch(
         "published": bool(publish),
         "pointer": pointer,
         "cleanup": cleanup_summary,
-        "elapsed_seconds": round(time.monotonic() - started, 3),
+        "elapsed_seconds": elapsed,
     }

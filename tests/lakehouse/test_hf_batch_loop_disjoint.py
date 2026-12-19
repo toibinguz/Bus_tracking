@@ -193,3 +193,26 @@ def test_batch_cli_hf_loop_flags_and_crawl_dates_validation(tmp_path):
     with pytest.raises(SystemExit) as exc:
         ds.main(["--dates", "2026-10-08", "--from-date", "2026-10-08", "--to-date", "2026-10-09"])
     assert exc.value.code == 2
+
+
+def test_batch_run_log_writes_structured_file(tmp_path):
+    from modules.lakehouse.run_log import batch_run_log, format_hardware_summary
+
+    hw_line = format_hardware_summary({
+        "cpu_physical": 6,
+        "cpu_logical": 12,
+        "ram_avail_gb": 8.5,
+        "ram_total_gb": 16.0,
+        "disk_free_gb": 120.0,
+        "gpu": {"name": "RTX 3050", "vram_free_mb": 5900, "vram_total_mb": 6144, "temp_c": 52},
+    })
+    assert "RTX 3050" in hw_line and "cpu=6P/12L" in hw_line
+
+    with batch_run_log(tmp_path / "logs", tag="unit_test") as (log, log_path):
+        log.info("hardware: %s", hw_line)
+        log.warning("missing_days=['2026-10-10']")
+
+    assert log_path.is_file()
+    content = log_path.read_text(encoding="utf-8")
+    assert "[INFO] hardware: cpu=6P/12L" in content
+    assert "[WARNING] missing_days=['2026-10-10']" in content
