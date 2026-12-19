@@ -236,6 +236,7 @@ def run_continuous_batch(
         if (layout.releases_dir / rid_checked).exists():
             raise ServingReleaseError(f"release already exists: {layout.releases_dir / rid_checked}")
 
+    days = discover_raw_days(layout.raw_dir)
     if explicit_window is not None:
         silver_start = str(explicit_window["silver_start"])
         fit_end_date = str(explicit_window["fit_end_date"])
@@ -263,8 +264,25 @@ def run_continuous_batch(
         )
     else:
         policy = window_policy or WindowPolicy(valid_days=1 if (require_features and train_use_validation) else 0)
-        days = discover_raw_days(layout.raw_dir)
         win = policy.resolve(days, require_features=require_features)
+
+    from modules.lakehouse.layout import find_missing_calendar_days
+
+    window_end = str(win["to_day"] if require_features else win["fit_end_date"])
+    missing_days = find_missing_calendar_days(days, str(win["silver_start"]), window_end)
+    avail_range = f"{days[0]}..{days[-1]}" if days else "none"
+    print(
+        f"[BatchWindow] mode={release_mode} available={len(days)} ({avail_range}) "
+        f"| silver={win['silver_start']}..{win['fit_end_date']} "
+        f"| features={win['from_day'] if require_features else 'skip'}..{win['to_day'] if require_features else 'skip'} "
+        f"| val={win.get('validation_start')} | test={win['test_start'] if require_features else 'skip'}",
+        flush=True,
+    )
+    if missing_days:
+        print(
+            f"[BatchWindow] WARNING missing_days ({len(missing_days)}): {missing_days}",
+            flush=True,
+        )
 
     if require_features and train_use_validation and not win.get("validation_start"):
         raise ValueError(
@@ -353,6 +371,8 @@ def run_continuous_batch(
         "mode": mode,
         "release_mode": release_mode,
         "window": win,
+        "available_days_count": len(days),
+        "missing_days": missing_days,
         "logic_version": silver_res["logic_version"],
         "snapshot_id": silver_res["snapshot_id"],
         "baseline_build_id": base_res["build_id"],

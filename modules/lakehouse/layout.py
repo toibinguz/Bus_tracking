@@ -149,6 +149,24 @@ def discover_raw_days(raw_dir: Path | str) -> List[str]:
     return days
 
 
+def find_missing_calendar_days(
+    available_days: Sequence[str],
+    start_day: str,
+    end_day: str,
+) -> List[str]:
+    """Return sorted ISO calendar dates in [start_day, end_day] absent from available_days."""
+    present = {str(d) for d in available_days}
+    cur = date.fromisoformat(start_day)
+    end = date.fromisoformat(end_day)
+    missing: List[str] = []
+    while cur <= end:
+        iso = cur.isoformat()
+        if iso not in present:
+            missing.append(iso)
+        cur += timedelta(days=1)
+    return missing
+
+
 class WindowPolicy:
     """Resolve non-overlapping date windows from actual available raw/silver days."""
 
@@ -223,7 +241,7 @@ class WindowPolicy:
                     f"insufficient days for baseline_only window: need {self.fit_days}, got {len(days)}"
                 )
             silver_start = days[0]
-            fit_end_date = days[-1]
+            fit_end_date = days[self.fit_days - 1]
             next_day = (date.fromisoformat(fit_end_date) + timedelta(days=1)).isoformat()
             return {
                 "silver_start": silver_start,

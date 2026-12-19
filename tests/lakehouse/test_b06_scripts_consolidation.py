@@ -184,3 +184,50 @@ def test_ac6_3_batch_run_cleanup_rollback_and_hdfs_export_ref_dispatch(tmp_path)
             cwd=str(ROOT), capture_output=True, text=True, timeout=30,
         )
         assert res.returncode != 0, f"Removed subcommand {removed_cmd!r} should fail"
+
+
+def test_batch_run_explicit_dates_missing_days_and_baseline_fit_days(tmp_path):
+    from modules.lakehouse.layout import WindowPolicy, find_missing_calendar_days
+
+    if str(ROOT / "scripts") not in sys.path:
+        sys.path.insert(0, str(ROOT / "scripts"))
+    batch = importlib.import_module("batch")
+
+    # 1. Explicit 6 flags pass explicit_window cleanly
+    with patch("modules.lakehouse.continuous_pipeline.run_continuous_batch") as mock_run:
+        mock_run.return_value = {"release_id": "r-exp", "published": False}
+        rc = batch.main([
+            "run", "--data-root", str(tmp_path), "--release-mode", "full_ml",
+            "--silver-start", "2026-10-08", "--fit-end-date", "2026-10-21",
+            "--from-day", "2026-10-22", "--validation-start", "2026-11-12",
+            "--test-start", "2026-11-13", "--to-day", "2026-11-19", "--dry-run",
+        ])
+        assert rc == 0
+        kw = mock_run.call_args.kwargs
+        assert kw["window_policy"] is None
+        assert kw["explicit_window"] == {
+            "silver_start": "2026-10-08",
+            "fit_end_date": "2026-10-21",
+            "from_day": "2026-10-22",
+            "validation_start": "2026-11-12",
+            "test_start": "2026-11-13",
+            "to_day": "2026-11-19",
+        }
+
+    # 2. Mixing explicit dates and day counts, or omitting required explicit flags -> exit 2
+    bad_argvs = [
+        ["run", "--data-root", str(tmp_path), "--silver-start", "2026-10-08", "--fit-end-date", "2026-10-21", "--fit-days", "14"],
+        ["run", "--data-root", str(tmp_path), "--release-mode", "baseline_only", "--fit-end-date", "2026-10-21"],
+        ["run", "--data-root", str(tmp_path), "--release-mode", "full_ml", "--silver-start", "2026-10-08", "--fit-end-date", "2026-10-21"],
+    ]
+    for argv in bad_argvs:
+        with pytest.raises(SystemExit) as exc:
+            batch.main(argv)
+        assert exc.value.code == 2
+
+    # 3. Missing calendar day detection & baseline_only honoring fit_days
+    days = ["2026-10-08", "2026-10-09", "2026-10-11", "2026-10-12"]
+    assert find_missing_calendar_days(days, "2026-10-08", "2026-10-12") == ["2026-10-10"]
+    win = WindowPolicy(fit_days=2).resolve(days, require_features=False)
+    assert win["silver_start"] == "2026-10-08"
+    assert win["fit_end_date"] == "2026-10-09"

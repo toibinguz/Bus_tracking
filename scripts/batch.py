@@ -39,10 +39,16 @@ def _run_continuous(rest: Sequence[str]) -> int:
     parser.add_argument("--release-mode", choices=("full_ml", "baseline_only"), default="full_ml")
     parser.add_argument("--routes", nargs="*")
     parser.add_argument("--all-routes", action="store_true")
-    parser.add_argument("--fit-days", type=int, default=14)
+    parser.add_argument("--silver-start", default=None)
+    parser.add_argument("--fit-end-date", default=None)
+    parser.add_argument("--from-day", default=None)
+    parser.add_argument("--validation-start", default=None)
+    parser.add_argument("--test-start", default=None)
+    parser.add_argument("--to-day", default=None)
+    parser.add_argument("--fit-days", type=int, default=None)
     parser.add_argument("--valid-days", type=int, default=None)
-    parser.add_argument("--test-days", type=int, default=7)
-    parser.add_argument("--min-train-days", type=int, default=1)
+    parser.add_argument("--test-days", type=int, default=None)
+    parser.add_argument("--min-train-days", type=int, default=None)
     parser.add_argument("--no-publish", "--dry-run", dest="no_publish", action="store_true")
     parser.add_argument("--no-prune", action="store_true")
     parser.add_argument("--keep-releases", type=int, default=2)
@@ -56,22 +62,53 @@ def _run_continuous(rest: Sequence[str]) -> int:
     parser.add_argument("--dataset", default=HF_DATASET_ID)
     args = parser.parse_args(list(rest))
 
-    valid_days = (
-        args.valid_days
-        if args.valid_days is not None
-        else (1 if (args.release_mode == "full_ml" and not args.no_valid) else 0)
+    explicit_flags = (
+        args.silver_start,
+        args.fit_end_date,
+        args.from_day,
+        args.validation_start,
+        args.test_start,
+        args.to_day,
     )
-    policy = WindowPolicy(
-        fit_days=args.fit_days,
-        valid_days=valid_days,
-        test_days=args.test_days,
-        min_train_days=args.min_train_days,
-    )
+    count_flags = (args.fit_days, args.valid_days, args.test_days, args.min_train_days)
+    has_explicit = any(v is not None for v in explicit_flags)
+    has_counts = any(v is not None for v in count_flags)
+    if has_explicit and has_counts:
+        parser.error("cannot mix explicit date flags (--silver-start/...) with day-count flags (--fit-days/...)")
+
+    explicit_window = None
+    policy = None
+    if has_explicit:
+        if not args.silver_start or not args.fit_end_date:
+            parser.error("explicit window requires --silver-start and --fit-end-date")
+        if args.release_mode == "full_ml" and (not args.from_day or not args.test_start or not args.to_day):
+            parser.error("full_ml explicit window requires --from-day, --test-start, and --to-day")
+        explicit_window = {
+            "silver_start": args.silver_start,
+            "fit_end_date": args.fit_end_date,
+            "from_day": args.from_day,
+            "validation_start": args.validation_start,
+            "test_start": args.test_start,
+            "to_day": args.to_day,
+        }
+    else:
+        valid_days = (
+            args.valid_days
+            if args.valid_days is not None
+            else (1 if (args.release_mode == "full_ml" and not args.no_valid) else 0)
+        )
+        policy = WindowPolicy(
+            fit_days=args.fit_days if args.fit_days is not None else 14,
+            valid_days=valid_days,
+            test_days=args.test_days if args.test_days is not None else 7,
+            min_train_days=args.min_train_days if args.min_train_days is not None else 1,
+        )
     receipt = run_continuous_batch(
         args.data_root,
         mode=args.mode,
         release_mode=args.release_mode,
         window_policy=policy,
+        explicit_window=explicit_window,
         routes=args.routes,
         all_routes=args.all_routes,
         publish=not args.no_publish,
