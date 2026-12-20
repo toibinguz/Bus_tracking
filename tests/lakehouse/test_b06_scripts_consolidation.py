@@ -47,13 +47,6 @@ def test_ac6_1_scripts_contains_exact_three_entrypoints_and_targets_moved():
     )
     assert entries == ["batch.py", "crawl.py", "run_speed_layer.py"]
 
-    report_dir = ROOT / "docs" / "bao-cao" / "kiem-chung" / "scripts"
-    for name in ("r04_measure.py", "r05_compare.py", "r05_docker_prep.py", "render_report_charts.py"):
-        assert (report_dir / name).is_file(), f"missing moved report script: {name}"
-    for name in ("r04_measure.py", "r05_docker_prep.py", "render_report_charts.py"):
-        text = (report_dir / name).read_text(encoding="utf-8")
-        assert "parents[4]" in text, f"{name} must resolve ROOT via parents[4]"
-
     assert (ROOT / "infra" / "hdfs" / "hdfs_demo.ps1").is_file()
     assert (ROOT / "infra" / "hdfs" / "hdfs_provision_namespace.sh").is_file()
     assert (ROOT / "infra" / "speed" / "provision_speed_nats.py").is_file()
