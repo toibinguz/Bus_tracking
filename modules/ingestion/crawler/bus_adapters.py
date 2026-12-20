@@ -17,7 +17,7 @@ import math
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Optional
 
 from config.system_config import HANOI_BBOX, TZ_HANOI, get_hanoi_time
 
@@ -282,7 +282,7 @@ def adapt_vehicle_get(
     )
 
 
-AdapterFn = Callable[..., CanonicalRawBusPing | None]
+AdapterFn = Callable[..., Optional[CanonicalRawBusPing]]
 
 ADAPTER_REGISTRY: dict[str, AdapterFn] = {
     "route_bus_gps": adapt_route_bus_gps,

@@ -51,6 +51,10 @@ class DataLayout:
         return self.data_root / "metadata"
 
     @property
+    def logs_dir(self) -> Path:
+        return self.data_root / "logs"
+
+    @property
     def lakehouse_dir(self) -> Path:
         return self.data_root / "lakehouse"
 
@@ -308,7 +312,7 @@ def find_temp_artifacts(data_root: Path | str) -> List[Path]:
     root = Path(data_root).resolve()
     if not root.exists():
         return []
-    excluded = {"raw", "metadata"}
+    excluded = {"raw", "metadata", "logs"}
     found: List[Path] = []
     for current, dirnames, filenames in os.walk(root):
         cur_path = Path(current)

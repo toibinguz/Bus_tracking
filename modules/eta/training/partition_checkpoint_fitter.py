@@ -137,6 +137,7 @@ def run(
     early_stopping_rounds: int | None = None,
     early_stop_on_test: bool = False,
     output_dir=None,
+    eval_dir=None,
     extra_provenance: dict | None = None,
 ):
     set_process_below_normal_priority()
@@ -146,11 +147,16 @@ def run(
     out_dir.mkdir(parents=True, exist_ok=True)
     if (out_dir/'model.json').exists():
         raise FileExistsError(out_dir/'model.json')
-    feat_root = Path(features_dir) if features_dir else (root/'features')
+    if features_dir:
+        feat_root = Path(features_dir)
+    else:
+        feat_root = (root / 'data') if (root / 'data').is_dir() else (root / 'features')
     files = sorted(feat_root.glob('*.parquet'))
     if not files or any(not path.with_suffix('.json').exists() for path in files):
         raise ValueError('route feature checkpoints must be non-empty and complete')
-    feat_inputs_path = root / 'feature_inputs.json'
+    feat_inputs_path = root / 'audit' / 'feature_inputs.json'
+    if not feat_inputs_path.is_file():
+        feat_inputs_path = root / 'feature_inputs.json'
     feat_inputs = json.loads(feat_inputs_path.read_text(encoding='utf-8')) if feat_inputs_path.is_file() else {}
     if feat_inputs.get('routes'):
         expected_routes = {str(r) for r in feat_inputs['routes']}
@@ -253,8 +259,9 @@ def run(
     else:
         model.get_booster().set_attr(best_iteration=str(best))
     gc.collect()
-    output = out_dir/'test_predictions'
-    output.mkdir(exist_ok=False)
+    eval_root = Path(eval_dir) if eval_dir is not None else out_dir
+    output = eval_root/'test_predictions'
+    output.mkdir(parents=True, exist_ok=False)
     predictions = []
     missing_test = []
     float32_eval_cols = (

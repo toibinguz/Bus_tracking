@@ -80,42 +80,44 @@ def _protected_build_ids(layout: DataLayout) -> tuple[Dict[str, Set[str]], Set[s
     if layout.current_pointer.exists():
         ptr = read_current_pointer(layout.data_root)
         if ptr:
-            protected_rel_ids.add(str(ptr["release_id"]))
+            active_rid = str(ptr["release_id"])
+            protected_rel_ids.add(active_rid)
             if ptr.get("previous_release_id"):
+                # Keep previous release bundle in data/releases/ for instant rollback;
+                # releases/ is self-contained, so old lakehouse builds do not need pinning.
                 protected_rel_ids.add(str(ptr["previous_release_id"]))
-            for rid in sorted(protected_rel_ids):
-                rel_dir = layout.releases_dir / rid
-                rm_file = rel_dir / "release_manifest.json"
-                if rm_file.is_file():
-                    rm = _read_json_dict(rm_file, f"release_manifest({rid})")
-                    if rm.get("snapshot_id"):
-                        protected["silver"].add(str(rm["snapshot_id"]))
-                    if rm.get("baseline_build_id"):
-                        protected["baseline"].add(str(rm["baseline_build_id"]))
-                    if rm.get("features_build_id"):
-                        protected["features"].add(str(rm["features_build_id"]))
-                    if rm.get("model_build_id"):
-                        protected["models"].add(str(rm["model_build_id"]))
-                    if rm.get("model_sha256"):
-                        protected_model_shas.add(str(rm["model_sha256"]))
-                model_meta = rel_dir / "model" / "manifest.json"
-                if model_meta.is_file():
-                    mm = _read_json_dict(model_meta, f"model manifest({rid})")
-                    prov = mm.get("provenance")
-                    if isinstance(prov, dict):
-                        if prov.get("snapshot_id"):
-                            protected["silver"].add(str(prov["snapshot_id"]))
-                        if prov.get("baseline_build_id"):
-                            protected["baseline"].add(str(prov["baseline_build_id"]))
-                        if prov.get("features_build_id"):
-                            protected["features"].add(str(prov["features_build_id"]))
+            rel_dir = layout.releases_dir / active_rid
+            rm_file = rel_dir / "release_manifest.json"
+            if rm_file.is_file():
+                rm = _read_json_dict(rm_file, f"release_manifest({active_rid})")
+                if rm.get("snapshot_id"):
+                    protected["silver"].add(str(rm["snapshot_id"]))
+                if rm.get("baseline_build_id"):
+                    protected["baseline"].add(str(rm["baseline_build_id"]))
+                if rm.get("features_build_id"):
+                    protected["features"].add(str(rm["features_build_id"]))
+                if rm.get("model_build_id"):
+                    protected["models"].add(str(rm["model_build_id"]))
+                if rm.get("model_sha256"):
+                    protected_model_shas.add(str(rm["model_sha256"]))
+            model_meta = rel_dir / "model" / "manifest.json"
+            if model_meta.is_file():
+                mm = _read_json_dict(model_meta, f"model manifest({active_rid})")
+                prov = mm.get("provenance")
+                if isinstance(prov, dict):
+                    if prov.get("snapshot_id"):
+                        protected["silver"].add(str(prov["snapshot_id"]))
+                    if prov.get("baseline_build_id"):
+                        protected["baseline"].add(str(prov["baseline_build_id"]))
+                    if prov.get("features_build_id"):
+                        protected["features"].add(str(prov["features_build_id"]))
 
     models_builds = layout.models_dir / "builds"
     if models_builds.is_dir() and (protected["features"] or protected_model_shas):
         for entry in sorted(models_builds.iterdir()):
-            sm_file = entry / "stage_manifest.json"
+            sm_file = entry / "manifest.json"
             if entry.is_dir() and sm_file.is_file():
-                sm = _read_json_dict(sm_file, f"models stage_manifest({entry.name})")
+                sm = _read_json_dict(sm_file, f"models manifest({entry.name})")
                 if (
                     (sm.get("features_build_id") and str(sm["features_build_id"]) in protected["features"])
                     or (sm.get("model_sha256") and str(sm["model_sha256"]) in protected_model_shas)
@@ -132,7 +134,7 @@ def _clean_incomplete_layer_builds(layout: DataLayout) -> tuple[List[str], Dict[
         ("silver", layout.silver_dir, ("manifest.json",)),
         ("baseline", layout.baseline_dir, ("manifest.json",)),
         ("features", layout.features_dir, ("manifest.json",)),
-        ("models", layout.models_dir, ("stage_manifest.json", "manifest.json")),
+        ("models", layout.models_dir, ("manifest.json", "artifact/model.json", "artifact/manifest.json")),
     )
     for key, layer_dir, markers in layers:
         builds_dir = layer_dir / "builds"
@@ -161,6 +163,12 @@ def cleanup_workspace(
     """Clean temp leftovers, incomplete builds, and old builds/releases beyond retention."""
     layout = DataLayout(data_root)
     removed_temps = [str(p) for p in cleanup_temp_artifacts(layout.data_root)]
+    for layer_dir in (layout.silver_dir, layout.baseline_dir, layout.features_dir, layout.models_dir):
+        if layer_dir.is_dir():
+            for orphan in sorted(layer_dir.glob("*.parquet")):
+                orphan.unlink(missing_ok=True)
+                if not orphan.exists():
+                    removed_temps.append(str(orphan))
     protected, protected_rel_ids = _protected_build_ids(layout)
     removed_incomplete, complete_by_layer = _clean_incomplete_layer_builds(layout)
 
@@ -305,7 +313,7 @@ def run_continuous_batch(
 
     required_days = spec.required_days()
     sync_report: Optional[Dict[str, Any]] = None
-    with batch_run_log(layout.lakehouse_dir / "logs", tag=f"{mode}_{release_mode}") as (log, log_path):
+    with batch_run_log(layout.logs_dir, tag=f"{mode}_{release_mode}") as (log, log_path):
         hw = inspect_hardware(str(layout.data_root))
         log.info("=== BATCH RUN START ===")
         log.info("log_file=%s", log_path)

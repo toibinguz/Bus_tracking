@@ -1,4 +1,6 @@
 """Shared causal route projection for history processing and ETA serving. No I/O."""
+from __future__ import annotations
+
 import math
 from typing import List, Optional, Sequence, Tuple
 

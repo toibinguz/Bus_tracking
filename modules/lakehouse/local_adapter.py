@@ -134,7 +134,11 @@ class LocalAdapter:
 
     @staticmethod
     def pinned_reference(source):
-        content = (Path(source["snapshot_path"]) / "reference.json").read_bytes()
+        snap_dir = Path(source["snapshot_path"])
+        ref_path = snap_dir / "audit" / "reference.json"
+        if not ref_path.is_file():
+            ref_path = snap_dir / "reference.json"
+        content = ref_path.read_bytes()
         if digest(content) != source["reference_sha256"]:
             raise ValueError("reference hash mismatch")
         return json.loads(content)
@@ -144,8 +148,11 @@ class LocalAdapter:
 
         t_stage = time.monotonic()
         build = new_build(self.root / "silver")
-        output = build / "route_projected_telemetry"
-        output.mkdir()
+        data_dir = build / "data"
+        audit_dir = build / "audit"
+        output = data_dir / "route_projected_telemetry"
+        output.mkdir(parents=True)
+        audit_dir.mkdir(parents=True)
         self._log("[silver] START build=%s raw=%s silver_out=%s", build, self.raw, output)
         counts = Counter()
         engines = set()
@@ -221,8 +228,8 @@ class LocalAdapter:
             )
             t_raw = time.monotonic()
             with (
-                pq.ParquetWriter(build / "rejects.parquet", reject_schema, compression="zstd") as rej_writer,
-                pq.ParquetWriter(build / "incident_rejects.parquet", inc_reject_schema, compression="zstd") as irej_writer,
+                pq.ParquetWriter(audit_dir / "rejects.parquet", reject_schema, compression="zstd") as rej_writer,
+                pq.ParquetWriter(audit_dir / "incident_rejects.parquet", inc_reject_schema, compression="zstd") as irej_writer,
             ):
                 with ExitStack() as route_stack, ThreadPoolExecutor(max_workers=8) as io_pool:
                     raw_batches = list(chunks(raw_paths, 64))
@@ -319,8 +326,8 @@ class LocalAdapter:
                     return silver.project_vehicle_session(route_id, vehicle_id, rows, self.reference, spec=spec)
 
                 with (
-                    pq.ParquetWriter(build / "event_lineage.parquet", lineage_schema, compression="zstd") as lin_writer,
-                    pq.ParquetWriter(build / "sessions.parquet", session_schema, compression="zstd") as ses_writer,
+                    pq.ParquetWriter(audit_dir / "event_lineage.parquet", lineage_schema, compression="zstd") as lin_writer,
+                    pq.ParquetWriter(audit_dir / "sessions.parquet", session_schema, compression="zstd") as ses_writer,
                 ):
                     part_idx = 0
                     sorted_rids = sorted(route_files)
@@ -390,8 +397,8 @@ class LocalAdapter:
             # Store each canonical observation once, with all its source batches.
             obs_schema = pa.schema([("observation_id", pa.string()), ("raw_json", pa.string()),
                                     ("batch_ids", pa.list_(pa.string()))])
-            obs_dir = build / "incident_observations"
-            obs_dir.mkdir()
+            obs_dir = data_dir / "incident_observations"
+            obs_dir.mkdir(parents=True)
             with pq.ParquetWriter(obs_dir / "part.parquet", obs_schema) as writer:
                 ordered = inc_db.execute("SELECT obs_id, raw, batch FROM incidents ORDER BY id, raw, batch")
                 observations = (dict(raw_json=raw, observation_id=obs_id, batch_ids=[b for _, _, b in group])
@@ -404,8 +411,8 @@ class LocalAdapter:
             raise ValueError("Silver output row accounting mismatch")
         codes = sorted(p.name.split("=", 1)[1] for p in output.glob("route_code=*"))
         meta = features.build_route_feature_metadata(self.reference, codes, [], codes)
-        facts_dir = build / "fact_route_tomtom_incidents"
-        facts_dir.mkdir()
+        facts_dir = data_dir / "fact_route_tomtom_incidents"
+        facts_dir.mkdir(parents=True)
         incident_schema = _silver_incident_arrow_schema()
         observations = (orjson.loads(r["raw_json"]) for r in part_rows([obs_dir / "part.parquet"]))
         for index, facts in enumerate(features.incident_fact_batches(observations, meta)):
@@ -415,7 +422,7 @@ class LocalAdapter:
             ds.write_dataset(table, facts_dir, format="parquet", partitioning=["route_code"], partitioning_flavor="hive",
                              basename_template=f"part-{index}-{{i}}.parquet", existing_data_behavior="overwrite_or_ignore")
         fact_count = parquet_count(facts_dir)
-        atomic_write(build / "reference.json", encoded(self.reference))
+        atomic_write(audit_dir / "reference.json", encoded(self.reference))
         self._log(
             "[silver] DONE id=%s raw_bus=%d unique=%d accepted=%d rej=%d obs=%d inc_facts=%d "
             "engines=%s facts_out=%s %.2fs",
@@ -511,8 +518,10 @@ class LocalAdapter:
         t_stage = time.monotonic()
         source, base = inputs["silver"], inputs["baseline"]
         build = new_build(self.root / "gold" / "causal_features")
-        data = build / "features"
+        data = build / "data"
+        audit_dir = build / "audit"
         data.mkdir()
+        audit_dir.mkdir()
         silver_root = Path(source["silver_path"])
         parts = sorted(p for p in silver_root.glob("route_code=*/dt=*/*.parquet") if spec.includes_features(p.parent.name[3:])
                        and (spec.selected_features is None or p.parent.parent.name[11:] in spec.selected_features))
@@ -588,7 +597,7 @@ class LocalAdapter:
             "[features] DONE id=%s rows=%d splits=%s engines=%s %.2fs",
             build.name, total, dict(splits), sorted(engines), time.monotonic() - t_stage,
         )
-        atomic_write(build / "feature_inputs.json", encoded(dict(input_mode="busmap_silver",
+        atomic_write(audit_dir / "feature_inputs.json", encoded(dict(input_mode="busmap_silver",
             baseline_fit_end_date=spec.fit_end_date, baseline_build_id=base["build_id"], **dict(spec.manifest(), routes=routes))))
         return publish(build, stage_manifest("features", spec, engines, build_id=build.name, snapshot_id=source["snapshot_id"],
             baseline_build_id=base["build_id"], row_count=total, split_counts=splits, routes=routes, data_path=str(data)),
@@ -610,6 +619,8 @@ class LocalAdapter:
         feat_build_dir = feat_data_dir.parent
         feat_spec = feat.get("spec") if isinstance(feat.get("spec"), dict) else {}
         build = new_build(self.root / "models")
+        artifact_dir = build / "artifact"
+        eval_dir = build / "eval"
         t_stage = time.monotonic()
         self._log(
             "[train] START build=%s features_dir=%s device=%s rounds=%d max_depth=%d use_validation=%s",
@@ -632,7 +643,8 @@ class LocalAdapter:
                 features_dir=feat_data_dir,
                 use_validation=self.train_use_validation,
                 device=self.train_device,
-                output_dir=build,
+                output_dir=artifact_dir,
+                eval_dir=eval_dir,
                 extra_provenance=extra_prov,
             )
         except BaseException:
@@ -649,7 +661,7 @@ class LocalAdapter:
                 features_build_id=feat["build_id"],
                 baseline_fit_end_date=base["fit_end_date"],
                 routes=list(feat["routes"]),
-                model_dir=str(build),
+                model_dir=str(artifact_dir),
                 model_sha256=model_meta["hashes"]["model"],
                 best_iteration=model_meta["best_iteration"],
                 early_stopped_on_test=model_meta["early_stopped_on_test"],
@@ -658,7 +670,7 @@ class LocalAdapter:
             self.root,
         )
         content = encoded(stage_doc)
-        atomic_write(build / "stage_manifest.json", content)
+        atomic_write(build / "manifest.json", content)
         atomic_write(self.root / "models" / "manifest.json", content)
         self._log(
             "[train] DONE id=%s best_iter=%s early_stopped_on_test=%s overall=%s %.2fs",

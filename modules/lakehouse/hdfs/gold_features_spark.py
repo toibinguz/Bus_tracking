@@ -1,29 +1,49 @@
-from __future__ import annotations
+"""PySpark Silver + Gold Baseline + Incidents -> Gold Causal Features (Broadcast Join + CoGroup + Write).
 
-from modules.lakehouse.pipeline.features import (
-    SPLIT_NAMES,
-    GOLD_CAUSAL_FEATURE_COLUMNS,
-    build_route_feature_metadata,
-    compute_route_features,
-    project_window_intervals, incident_window,
-)
+Distributed dataflow (IT4931 Lambda Batch Layer):
+  1. Broadcast Small Catalog (Map-Side Join): collect only the compact aggregated Gold Baseline
+     dimension table (~170k segment cells, NOT raw telemetry) via `toLocalIterator()`, merge with
+     static corridor geometry, and `sc.broadcast(meta)` once per executor.
+  2. Incident Semi-Join & Partitioned Projection: `left_semi` join keeps full multi-day history for
+     every active `incident_id`, then `repartition("incident_id")` + `mapPartitions` projects each
+     incident onto route corridors in parallel.
+  3. Shuffle CoGroup (`telemetry.cogroup(intervals)`) & Feature Extraction: co-locate all Silver
+     pings and projected incident intervals per `route_code` on one executor, then stream through
+     the C++17 native causal feature extractor (`compute_route_features`).
+  4. Partitioned Parquet Write & Bounded Split Aggregate: write Parquet partitioned by `route`,
+     compute train/validation/test totals in one scan (`<=3` rows collected), and atomically publish.
+"""
+from __future__ import annotations
 
 from datetime import datetime
 
-
-from modules.lakehouse.pipeline.spec import (
-    FORECAST_SECONDS, run_pipeline, stage_manifest, validate_counts,
-)
 from modules.lakehouse.hdfs.spark_adapter import SparkAdapter, cli_spec
+from modules.lakehouse.pipeline.features import (
+    GOLD_CAUSAL_FEATURE_COLUMNS,
+    SPLIT_NAMES,
+    build_route_feature_metadata,
+    compute_route_features,
+    incident_window,
+    project_window_intervals,
+)
+from modules.lakehouse.pipeline.spec import (
+    FORECAST_SECONDS,
+    run_pipeline,
+    stage_manifest,
+    validate_counts,
+)
 
 
 def main():
     import argparse
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--snapshot", required=True, help="Published 64-hex Silver/Gold snapshot ID")
     parser.add_argument("--from-day", required=True)
     parser.add_argument("--to-day", required=True)
+    parser.add_argument("--train-end", default=None)
     parser.add_argument("--validation-start", default=None)
+    parser.add_argument("--validation-end", default=None)
     parser.add_argument("--test-start", required=True)
     parser.add_argument("--no-valid", action="store_true")
     parser.add_argument("--forecast-every", type=float, default=FORECAST_SECONDS)
@@ -61,13 +81,12 @@ def execute(spec, args, source, baseline_manifest):
         sys.path.insert(0, str(root))
 
     from config.system_config import HDFS_DEFAULT_ROOT
-    from modules.lakehouse.hdfs.hf_bronze import digest, encoded
     from modules.lakehouse.hdfs.gold_publication import publish_gold
+    from modules.lakehouse.hdfs.hf_bronze import digest, encoded
 
     hdfs_root = HDFS_DEFAULT_ROOT
     gold_baseline_root_prefix = hdfs_root + "/gold/agg_segment_travel_times"
     gold_features_root_prefix = hdfs_root + "/gold/causal_features"
-
 
     if len(args.snapshot) != 64 or any(c not in "0123456789abcdef" for c in args.snapshot):
         raise ValueError("invalid snapshot ID")
@@ -91,7 +110,8 @@ def execute(spec, args, source, baseline_manifest):
         .config("spark.sql.sources.partitionColumnTypeInference.enabled", "false")
         .getOrCreate()
     )
-    spark.sparkContext.setLogLevel("WARN")
+    sc = spark.sparkContext
+    sc.setLogLevel("WARN")
     spark.conf.set("spark.sql.shuffle.partitions", str(args.partitions))
     fs = spark._jvm.org.apache.hadoop.fs.FileSystem.get(spark._jsc.hadoopConfiguration())
     jpath = spark._jvm.org.apache.hadoop.fs.Path
@@ -99,7 +119,9 @@ def execute(spec, args, source, baseline_manifest):
     def read_bytes(path: str) -> bytes:
         return bytes(spark.read.format("binaryFile").load(path).first().content)
 
+    bc_meta = None
     try:
+        # ── STAGE 1: Load & Broadcast Aggregated Baseline + Corridor Metadata ──
         ref_raw = read_bytes(source["reference_path"])
         if digest(ref_raw) != source["reference_sha256"]:
             raise ValueError("reference content hash mismatch")
@@ -117,6 +139,7 @@ def execute(spec, args, source, baseline_manifest):
         if spec.selected_features is not None:
             silver_df = silver_df.filter(F.col("route_code").isin(list(spec.selected_features)))
 
+        # Bounded distinct collect: <=176 route codes.
         active_routes = sorted(
             r.route_code
             for r in silver_df.select("route_code").distinct().collect()
@@ -140,12 +163,15 @@ def execute(spec, args, source, baseline_manifest):
             "tt_mean_sec",
             "tt_std_sec",
         ]
-        baseline_df = spark.read.parquet(baseline_manifest.get("gold_data_path", f"{gold_baseline_root}/data"))
+        baseline_df = spark.read.parquet(
+            baseline_manifest.get("gold_data_path", f"{gold_baseline_root}/data")
+        )
         baseline_codes = sorted(r.route_code for r in baseline_df.select("route_code").distinct().collect())
+        # Bounded Map-Side Broadcast Join input: aggregated segment lookup table (~170k rows),
+        # streamed partition-by-partition via toLocalIterator() to keep driver heap small.
         baseline_rows = [
             row.asDict()
-            for row in baseline_df
-            .filter(F.col("route_code").isin(active_routes))
+            for row in baseline_df.filter(F.col("route_code").isin(active_routes))
             .select(*baseline_cols)
             .toLocalIterator()
         ]
@@ -157,14 +183,11 @@ def execute(spec, args, source, baseline_manifest):
         del reference, baseline_rows
         gc.collect()
 
-        sc = spark.sparkContext
         engines = {name: sc.accumulator(0) for name in ("cpp_native", "python")}
         bc_meta = sc.broadcast(meta)
         cadence_sec = float(args.forecast_every)
-        telemetry = silver_df.select(
-            "route_code", "direction", "vehicle_id", "plate", "device_epoch_s", "s_bus_m", "lat", "lon"
-        ).rdd.map(lambda row: (row.route_code, row.asDict()))
 
+        # ── STAGE 2: Distributed Incident Semi-Join & Corridor Projection ──────
         inc_obs_path = source["snapshot_path"].rstrip("/") + "/incident_observations"
         intervals = sc.emptyRDD()
         if source.get("incident_observations") and fs.exists(jpath(inc_obs_path)):
@@ -172,15 +195,26 @@ def execute(spec, args, source, baseline_manifest):
                 "incident_id", F.get_json_object("raw_json", "$.incident_id")
             )
             earliest, window_start, window_end = incident_window(spec.from_day, spec.to_day)
-            candidates = observations.filter(
-                F.col("dt").between(earliest, spec.to_day)
-            ).select("incident_id").distinct()
+            candidates = (
+                observations.filter(F.col("dt").between(earliest, spec.to_day))
+                .select("incident_id")
+                .distinct()
+            )
             # Keep the full history of each candidate: first geometry and successive
             # observations determine the projected intervals across date boundaries.
             relevant = observations.join(candidates, "incident_id", "left_semi")
-            intervals = relevant.repartition(args.partitions, "incident_id").select("raw_json").rdd.mapPartitions(
-                lambda rows: project_window_intervals(rows, bc_meta.value, window_start, window_end)
+            intervals = (
+                relevant.repartition(args.partitions, "incident_id")
+                .select("raw_json")
+                .rdd.mapPartitions(
+                    lambda rows: project_window_intervals(rows, bc_meta.value, window_start, window_end)
+                )
             )
+
+        # ── STAGE 3: Shuffle CoGroup (Telemetry x Incidents) & Feature Map ─────
+        telemetry = silver_df.select(
+            "route_code", "direction", "vehicle_id", "plate", "device_epoch_s", "s_bus_m", "lat", "lon"
+        ).rdd.map(lambda row: (row.route_code, row.asDict()))
 
         def extract(pair):
             route, (observations, facts) = pair
@@ -189,33 +223,54 @@ def execute(spec, args, source, baseline_manifest):
                 by_direction[direction].append(interval)
             started_route = time.monotonic()
             rows = compute_route_features(
-                route, observations, by_direction, bc_meta.value, fit_end_date=fit_end_date,
-                validation_epoch=validation_epoch, test_epoch=test_epoch, cadence_sec=cadence_sec, record_engine=lambda name: engines[name].add(1),
+                route,
+                observations,
+                by_direction,
+                bc_meta.value,
+                fit_end_date=fit_end_date,
+                validation_epoch=validation_epoch,
+                test_epoch=test_epoch,
+                cadence_sec=cadence_sec,
+                record_engine=lambda name: engines[name].add(1),
             )
             count = 0
             for row in rows:
                 count += 1
                 yield row
-            print("FEATURE_ROUTE=" + json.dumps(dict(
-                route=route, rows=count, seconds=round(time.monotonic()-started_route, 3),
-                worker_peak_rss_kib=(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss if resource is not None else None),
-            )), flush=True)
+            print(
+                "FEATURE_ROUTE="
+                + json.dumps(
+                    dict(
+                        route=route,
+                        rows=count,
+                        seconds=round(time.monotonic() - started_route, 3),
+                        worker_peak_rss_kib=(
+                            resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+                            if resource is not None
+                            else None
+                        ),
+                    )
+                ),
+                flush=True,
+            )
 
         rows_rdd = telemetry.cogroup(intervals, args.partitions).flatMap(extract)
 
+        # ── STAGE 4: Partitioned Parquet Write & Bounded Split Aggregate ───────
         schema = spark_schema(CAUSAL)
-
         out_root = f"{gold_features_root_prefix}/snapshot={args.snapshot}"
         build_id = uuid4().hex
         out_data = f"{out_root}/builds/{build_id}/data"
         feat_df = spark.createDataFrame(rows_rdd, schema)
-        # cogroup already places every row of a route in one partition.
+        # cogroup already co-locates every row of a route in one partition.
         feat_df.write.mode("errorifexists").partitionBy("route").parquet(out_data)
 
-        written = spark.read.schema(schema).parquet(out_data)
-        total_rows = written.count()
-        split_counts = {str(r["split"]): int(r["count"]) for r in written.groupBy("split").count().collect()}
-
+        # Single Parquet scan yields split breakdown (<=3 rows collected) and total_rows.
+        split_counts = {
+            str(r["split"]): int(r["count"])
+            for r in spark.read.schema(schema).parquet(out_data).groupBy("split").count().collect()
+        }
+        total_rows = sum(split_counts.values())
         validate_counts(split_counts, total_rows, SPLIT_NAMES)
 
         manifest = {
@@ -227,23 +282,34 @@ def execute(spec, args, source, baseline_manifest):
             "fit_end_date": fit_end_date,
             "from_day": spec.from_day,
             "to_day": spec.to_day,
+            "train_end": spec.train_end,
+            "validation_end": spec.validation_end,
             "test_start": spec.test_start,
             "no_valid": bool(args.no_valid),
             "forecast_every": cadence_sec,
             "routes": active_routes,
             "row_count": total_rows,
             "split_counts": split_counts,
-            "python_driver_peak_rss_kib": (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss if resource is not None else None),
+            "python_driver_peak_rss_kib": (
+                resource.getrusage(resource.RUSAGE_SELF).ru_maxrss if resource is not None else None
+            ),
             "columns": list(GOLD_CAUSAL_FEATURE_COLUMNS),
             "data_path": out_data,
             "elapsed_seconds": round(time.monotonic() - started, 3),
             "published_at": datetime.now(timezone.utc).isoformat(),
         }
-        manifest = stage_manifest("features", spec, [k for k, counter in engines.items() if counter.value], **manifest)
+        manifest = stage_manifest(
+            "features", spec, [k for k, counter in engines.items() if counter.value], **manifest
+        )
         publish_gold(spark, out_root, build_id, encoded(manifest))
         print("GOLD_FEATURES_RESULT=" + json.dumps(manifest), flush=True)
         return manifest
     finally:
+        if bc_meta is not None:
+            try:
+                bc_meta.unpersist()
+            except Exception:
+                pass
         spark.stop()
 
 

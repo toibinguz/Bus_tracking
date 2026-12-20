@@ -80,18 +80,21 @@ def test_ac2_1_ac2_2_ac2_3_immutable_train_stage_and_provenance(tmp_path):
     res_train = run_pipeline(spec_train, adapter)
     after_hashes = _snapshot_tree_hashes(feat_build_dir)
 
-    # AC2.1: Features build directory completely untouched; model lives under lakehouse/models/builds/<id>/
+    # AC2.1: Features build directory completely untouched; model lives under lakehouse/models/builds/<id>/artifact/
     assert before_hashes == after_hashes
     train_out = res_train["train"]
     model_dir = Path(train_out["model_dir"])
-    assert model_dir.parent == layout.models_dir / "builds"
+    assert model_dir.name == "artifact"
+    assert model_dir.parent.parent == layout.models_dir / "builds"
     assert (model_dir / "model.json").is_file()
     assert (model_dir / "manifest.json").is_file()
+    assert (model_dir.parent / "manifest.json").is_file()
+    assert (model_dir.parent / "eval" / "test_predictions").is_dir()
 
     # Stage manifest on disk uses relative model_relpath (no host path)
     disk_stage_manifest = json.loads((layout.models_dir / "manifest.json").read_text(encoding="utf-8"))
     assert "model_dir" not in disk_stage_manifest
-    assert disk_stage_manifest["model_relpath"] == f"models/builds/{model_dir.name}"
+    assert disk_stage_manifest["model_relpath"] == f"models/builds/{model_dir.parent.name}/artifact"
 
     # AC2.2: Model manifest provenance chain & relative feature_files
     model_manifest = json.loads((model_dir / "manifest.json").read_text(encoding="utf-8"))

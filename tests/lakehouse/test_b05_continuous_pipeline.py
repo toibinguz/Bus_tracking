@@ -410,10 +410,12 @@ def test_ac5_5_workspace_garbage_collection_across_3_runs(tmp_path):
         prune=False,
     )
 
-    # Inject incomplete layer/release build directories & leftover temp files before R3 pruned run
+    # Inject incomplete layer/release build directories, orphan root parquet, & leftover temp files before R3 pruned run
     incomplete_dir = layout.baseline_dir / "builds" / "deadbeefincomplete"
     incomplete_dir.mkdir(parents=True, exist_ok=True)
     (incomplete_dir / "partial.parquet").write_bytes(b"incomplete")
+    orphan_root_pq = layout.baseline_dir / "part-00000.snappy.parquet"
+    orphan_root_pq.write_bytes(b"legacy-orphan")
     incomplete_rel = layout.releases_dir / "broken-rel"
     incomplete_rel.mkdir(parents=True, exist_ok=True)
     (incomplete_rel / "partial.db").write_bytes(b"partial")
@@ -440,12 +442,24 @@ def test_ac5_5_workspace_garbage_collection_across_3_runs(tmp_path):
 
     assert r3["cleanup"] is not None
     assert not incomplete_dir.exists()
+    assert not orphan_root_pq.exists()
     assert not incomplete_rel.exists()
     assert not leftover_tmp.exists()
     assert not staging_leftover.exists()
     assert find_temp_artifacts(data_root) == []
 
-    # R1 old unreferenced builds pruned, while active R3 and previous R2 builds stay protected across all 4 layers
+    # Standardized lakehouse layout: logs live under data/logs/, builds separate data/audit/artifact/eval
+    assert layout.logs_dir.is_dir() and any(layout.logs_dir.glob("batch_*.log"))
+    assert not (layout.lakehouse_dir / "logs").exists()
+    assert (layout.silver_dir / "builds" / r3["snapshot_id"] / "data" / "route_projected_telemetry").is_dir()
+    assert (layout.silver_dir / "builds" / r3["snapshot_id"] / "audit" / "reference.json").is_file()
+    assert (layout.features_dir / "builds" / r3["features_build_id"] / "data").is_dir()
+    assert (layout.features_dir / "builds" / r3["features_build_id"] / "audit" / "feature_inputs.json").is_file()
+    assert (layout.models_dir / "builds" / r3["model_build_id"] / "manifest.json").is_file()
+    assert (layout.models_dir / "builds" / r3["model_build_id"] / "artifact" / "model.json").is_file()
+    assert (layout.models_dir / "builds" / r3["model_build_id"] / "eval" / "test_predictions").is_dir()
+
+    # With keep_builds=1 and self-contained releases/, only active R3 builds remain in lakehouse/
     assert r3["cleanup"]["removed_builds"]
     for layer_dir, r1_id, r2_id, r3_id in (
         (layout.silver_dir, r1["snapshot_id"], r2["snapshot_id"], r3["snapshot_id"]),
@@ -454,8 +468,8 @@ def test_ac5_5_workspace_garbage_collection_across_3_runs(tmp_path):
         (layout.models_dir, r1["model_build_id"], r2["model_build_id"], r3["model_build_id"]),
     ):
         present = {p.name for p in (layer_dir / "builds").iterdir() if p.is_dir()}
-        assert {r2_id, r3_id} <= present
-        assert r1_id not in present
+        assert present == {r3_id}
+        assert r1_id not in present and r2_id not in present
 
     remaining_releases = sorted(p.name for p in layout.releases_dir.iterdir() if p.is_dir())
     assert remaining_releases == ["r2", "r3"]

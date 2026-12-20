@@ -1,4 +1,6 @@
 """Bounded private-network WebHDFS transport for HDFS artifacts."""
+from __future__ import annotations
+
 import json
 from urllib.error import HTTPError
 from urllib.parse import quote
