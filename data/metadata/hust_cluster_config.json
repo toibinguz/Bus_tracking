@@ -5,7 +5,7 @@
     "start": "05:00",
     "end": "22:00"
   },
-  "total_vehicles": 867,
+  "total_vehicles": 630,
   "target_route_ids": [
     101103,
     27,
@@ -385,16 +385,6 @@
       "routeId": 2
     },
     {
-      "id": 7505312,
-      "title": "29B-152.15",
-      "routeId": 2
-    },
-    {
-      "id": 231963,
-      "title": "29B-205.19",
-      "routeId": 2
-    },
-    {
       "id": 231987,
       "title": "29B-209.54",
       "routeId": 2
@@ -412,11 +402,6 @@
     {
       "id": 231946,
       "title": "29F-001.84",
-      "routeId": 1
-    },
-    {
-      "id": 231950,
-      "title": "29F-001.28",
       "routeId": 1
     },
     {
@@ -490,16 +475,6 @@
       "routeId": 5
     },
     {
-      "id": 8794430,
-      "title": "29B-144.72",
-      "routeId": 5
-    },
-    {
-      "id": 8794424,
-      "title": "29B-123.30",
-      "routeId": 5
-    },
-    {
       "id": 8828797,
       "title": "29E-559.74",
       "routeId": 8
@@ -555,11 +530,6 @@
       "routeId": 7
     },
     {
-      "id": 1408426,
-      "title": "29F-005.26",
-      "routeId": 7
-    },
-    {
       "id": 1408431,
       "title": "29F-005.91",
       "routeId": 7
@@ -598,11 +568,6 @@
       "id": 1408429,
       "title": "29F-005.71",
       "routeId": 7
-    },
-    {
-      "id": 8828799,
-      "title": "29E-559.73",
-      "routeId": 8
     },
     {
       "id": 8828798,
@@ -692,11 +657,6 @@
     {
       "id": 8830358,
       "title": "29B-121.68",
-      "routeId": 17
-    },
-    {
-      "id": 8830350,
-      "title": "29B-121.09",
       "routeId": 17
     },
     {
@@ -815,11 +775,6 @@
       "routeId": 22
     },
     {
-      "id": 8835406,
-      "title": "29B-152.66",
-      "routeId": 22
-    },
-    {
       "id": 8835418,
       "title": "29B-150.11",
       "routeId": 22
@@ -850,11 +805,6 @@
       "routeId": 22
     },
     {
-      "id": 8835416,
-      "title": "29B-154.81",
-      "routeId": 22
-    },
-    {
       "id": 8835417,
       "title": "29B-153.88",
       "routeId": 22
@@ -870,36 +820,6 @@
       "routeId": 22
     },
     {
-      "id": 8831243,
-      "title": "29B-198.98",
-      "routeId": 28
-    },
-    {
-      "id": 8759609,
-      "title": "29B-198.68",
-      "routeId": 28
-    },
-    {
-      "id": 7345946,
-      "title": "29B-200.88",
-      "routeId": 28
-    },
-    {
-      "id": 7538634,
-      "title": "29B-200.56",
-      "routeId": 28
-    },
-    {
-      "id": 7477136,
-      "title": "29B-197.95",
-      "routeId": 28
-    },
-    {
-      "id": 7624477,
-      "title": "29B-204.67",
-      "routeId": 28
-    },
-    {
       "id": 1408506,
       "title": "29F-051.82",
       "routeId": 32
@@ -907,11 +827,6 @@
     {
       "id": 1408525,
       "title": "29F-052.00",
-      "routeId": 32
-    },
-    {
-      "id": 1408523,
-      "title": "29F-051.17",
       "routeId": 32
     },
     {
@@ -1020,11 +935,6 @@
       "routeId": 34
     },
     {
-      "id": 8823762,
-      "title": "29E-353.02",
-      "routeId": 34
-    },
-    {
       "id": 7494272,
       "title": "29B-416.12",
       "routeId": 35
@@ -1105,11 +1015,6 @@
       "routeId": 42
     },
     {
-      "id": 8834623,
-      "title": "29H-936.47",
-      "routeId": 43
-    },
-    {
       "id": 232820,
       "title": "29B-619.13",
       "routeId": 48
@@ -1117,11 +1022,6 @@
     {
       "id": 8823191,
       "title": "29E-208.07",
-      "routeId": 48
-    },
-    {
-      "id": 232819,
-      "title": "29B-616.66",
       "routeId": 48
     },
     {
@@ -1200,11 +1100,6 @@
       "routeId": 64
     },
     {
-      "id": 7757313,
-      "title": "29LD-037.49",
-      "routeId": 64
-    },
-    {
       "id": 7036852,
       "title": "29G-004.61",
       "routeId": 64
@@ -1220,18 +1115,8 @@
       "routeId": 64
     },
     {
-      "id": 233624,
-      "title": "29F-002.23",
-      "routeId": 67
-    },
-    {
       "id": 233631,
       "title": "29F-002.74",
-      "routeId": 67
-    },
-    {
-      "id": 233628,
-      "title": "29F-002.10",
       "routeId": 67
     },
     {
@@ -1245,11 +1130,6 @@
       "routeId": 67
     },
     {
-      "id": 233632,
-      "title": "29F-002.47",
-      "routeId": 67
-    },
-    {
       "id": 233629,
       "title": "29F-002.59",
       "routeId": 67
@@ -1260,18 +1140,8 @@
       "routeId": 90
     },
     {
-      "id": 8830783,
-      "title": "29B-123.22",
-      "routeId": 90
-    },
-    {
       "id": 8830788,
       "title": "29B-152.39",
-      "routeId": 90
-    },
-    {
-      "id": 8830784,
-      "title": "29B-146.70",
       "routeId": 90
     },
     {
@@ -1283,16 +1153,6 @@
       "id": 8830798,
       "title": "29B-140.51",
       "routeId": 90
-    },
-    {
-      "id": 8648160,
-      "title": "29B-205.14",
-      "routeId": 92
-    },
-    {
-      "id": 8713311,
-      "title": "29B-205.81",
-      "routeId": 92
     },
     {
       "id": 233279,
@@ -1315,18 +1175,8 @@
       "routeId": 99
     },
     {
-      "id": 233353,
-      "title": "29B-189.09",
-      "routeId": 99
-    },
-    {
       "id": 233351,
       "title": "29B-188.97",
-      "routeId": 99
-    },
-    {
-      "id": 233352,
-      "title": "29B-189.08",
       "routeId": 99
     },
     {
@@ -1377,16 +1227,6 @@
     {
       "id": 233433,
       "title": "29B-192.42",
-      "routeId": 105
-    },
-    {
-      "id": 8806840,
-      "title": "29B-200.02",
-      "routeId": 105
-    },
-    {
-      "id": 233439,
-      "title": "29B-192.76",
       "routeId": 105
     },
     {
@@ -1480,16 +1320,6 @@
       "routeId": 123
     },
     {
-      "id": 8831707,
-      "title": "29B-095.26",
-      "routeId": 123
-    },
-    {
-      "id": 1408838,
-      "title": "29F-000.21",
-      "routeId": 123
-    },
-    {
       "id": 1408842,
       "title": "29F-000.94",
       "routeId": 123
@@ -1502,11 +1332,6 @@
     {
       "id": 8832761,
       "title": "29E-829.26",
-      "routeId": 146
-    },
-    {
-      "id": 8832766,
-      "title": "29E-829.08",
       "routeId": 146
     },
     {
@@ -1550,11 +1375,6 @@
       "routeId": 101101
     },
     {
-      "id": 8027752,
-      "title": "29F-019.75",
-      "routeId": 101102
-    },
-    {
       "id": 4400175,
       "title": "29F-008.85",
       "routeId": 101102
@@ -1582,11 +1402,6 @@
     {
       "id": 1151796,
       "title": "29F-008.71",
-      "routeId": 101102
-    },
-    {
-      "id": 7106519,
-      "title": "29F-019.67",
       "routeId": 101102
     },
     {
@@ -1655,11 +1470,6 @@
       "routeId": 101103
     },
     {
-      "id": 8831109,
-      "title": "29H-935.10",
-      "routeId": 101103
-    },
-    {
       "id": 8788673,
       "busId": "29B05871",
       "routeId": 439,
@@ -1674,76 +1484,6 @@
       "description": "Tuyến 38: Tân Xuân - Mai Động"
     },
     {
-      "id": 233222,
-      "busId": "29B14823",
-      "routeId": 918,
-      "title": "29B-148.23",
-      "description": "Tuyến BRT01: Bến xe Yên Nghĩa - Kim Mã"
-    },
-    {
-      "id": 233231,
-      "busId": "29B14832",
-      "routeId": 918,
-      "title": "29B-148.32",
-      "description": "Tuyến BRT01: Bến xe Yên Nghĩa - Kim Mã"
-    },
-    {
-      "id": 233224,
-      "busId": "29B15012",
-      "routeId": 918,
-      "title": "29B-150.12",
-      "description": "Tuyến BRT01: Bến xe Yên Nghĩa - Kim Mã"
-    },
-    {
-      "id": 233237,
-      "busId": "29B15032",
-      "routeId": 918,
-      "title": "29B-150.32",
-      "description": "Tuyến BRT01: Bến xe Yên Nghĩa - Kim Mã"
-    },
-    {
-      "id": 233238,
-      "busId": "29B15057",
-      "routeId": 918,
-      "title": "29B-150.57",
-      "description": "Tuyến BRT01: Bến xe Yên Nghĩa - Kim Mã"
-    },
-    {
-      "id": 233232,
-      "busId": "29B15058",
-      "routeId": 918,
-      "title": "29B-150.58",
-      "description": "Tuyến BRT01: Bến xe Yên Nghĩa - Kim Mã"
-    },
-    {
-      "id": 233236,
-      "busId": "29B15301",
-      "routeId": 918,
-      "title": "29B-153.01",
-      "description": "Tuyến BRT01: Bến xe Yên Nghĩa - Kim Mã"
-    },
-    {
-      "id": 233246,
-      "busId": "29B15306",
-      "routeId": 918,
-      "title": "29B-153.06",
-      "description": "Tuyến BRT01: Bến xe Yên Nghĩa - Kim Mã"
-    },
-    {
-      "id": 233233,
-      "busId": "29B15338",
-      "routeId": 918,
-      "title": "29B-153.38",
-      "description": "Tuyến BRT01: Bến xe Yên Nghĩa - Kim Mã"
-    },
-    {
-      "id": 233219,
-      "busId": "29B15342",
-      "routeId": 918,
-      "title": "29B-153.42",
-      "description": "Tuyến BRT01: Bến xe Yên Nghĩa - Kim Mã"
-    },
-    {
       "id": 8835411,
       "busId": "29B15350",
       "routeId": 22,
@@ -1756,41 +1496,6 @@
       "routeId": 22,
       "title": "29B-153.58",
       "description": "Tuyến 22A: Bến xe Gia Lâm - Khu đô thị Kiến Hưng"
-    },
-    {
-      "id": 233249,
-      "busId": "29B15421",
-      "routeId": 918,
-      "title": "29B-154.21",
-      "description": "Tuyến BRT01: Bến xe Yên Nghĩa - Kim Mã"
-    },
-    {
-      "id": 233227,
-      "busId": "29B15443",
-      "routeId": 918,
-      "title": "29B-154.43",
-      "description": "Tuyến BRT01: Bến xe Yên Nghĩa - Kim Mã"
-    },
-    {
-      "id": 233241,
-      "busId": "29B15456",
-      "routeId": 918,
-      "title": "29B-154.56",
-      "description": "Tuyến BRT01: Bến xe Yên Nghĩa - Kim Mã"
-    },
-    {
-      "id": 233250,
-      "busId": "29B15459",
-      "routeId": 918,
-      "title": "29B-154.59",
-      "description": "Tuyến BRT01: Bến xe Yên Nghĩa - Kim Mã"
-    },
-    {
-      "id": 233234,
-      "busId": "29B15472",
-      "routeId": 918,
-      "title": "29B-154.72",
-      "description": "Tuyến BRT01: Bến xe Yên Nghĩa - Kim Mã"
     },
     {
       "id": 8823319,
@@ -2052,74 +1757,11 @@
       "description": "Tuyến E10: Khu đô thị Ocean Park – Nội Bài"
     },
     {
-      "id": 8827043,
-      "busId": "29H90915",
-      "routeId": 13004,
-      "title": "29H-909.15",
-      "description": "Tuyến E10TC: Khu đô thị Ocean Park  - Trung tâm Triển lãm Việt Nam"
-    },
-    {
-      "id": 8831829,
-      "busId": "29H91012",
-      "routeId": 101103,
-      "title": "29H-910.12",
-      "description": "Tuyến E01: Bến xe Mỹ Đình - Khu đô thị Ocean Park"
-    },
-    {
-      "id": 8827539,
-      "busId": "29H91012",
-      "routeId": 13004,
-      "title": "29H-910.12",
-      "description": "Tuyến E10TC: Khu đô thị Ocean Park  - Trung tâm Triển lãm Việt Nam"
-    },
-    {
-      "id": 8827364,
-      "busId": "29H91017",
-      "routeId": 13004,
-      "title": "29H-910.17",
-      "description": "Tuyến E10TC: Khu đô thị Ocean Park  - Trung tâm Triển lãm Việt Nam"
-    },
-    {
-      "id": 8827805,
-      "busId": "29H91473",
-      "routeId": 13004,
-      "title": "29H-914.73",
-      "description": "Tuyến E10TC: Khu đô thị Ocean Park  - Trung tâm Triển lãm Việt Nam"
-    },
-    {
-      "id": 8827534,
-      "busId": "29H91869",
-      "routeId": 13004,
-      "title": "29H-918.69",
-      "description": "Tuyến E10TC: Khu đô thị Ocean Park  - Trung tâm Triển lãm Việt Nam"
-    },
-    {
-      "id": 8833931,
-      "busId": "29H91869",
-      "routeId": 101103,
-      "title": "29H-918.69",
-      "description": "Tuyến E01: Bến xe Mỹ Đình - Khu đô thị Ocean Park"
-    },
-    {
-      "id": 8831363,
-      "busId": "29H93714",
-      "routeId": 101105,
-      "title": "29H-937.14",
-      "description": "Tuyến E06: Bến xe Giáp Bát - Khu đô thị Smart City"
-    },
-    {
       "id": 8774933,
       "busId": "29K13178",
       "routeId": 64,
       "title": "29K-131.78",
       "description": "Tuyến 64: BX Mỹ Đình - Phố Nỉ (TTTM Bình An)"
-    },
-    {
-      "id": 8788677,
-      "busId": "29B05869",
-      "routeId": 439,
-      "title": "29B-058.69",
-      "description": "Tuyến 39: Công viên Nghĩa Đô - Mai Động"
     },
     {
       "id": 8823317,
@@ -2231,13 +1873,6 @@
       "busId": "29E69003",
       "routeId": 426,
       "title": "29E-690.03",
-      "description": "Tuyến 26: Mai Động - Sân Vận Động Quốc gia"
-    },
-    {
-      "id": 8830836,
-      "busId": "29E69008",
-      "routeId": 426,
-      "title": "29E-690.08",
       "description": "Tuyến 26: Mai Động - Sân Vận Động Quốc gia"
     },
     {
@@ -2430,109 +2065,6 @@
       "description": "Tuyến E10: Khu đô thị Ocean Park – Nội Bài"
     },
     {
-      "id": 8827323,
-      "busId": "29H90483",
-      "routeId": 13004,
-      "title": "29H-904.83",
-      "description": "Tuyến E10TC: Khu đô thị Ocean Park  - Trung tâm Triển lãm Việt Nam"
-    },
-    {
-      "id": 8831063,
-      "busId": "29H93569",
-      "routeId": 101103,
-      "title": "29H-935.69",
-      "description": "Tuyến E01: Bến xe Mỹ Đình - Khu đô thị Ocean Park"
-    },
-    {
-      "id": 8831370,
-      "busId": "29H93569",
-      "routeId": 101109,
-      "title": "29H-935.69",
-      "description": "Tuyến E04: Khu đô thị Smart City - Vincom Long Biên"
-    },
-    {
-      "id": 8827780,
-      "busId": "29H93570",
-      "routeId": 13004,
-      "title": "29H-935.70",
-      "description": "Tuyến E10TC: Khu đô thị Ocean Park  - Trung tâm Triển lãm Việt Nam"
-    },
-    {
-      "id": 8831075,
-      "busId": "29H93570",
-      "routeId": 101103,
-      "title": "29H-935.70",
-      "description": "Tuyến E01: Bến xe Mỹ Đình - Khu đô thị Ocean Park"
-    },
-    {
-      "id": 8827545,
-      "busId": "29H93622",
-      "routeId": 13004,
-      "title": "29H-936.22",
-      "description": "Tuyến E10TC: Khu đô thị Ocean Park  - Trung tâm Triển lãm Việt Nam"
-    },
-    {
-      "id": 8831061,
-      "busId": "29H93622",
-      "routeId": 101103,
-      "title": "29H-936.22",
-      "description": "Tuyến E01: Bến xe Mỹ Đình - Khu đô thị Ocean Park"
-    },
-    {
-      "id": 8831046,
-      "busId": "29H93622",
-      "routeId": 101104,
-      "title": "29H-936.22",
-      "description": "Tuyến E02: Hào Nam - Khu đô thị Ocean Park"
-    },
-    {
-      "id": 8827870,
-      "busId": "29H93807",
-      "routeId": 13004,
-      "title": "29H-938.07",
-      "description": "Tuyến E10TC: Khu đô thị Ocean Park  - Trung tâm Triển lãm Việt Nam"
-    },
-    {
-      "id": 8835270,
-      "busId": "29H93865",
-      "routeId": 101103,
-      "title": "29H-938.65",
-      "description": "Tuyến E01: Bến xe Mỹ Đình - Khu đô thị Ocean Park"
-    },
-    {
-      "id": 8835314,
-      "busId": "29H93865",
-      "routeId": 101104,
-      "title": "29H-938.65",
-      "description": "Tuyến E02: Hào Nam - Khu đô thị Ocean Park"
-    },
-    {
-      "id": 8827452,
-      "busId": "29H93994",
-      "routeId": 13004,
-      "title": "29H-939.94",
-      "description": "Tuyến E10TC: Khu đô thị Ocean Park  - Trung tâm Triển lãm Việt Nam"
-    },
-    {
-      "id": 8826865,
-      "busId": "29K06907",
-      "routeId": 13004,
-      "title": "29K-069.07",
-      "description": "Tuyến E10TC: Khu đô thị Ocean Park  - Trung tâm Triển lãm Việt Nam"
-    },
-    {
-      "id": 8828054,
-      "busId": "29K06907",
-      "routeId": 101111,
-      "title": "29K-069.07",
-      "description": "Tuyến E10: Khu đô thị Ocean Park – Nội Bài"
-    },
-    {
-      "id": 233281,
-      "title": "29B-203.34",
-      "routeId": 92
-    },
-    {
       "id": 233282,
       "title": "29B-204.67",
       "routeId": 92
@@ -2558,16 +2090,6 @@
       "routeId": 123
     },
     {
-      "id": 8169183,
-      "title": "29F-020.07",
-      "routeId": 101102
-    },
-    {
-      "id": 8653975,
-      "title": "29F-020.46",
-      "routeId": 101102
-    },
-    {
       "id": 1151812,
       "title": "29F-024.21",
       "routeId": 101102
@@ -2588,18 +2110,8 @@
       "routeId": 40
     },
     {
-      "id": 8440202,
-      "title": "29B-200.92",
-      "routeId": 67
-    },
-    {
       "id": 233626,
       "title": "29F-001.05",
-      "routeId": 67
-    },
-    {
-      "id": 7837176,
-      "title": "29F-051.61",
       "routeId": 67
     },
     {
@@ -2628,11 +2140,6 @@
       "routeId": 8
     },
     {
-      "id": 8831085,
-      "title": "29H-915.07",
-      "routeId": 101105
-    },
-    {
       "id": 1151766,
       "title": "29F-024.36",
       "routeId": 101105
@@ -2646,16 +2153,6 @@
       "id": 8832892,
       "title": "29F-026.48",
       "routeId": 101105
-    },
-    {
-      "id": 8826866,
-      "title": "29K-065.80",
-      "routeId": 13004
-    },
-    {
-      "id": 8827635,
-      "title": "29H-935.69",
-      "routeId": 13004
     },
     {
       "id": 8832776,
@@ -2695,16 +2192,6 @@
     {
       "id": 4400172,
       "title": "29F-007.94",
-      "routeId": 101101
-    },
-    {
-      "id": 8831047,
-      "title": "29H-935.69",
-      "routeId": 101101
-    },
-    {
-      "id": 8831232,
-      "title": "29H-903.68",
       "routeId": 101101
     },
     {
@@ -2758,11 +2245,6 @@
       "routeId": 17
     },
     {
-      "id": 7205656,
-      "title": "29B-080.88",
-      "routeId": 123
-    },
-    {
       "id": 1151755,
       "title": "29F-007.10",
       "routeId": 101102
@@ -2813,11 +2295,6 @@
       "routeId": 861
     },
     {
-      "id": 8829553,
-      "title": "29B-508.91",
-      "routeId": 861
-    },
-    {
       "id": 8829554,
       "title": "29B-506.49",
       "routeId": 861
@@ -2863,11 +2340,6 @@
       "routeId": 28
     },
     {
-      "id": 8836963,
-      "title": "29E-957.67",
-      "routeId": 28
-    },
-    {
       "id": 8836961,
       "title": "29E-957.44",
       "routeId": 28
@@ -2891,16 +2363,6 @@
       "id": 8836969,
       "title": "29E-864.58",
       "routeId": 28
-    },
-    {
-      "id": 8754878,
-      "title": "29B-415.36",
-      "routeId": 35
-    },
-    {
-      "id": 8648512,
-      "title": "29B-414.53",
-      "routeId": 35
     },
     {
       "id": 8650508,
@@ -2936,11 +2398,6 @@
       "id": 8836682,
       "title": "29E-957.87",
       "routeId": 40
-    },
-    {
-      "id": 7270998,
-      "title": "29B-619.63",
-      "routeId": 48
     },
     {
       "id": 232817,
@@ -3008,11 +2465,6 @@
       "routeId": 101
     },
     {
-      "id": 8823125,
-      "title": "29F-002.59",
-      "routeId": 13
-    },
-    {
       "id": 7035734,
       "title": "29G-014.57",
       "routeId": 42
@@ -3048,11 +2500,6 @@
       "routeId": 42
     },
     {
-      "id": 232472,
-      "title": "29B-414.53",
-      "routeId": 27
-    },
-    {
       "id": 8829027,
       "title": "29E-290.86",
       "routeId": 19
@@ -3068,11 +2515,6 @@
       "routeId": 32
     },
     {
-      "id": 1408513,
-      "title": "29F-052.41",
-      "routeId": 32
-    },
-    {
       "id": 1408520,
       "title": "29F-052.06",
       "routeId": 32
@@ -3085,11 +2527,6 @@
     {
       "id": 8823217,
       "title": "29B-209.08",
-      "routeId": 4107
-    },
-    {
-      "id": 7611124,
-      "title": "29B-195.38",
       "routeId": 4107
     },
     {
@@ -3126,21 +2563,6 @@
       "id": 1151728,
       "title": "29F-019.37",
       "routeId": 101105
-    },
-    {
-      "id": 7210993,
-      "title": "29F-024.30",
-      "routeId": 101105
-    },
-    {
-      "id": 7384272,
-      "title": "29F-024.59",
-      "routeId": 101105
-    },
-    {
-      "id": 8826867,
-      "title": "29K-065.62",
-      "routeId": 13004
     },
     {
       "id": 8828950,
@@ -3253,11 +2675,6 @@
       "routeId": 37
     },
     {
-      "id": 7300268,
-      "title": "29F-001.95",
-      "routeId": 105
-    },
-    {
       "id": 8832777,
       "title": "29E-829.15",
       "routeId": 146
@@ -3271,26 +2688,6 @@
       "id": 233286,
       "title": "29F-000.56",
       "routeId": 92
-    },
-    {
-      "id": 8647802,
-      "title": "29B-208.52",
-      "routeId": 92
-    },
-    {
-      "id": 8663242,
-      "title": "29B-209.16",
-      "routeId": 92
-    },
-    {
-      "id": 8830603,
-      "title": "29H-909.06",
-      "routeId": 101102
-    },
-    {
-      "id": 8107381,
-      "title": "29F-019.71",
-      "routeId": 101102
     },
     {
       "id": 8836966,
@@ -3311,11 +2708,6 @@
       "id": 8836692,
       "title": "29E-864.24",
       "routeId": 40
-    },
-    {
-      "id": 7313420,
-      "title": "29B-619.46",
-      "routeId": 48
     },
     {
       "id": 233625,
@@ -3348,19 +2740,9 @@
       "routeId": 101101
     },
     {
-      "id": 8828494,
-      "title": "29B-205.61",
-      "routeId": 92
-    },
-    {
       "id": 8830388,
       "title": "29B-149.24",
       "routeId": 17
-    },
-    {
-      "id": 7586356,
-      "title": "29F-024.30",
-      "routeId": 101102
     },
     {
       "id": 8830805,
@@ -3378,28 +2760,13 @@
       "routeId": 28
     },
     {
-      "id": 233370,
-      "title": "29B-209.05",
-      "routeId": 101
-    },
-    {
       "id": 232939,
       "title": "29B-419.26",
       "routeId": 856
     },
     {
-      "id": 8835402,
-      "title": "29B-152.62",
-      "routeId": 22
-    },
-    {
       "id": 1408516,
       "title": "29F-051.30",
-      "routeId": 32
-    },
-    {
-      "id": 1408533,
-      "title": "29F-051.80",
       "routeId": 32
     },
     {
@@ -3411,11 +2778,6 @@
       "id": 8828828,
       "title": "29E-559.50",
       "routeId": 21
-    },
-    {
-      "id": 8827336,
-      "title": "29H-903.26",
-      "routeId": 13004
     },
     {
       "id": 8830386,
@@ -3448,24 +2810,9 @@
       "routeId": 101111
     },
     {
-      "id": 7026241,
-      "title": "29F-024.13",
-      "routeId": 101111
-    },
-    {
-      "id": 7324508,
-      "title": "29F-001.05",
-      "routeId": 13
-    },
-    {
       "id": 1408530,
       "title": "29F-052.68",
       "routeId": 32
-    },
-    {
-      "id": 8788663,
-      "title": "29B-120.67",
-      "routeId": 439
     },
     {
       "id": 8788674,
@@ -3478,19 +2825,9 @@
       "routeId": 426
     },
     {
-      "id": 8708509,
-      "title": "29B-211.00",
-      "routeId": 92
-    },
-    {
       "id": 7459692,
       "title": "29H-937.52",
       "routeId": 92
-    },
-    {
-      "id": 8832853,
-      "title": "29E-694.78",
-      "routeId": 13009
     },
     {
       "id": 1408399,
@@ -3513,11 +2850,6 @@
       "routeId": 28
     },
     {
-      "id": 7345954,
-      "title": "29F-002.70",
-      "routeId": 13
-    },
-    {
       "id": 8823751,
       "title": "29B-027.36",
       "routeId": 34
@@ -3531,11 +2863,6 @@
       "id": 8788671,
       "title": "29B-123.71",
       "routeId": 439
-    },
-    {
-      "id": 8827459,
-      "title": "29H-936.47",
-      "routeId": 13004
     },
     {
       "id": 8828951,
@@ -3588,18 +2915,8 @@
       "routeId": 27
     },
     {
-      "id": 8837151,
-      "title": "29F-078.74",
-      "routeId": 27
-    },
-    {
       "id": 8837148,
       "title": "29F-078.48",
-      "routeId": 27
-    },
-    {
-      "id": 8837150,
-      "title": "29F-078.70",
       "routeId": 27
     },
     {
@@ -3668,23 +2985,8 @@
       "routeId": 439
     },
     {
-      "id": 8694413,
-      "title": "29B-197.52",
-      "routeId": 439
-    },
-    {
       "id": 8788675,
       "title": "29B-093.97",
-      "routeId": 439
-    },
-    {
-      "id": 8649672,
-      "title": "29B-197.79",
-      "routeId": 439
-    },
-    {
-      "id": 8517002,
-      "title": "29B-197.44",
       "routeId": 439
     },
     {
@@ -3708,29 +3010,9 @@
       "routeId": 122
     },
     {
-      "id": 8827338,
-      "title": "29H-910.73",
-      "routeId": 13004
-    },
-    {
-      "id": 8827896,
-      "title": "29H-908.37",
-      "routeId": 13004
-    },
-    {
-      "id": 8827712,
-      "title": "29H-935.10",
-      "routeId": 13004
-    },
-    {
       "id": 233288,
       "title": "29B-211.70",
       "routeId": 92
-    },
-    {
-      "id": 8412276,
-      "title": "29F-020.58",
-      "routeId": 101102
     },
     {
       "id": 233350,
@@ -3758,49 +3040,9 @@
       "routeId": 21
     },
     {
-      "id": 8836902,
-      "title": "29G-008.61",
-      "routeId": 101105
-    },
-    {
-      "id": 7106602,
-      "title": "29F-020.46",
-      "routeId": 101105
-    },
-    {
-      "id": 8829826,
-      "title": "29H-935.84",
-      "routeId": 101105
-    },
-    {
-      "id": 8113875,
-      "title": "29F-008.54",
-      "routeId": 101105
-    },
-    {
-      "id": 8827557,
-      "title": "29H-916.09",
-      "routeId": 13004
-    },
-    {
-      "id": 8826868,
-      "title": "29H-913.81",
-      "routeId": 13004
-    },
-    {
-      "id": 8830360,
-      "title": "29B-144.19",
-      "routeId": 17
-    },
-    {
       "id": 8836971,
       "title": "29E-957.74",
       "routeId": 28
-    },
-    {
-      "id": 8836670,
-      "title": "29E-957.17",
-      "routeId": 40
     },
     {
       "id": 8837135,
@@ -3838,46 +3080,6 @@
       "routeId": 101104
     },
     {
-      "id": 233239,
-      "title": "29B-153.20",
-      "routeId": 918
-    },
-    {
-      "id": 233245,
-      "title": "29B-154.30",
-      "routeId": 918
-    },
-    {
-      "id": 233221,
-      "title": "29B-148.08",
-      "routeId": 918
-    },
-    {
-      "id": 233248,
-      "title": "29B-154.67",
-      "routeId": 918
-    },
-    {
-      "id": 233247,
-      "title": "29B-150.92",
-      "routeId": 918
-    },
-    {
-      "id": 233225,
-      "title": "29B-153.95",
-      "routeId": 918
-    },
-    {
-      "id": 233223,
-      "title": "29B-154.16",
-      "routeId": 918
-    },
-    {
-      "id": 233229,
-      "title": "29B-146.67",
-      "routeId": 918
-    },
-    {
       "id": 8823224,
       "title": "29B-209.21",
       "routeId": 4107
@@ -3886,21 +3088,6 @@
       "id": 8788684,
       "title": "29B-120.14",
       "routeId": 439
-    },
-    {
-      "id": 8825024,
-      "title": "29F-024.36",
-      "routeId": 101109
-    },
-    {
-      "id": 8834347,
-      "title": "29H-904.46",
-      "routeId": 101109
-    },
-    {
-      "id": 7625200,
-      "title": "29F-018.68",
-      "routeId": 101109
     },
     {
       "id": 1151822,
@@ -3913,36 +3100,6 @@
       "routeId": 101109
     },
     {
-      "id": 8830113,
-      "title": "29H-919.34",
-      "routeId": 101109
-    },
-    {
-      "id": 8830586,
-      "title": "29H-909.06",
-      "routeId": 101109
-    },
-    {
-      "id": 7817396,
-      "title": "29F-018.68",
-      "routeId": 101105
-    },
-    {
-      "id": 8830249,
-      "title": "29H-904.46",
-      "routeId": 101105
-    },
-    {
-      "id": 7046754,
-      "title": "29F-019.34",
-      "routeId": 101105
-    },
-    {
-      "id": 8834427,
-      "title": "29B-199.89",
-      "routeId": 92
-    },
-    {
       "id": 7734014,
       "title": "29F-051.71",
       "routeId": 13
@@ -3950,11 +3107,6 @@
     {
       "id": 1151833,
       "title": "29F-018.69",
-      "routeId": 101103
-    },
-    {
-      "id": 8834348,
-      "title": "29H-936.47",
       "routeId": 101103
     },
     {
@@ -3966,41 +3118,6 @@
       "id": 231985,
       "title": "29B-208.66",
       "routeId": 2
-    },
-    {
-      "id": 8833697,
-      "title": "29H-938.39",
-      "routeId": 101104
-    },
-    {
-      "id": 8833502,
-      "title": "29H-936.47",
-      "routeId": 101104
-    },
-    {
-      "id": 8835490,
-      "title": "29H-938.94",
-      "routeId": 101104
-    },
-    {
-      "id": 8826679,
-      "title": "29B-152.31",
-      "routeId": 918
-    },
-    {
-      "id": 233230,
-      "title": "29B-148.38",
-      "routeId": 918
-    },
-    {
-      "id": 233242,
-      "title": "29B-150.04",
-      "routeId": 918
-    },
-    {
-      "id": 233235,
-      "title": "29B-154.96",
-      "routeId": 918
     },
     {
       "id": 8823318,
@@ -4018,54 +3135,14 @@
       "routeId": 101109
     },
     {
-      "id": 8628455,
-      "title": "29F-019.29",
-      "routeId": 101109
-    },
-    {
       "id": 1151777,
       "title": "29F-020.92",
       "routeId": 101109
     },
     {
-      "id": 8650674,
-      "title": "29F-020.46",
-      "routeId": 101109
-    },
-    {
-      "id": 8785998,
-      "title": "29H-909.28",
-      "routeId": 101109
-    },
-    {
-      "id": 8831437,
-      "title": "29H-909.28",
-      "routeId": 101105
-    },
-    {
-      "id": 8831426,
-      "title": "29H-935.00",
-      "routeId": 101105
-    },
-    {
-      "id": 8072386,
-      "title": "29F-019.29",
-      "routeId": 101105
-    },
-    {
       "id": 8830344,
       "title": "29B-140.39",
       "routeId": 17
-    },
-    {
-      "id": 8830604,
-      "title": "29H-909.28",
-      "routeId": 101102
-    },
-    {
-      "id": 232480,
-      "title": "29B-415.36",
-      "routeId": 27
     },
     {
       "id": 1151791,
@@ -4078,54 +3155,14 @@
       "routeId": 101104
     },
     {
-      "id": 233226,
-      "title": "29B-153.14",
-      "routeId": 918
-    },
-    {
-      "id": 233218,
-      "title": "29B-154.60",
-      "routeId": 918
-    },
-    {
       "id": 232849,
       "title": "29B-514.99",
       "routeId": 51
     },
     {
-      "id": 8830281,
-      "title": "29H-915.07",
-      "routeId": 101109
-    },
-    {
-      "id": 8830587,
-      "title": "29H-937.14",
-      "routeId": 101109
-    },
-    {
-      "id": 7491407,
-      "title": "29B-212.70",
-      "routeId": 122
-    },
-    {
-      "id": 8831851,
-      "title": "29H-916.03",
-      "routeId": 101105
-    },
-    {
-      "id": 8651022,
-      "title": "29F-019.55",
-      "routeId": 101105
-    },
-    {
       "id": 233284,
       "title": "29F-000.82",
       "routeId": 92
-    },
-    {
-      "id": 8823412,
-      "title": "29B-415.36",
-      "routeId": 109
     },
     {
       "id": 8829552,
@@ -4138,44 +3175,9 @@
       "routeId": 28
     },
     {
-      "id": 8831136,
-      "title": "29H-908.37",
-      "routeId": 101103
-    },
-    {
       "id": 1151745,
       "title": "29F-019.09",
       "routeId": 101104
-    },
-    {
-      "id": 233240,
-      "title": "29B-148.35",
-      "routeId": 918
-    },
-    {
-      "id": 7886522,
-      "title": "29F-019.25",
-      "routeId": 101109
-    },
-    {
-      "id": 7106603,
-      "title": "29F-024.30",
-      "routeId": 101109
-    },
-    {
-      "id": 8577183,
-      "title": "29F-007.87",
-      "routeId": 101109
-    },
-    {
-      "id": 8473017,
-      "title": "29F-019.25",
-      "routeId": 101105
-    },
-    {
-      "id": 233042,
-      "title": "29B-182.11",
-      "routeId": 861
     },
     {
       "id": 8837573,
@@ -4188,49 +3190,14 @@
       "routeId": 35
     },
     {
-      "id": 8811475,
-      "title": "29B-418.89",
-      "routeId": 35
-    },
-    {
       "id": 7037522,
       "title": "29LD-038.15",
       "routeId": 64
     },
     {
-      "id": 8733997,
-      "title": "29B-197.44",
-      "routeId": 101
-    },
-    {
       "id": 1151778,
       "title": "29F-018.18",
       "routeId": 101104
-    },
-    {
-      "id": 233251,
-      "title": "29B-153.71",
-      "routeId": 918
-    },
-    {
-      "id": 8649272,
-      "title": "29F-019.45",
-      "routeId": 101109
-    },
-    {
-      "id": 7201231,
-      "title": "29F-019.45",
-      "routeId": 101105
-    },
-    {
-      "id": 8651023,
-      "title": "29B-210.21",
-      "routeId": 92
-    },
-    {
-      "id": 7268074,
-      "title": "29B-210.01",
-      "routeId": 92
     },
     {
       "id": 8837572,
@@ -4268,16 +3235,6 @@
       "routeId": 439
     },
     {
-      "id": 8824861,
-      "title": "29F-024.14",
-      "routeId": 101109
-    },
-    {
-      "id": 7193604,
-      "title": "29F-020.50",
-      "routeId": 101105
-    },
-    {
       "id": 8832772,
       "title": "29E-829.61",
       "routeId": 146
@@ -4303,16 +3260,6 @@
       "routeId": 92
     },
     {
-      "id": 8577656,
-      "title": "29H-937.49",
-      "routeId": 92
-    },
-    {
-      "id": 8344668,
-      "title": "29F-024.36",
-      "routeId": 101102
-    },
-    {
       "id": 231958,
       "title": "29F-001.52",
       "routeId": 1
@@ -4323,24 +3270,9 @@
       "routeId": 64
     },
     {
-      "id": 8833461,
-      "title": "29H-938.39",
-      "routeId": 101103
-    },
-    {
       "id": 8835400,
       "title": "29B-124.68",
       "routeId": 22
-    },
-    {
-      "id": 8648674,
-      "title": "29F-000.48",
-      "routeId": 4107
-    },
-    {
-      "id": 7398416,
-      "title": "29F-019.34",
-      "routeId": 101109
     },
     {
       "id": 7885218,
@@ -4351,11 +3283,6 @@
       "id": 7699511,
       "title": "29B-197.95",
       "routeId": 92
-    },
-    {
-      "id": 8831198,
-      "title": "29H-915.07",
-      "routeId": 101102
     },
     {
       "id": 8837575,
@@ -4373,34 +3300,9 @@
       "routeId": 4107
     },
     {
-      "id": 8788685,
-      "title": "29B-093.71",
-      "routeId": 439
-    },
-    {
-      "id": 8834785,
-      "title": "29H-936.73",
-      "routeId": 101109
-    },
-    {
-      "id": 8835677,
-      "title": "29H-936.73",
-      "routeId": 101105
-    },
-    {
-      "id": 7201233,
-      "title": "29F-007.78",
-      "routeId": 101105
-    },
-    {
       "id": 8828948,
       "title": "29E-422.86",
       "routeId": 37
-    },
-    {
-      "id": 7600380,
-      "title": "29B-206.07",
-      "routeId": 92
     },
     {
       "id": 8832640,
@@ -4408,29 +3310,9 @@
       "routeId": 92
     },
     {
-      "id": 1408835,
-      "title": "29F-000.29",
-      "routeId": 123
-    },
-    {
       "id": 8832848,
       "title": "29E-694.53",
       "routeId": 13009
-    },
-    {
-      "id": 8833253,
-      "title": "29H-938.31",
-      "routeId": 101103
-    },
-    {
-      "id": 7725659,
-      "title": "29F-020.27",
-      "routeId": 101105
-    },
-    {
-      "id": 7821293,
-      "title": "29B-198.68",
-      "routeId": 92
     },
     {
       "id": 8837657,
@@ -4463,39 +3345,9 @@
       "routeId": 43
     },
     {
-      "id": 7314008,
-      "title": "29B-187.10",
-      "routeId": 438
-    },
-    {
       "id": 231943,
       "title": "29F-001.69",
       "routeId": 1
-    },
-    {
-      "id": 7725008,
-      "title": "29F-002.23",
-      "routeId": 13
-    },
-    {
-      "id": 8831053,
-      "title": "29H-935.10",
-      "routeId": 101104
-    },
-    {
-      "id": 7679729,
-      "title": "29F-018.39",
-      "routeId": 101109
-    },
-    {
-      "id": 1408909,
-      "title": "29F-020.30",
-      "routeId": 101109
-    },
-    {
-      "id": 7422858,
-      "title": "29F-018.39",
-      "routeId": 101105
     },
     {
       "id": 8837662,
@@ -4508,29 +3360,9 @@
       "routeId": 43
     },
     {
-      "id": 8829312,
-      "title": "29E-559.84",
-      "routeId": 19
-    },
-    {
       "id": 8823759,
       "title": "29E-351.40",
       "routeId": 34
-    },
-    {
-      "id": 8649462,
-      "title": "29B-209.53",
-      "routeId": 439
-    },
-    {
-      "id": 7549566,
-      "title": "29F-019.71",
-      "routeId": 101109
-    },
-    {
-      "id": 7846087,
-      "title": "29F-019.71",
-      "routeId": 101105
     },
     {
       "id": 8830356,
@@ -4553,44 +3385,14 @@
       "routeId": 43
     },
     {
-      "id": 8837661,
-      "title": "29E-959.91",
-      "routeId": 13009
-    },
-    {
-      "id": 8837665,
-      "title": "29E-958.32",
-      "routeId": 13009
-    },
-    {
       "id": 8837679,
       "title": "29E-959.29",
-      "routeId": 13009
-    },
-    {
-      "id": 8837663,
-      "title": "29E-958.37",
       "routeId": 13009
     },
     {
       "id": 8837672,
       "title": "29E-958.49",
       "routeId": 13009
-    },
-    {
-      "id": 8832617,
-      "title": "29H-916.03",
-      "routeId": 101109
-    },
-    {
-      "id": 8833895,
-      "title": "29H-935.00",
-      "routeId": 101109
-    },
-    {
-      "id": 7047372,
-      "title": "29B-212.79",
-      "routeId": 122
     },
     {
       "id": 8837667,
@@ -4603,59 +3405,14 @@
       "routeId": 43
     },
     {
-      "id": 8837681,
-      "title": "29E-958.56",
-      "routeId": 13009
-    },
-    {
       "id": 8837668,
       "title": "29E-959.10",
       "routeId": 13009
     },
     {
-      "id": 8833501,
-      "title": "29H-939.46",
-      "routeId": 101103
-    },
-    {
-      "id": 8831064,
-      "title": "29H-903.68",
-      "routeId": 101103
-    },
-    {
-      "id": 232492,
-      "title": "29B-416.12",
-      "routeId": 27
-    },
-    {
       "id": 232104,
       "title": "29B-419.70",
       "routeId": 7
-    },
-    {
-      "id": 8833583,
-      "title": "29H-903.68",
-      "routeId": 101104
-    },
-    {
-      "id": 8790083,
-      "title": "29B-154.11",
-      "routeId": 439
-    },
-    {
-      "id": 8827650,
-      "title": "29H-904.17",
-      "routeId": 101109
-    },
-    {
-      "id": 7046753,
-      "title": "29F-019.76",
-      "routeId": 101105
-    },
-    {
-      "id": 8827179,
-      "title": "29H-904.17",
-      "routeId": 101105
     },
     {
       "id": 8837660,
@@ -4668,54 +3425,9 @@
       "routeId": 123
     },
     {
-      "id": 8651293,
-      "title": "29B-193.81",
-      "routeId": 438
-    },
-    {
-      "id": 8837677,
-      "title": "29E-958.67",
-      "routeId": 13009
-    },
-    {
-      "id": 8832852,
-      "title": "29E-694.26",
-      "routeId": 13009
-    },
-    {
-      "id": 231954,
-      "title": "29F-002.11",
-      "routeId": 1
-    },
-    {
       "id": 8830797,
       "title": "29B-150.97",
       "routeId": 90
-    },
-    {
-      "id": 232474,
-      "title": "29B-415.13",
-      "routeId": 27
-    },
-    {
-      "id": 8810595,
-      "title": "29K-071.49",
-      "routeId": 51
-    },
-    {
-      "id": 7624384,
-      "title": "29B-208.77",
-      "routeId": 439
-    },
-    {
-      "id": 8824126,
-      "title": "29F-019.80",
-      "routeId": 101109
-    },
-    {
-      "id": 8828736,
-      "title": "29K-071.49",
-      "routeId": 122
     },
     {
       "id": 7360456,
@@ -4723,24 +3435,9 @@
       "routeId": 122
     },
     {
-      "id": 8110176,
-      "title": "29F-019.80",
-      "routeId": 101105
-    },
-    {
-      "id": 7970153,
-      "title": "29B-185.08",
-      "routeId": 5
-    },
-    {
       "id": 8837673,
       "title": "29E-959.14",
       "routeId": 43
-    },
-    {
-      "id": 8647393,
-      "title": "29F-005.26",
-      "routeId": 109
     },
     {
       "id": 8837675,
@@ -4753,74 +3450,9 @@
       "routeId": 13009
     },
     {
-      "id": 8837327,
-      "title": "29E-957.52",
-      "routeId": 11
-    },
-    {
-      "id": 8747174,
-      "title": "29B-415.13",
-      "routeId": 35
-    },
-    {
-      "id": 7996148,
-      "title": "29B-417.02",
-      "routeId": 35
-    },
-    {
-      "id": 7290050,
-      "title": "29B-516.03",
-      "routeId": 42
-    },
-    {
-      "id": 232473,
-      "title": "29B-415.02",
-      "routeId": 27
-    },
-    {
-      "id": 8833774,
-      "title": "29H-939.46",
-      "routeId": 101104
-    },
-    {
-      "id": 8829145,
-      "title": "29E-560.80",
-      "routeId": 19
-    },
-    {
       "id": 8788683,
       "title": "29B-144.80",
       "routeId": 439
-    },
-    {
-      "id": 7725435,
-      "title": "29B-209.43",
-      "routeId": 439
-    },
-    {
-      "id": 8650952,
-      "title": "29F-019.79",
-      "routeId": 101109
-    },
-    {
-      "id": 7972584,
-      "title": "29F-020.52",
-      "routeId": 122
-    },
-    {
-      "id": 8649787,
-      "title": "29F-020.79",
-      "routeId": 122
-    },
-    {
-      "id": 8833771,
-      "title": "29H-919.34",
-      "routeId": 101105
-    },
-    {
-      "id": 8590465,
-      "title": "29F-019.79",
-      "routeId": 101105
     },
     {
       "id": 8830353,
@@ -4828,59 +3460,9 @@
       "routeId": 17
     },
     {
-      "id": 8663913,
-      "title": "29B-187.90",
-      "routeId": 438
-    },
-    {
-      "id": 7764147,
-      "title": "29B-193.77",
-      "routeId": 438
-    },
-    {
       "id": 8830802,
       "title": "29B-122.75",
       "routeId": 438
-    },
-    {
-      "id": 7991832,
-      "title": "29B-415.02",
-      "routeId": 35
-    },
-    {
-      "id": 232484,
-      "title": "29B-415.46",
-      "routeId": 27
-    },
-    {
-      "id": 232483,
-      "title": "29B-415.43",
-      "routeId": 27
-    },
-    {
-      "id": 8825434,
-      "title": "29G-017.53",
-      "routeId": 51
-    },
-    {
-      "id": 8819367,
-      "title": "29K-068.81",
-      "routeId": 51
-    },
-    {
-      "id": 8836298,
-      "title": "29B-151.93",
-      "routeId": 439
-    },
-    {
-      "id": 8020218,
-      "title": "29F-019.75",
-      "routeId": 101109
-    },
-    {
-      "id": 8837769,
-      "title": "29E-560.92",
-      "routeId": 8
     },
     {
       "id": 8832768,
@@ -4888,55 +3470,210 @@
       "routeId": 146
     },
     {
-      "id": 7324488,
-      "title": "29F-005.18",
-      "routeId": 109
+      "id": 8823223,
+      "title": "29B-205.15",
+      "routeId": 4107
     },
     {
-      "id": 7532018,
-      "title": "29H-937.82",
-      "routeId": 438
+      "id": 8830845,
+      "title": "29E-690.40",
+      "routeId": 426
     },
     {
-      "id": 8828680,
-      "title": "29F-028.43",
-      "routeId": 861
+      "id": 7270979,
+      "title": "29F-001.74",
+      "routeId": 105
     },
     {
-      "id": 8828781,
-      "title": "29F-028.10",
-      "routeId": 861
+      "id": 1408837,
+      "title": "29F-000.06",
+      "routeId": 123
     },
     {
-      "id": 8725987,
-      "title": "29B-415.43",
-      "routeId": 35
+      "id": 1151790,
+      "title": "29F-026.60",
+      "routeId": 101109
     },
     {
-      "id": 8700719,
-      "title": "29B-415.46",
-      "routeId": 35
+      "id": 1867214,
+      "title": "29F-008.63",
+      "routeId": 101103
     },
     {
-      "id": 7356882,
-      "title": "29B-618.16",
+      "id": 8788676,
+      "title": "29B-122.42",
+      "routeId": 439
+    },
+    {
+      "id": 8794429,
+      "title": "29B-120.22",
+      "routeId": 5
+    },
+    {
+      "id": 8831706,
+      "title": "29B-096.60",
+      "routeId": 123
+    },
+    {
+      "id": 8837670,
+      "title": "29E-958.85",
+      "routeId": 13009
+    },
+    {
+      "id": 8836694,
+      "title": "29E-957.73",
+      "routeId": 40
+    },
+    {
+      "id": 8149437,
+      "title": "29F-001.51",
+      "routeId": 105
+    },
+    {
+      "id": 8832853,
+      "title": "29E-694.78",
+      "routeId": 13009
+    },
+    {
+      "id": 8837661,
+      "title": "29E-959.91",
+      "routeId": 13009
+    },
+    {
+      "id": 8837663,
+      "title": "29E-958.37",
+      "routeId": 13009
+    },
+    {
+      "id": 8832766,
+      "title": "29E-829.08",
+      "routeId": 146
+    },
+    {
+      "id": 8837681,
+      "title": "29E-958.56",
+      "routeId": 13009
+    },
+    {
+      "id": 8832852,
+      "title": "29E-694.26",
+      "routeId": 13009
+    },
+    {
+      "id": 8837677,
+      "title": "29E-958.67",
+      "routeId": 13009
+    },
+    {
+      "id": 8823187,
+      "title": "29E-208.21",
       "routeId": 48
     },
     {
-      "id": 7271036,
-      "title": "29B-185.08",
-      "routeId": 99
+      "id": 8837149,
+      "title": "29F-078.57",
+      "routeId": 27
     },
     {
-      "id": 8788617,
-      "title": "29F-051.61",
+      "id": 1408909,
+      "title": "29F-020.30",
+      "routeId": 101109
+    },
+    {
+      "id": 8838805,
+      "title": "29F-078.21",
+      "routeId": 105
+    },
+    {
+      "id": 8838800,
+      "title": "29E-957.15",
+      "routeId": 105
+    },
+    {
+      "id": 8838843,
+      "title": "29E-864.34",
+      "routeId": 11
+    },
+    {
+      "id": 7313420,
+      "title": "29B-619.46",
+      "routeId": 48
+    },
+    {
+      "id": 8838828,
+      "title": "29F-078.08",
       "routeId": 13
     },
     {
-      "id": 7279785,
-      "title": "29B-515.36",
-      "routeId": 42
+      "id": 8838826,
+      "title": "29E-957.00",
+      "routeId": 13
+    },
+    {
+      "id": 8838824,
+      "title": "29E-864.12",
+      "routeId": 13
+    },
+    {
+      "id": 8837151,
+      "title": "29F-078.74",
+      "routeId": 27
+    },
+    {
+      "id": 1408533,
+      "title": "29F-051.80",
+      "routeId": 32
+    },
+    {
+      "id": 7491407,
+      "title": "29B-212.70",
+      "routeId": 122
+    },
+    {
+      "id": 8838804,
+      "title": "29F-078.42",
+      "routeId": 105
+    },
+    {
+      "id": 8838808,
+      "title": "29F-078.51",
+      "routeId": 105
+    },
+    {
+      "id": 8830357,
+      "title": "29B-120.74",
+      "routeId": 17
+    },
+    {
+      "id": 7992395,
+      "title": "29B-204.09",
+      "routeId": 1
+    },
+    {
+      "id": 8838889,
+      "title": "29B-190.63",
+      "routeId": 11
+    },
+    {
+      "id": 8831296,
+      "title": "29E-786.40",
+      "routeId": 11
+    },
+    {
+      "id": 8830784,
+      "title": "29B-146.70",
+      "routeId": 90
+    },
+    {
+      "id": 233352,
+      "title": "29B-189.08",
+      "routeId": 99
+    },
+    {
+      "id": 8838827,
+      "title": "29F-078.09",
+      "routeId": 13
     }
   ],
-  "last_catalog_refresh": "2026-12-11 05:00:55"
+  "last_catalog_refresh": "2026-12-20 05:03:02"
 }
