@@ -1,217 +1,225 @@
-"""
-Production Multi-Tier Crawler for HUST Corridor Cluster (Termux Android & Local Laptop)
-Author: Antigravity Big Data Architecture Team
-Modular architecture importing from core package.
-"""
+"""Local / Termux continuous crawler runner sharing crawl_engine with Cloud CI."""
+from __future__ import annotations
 
 import os
 import sys
-import json
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
-if sys.stdout.encoding != 'utf-8':
+if sys.stdout.encoding != "utf-8":
     try:
-        sys.stdout.reconfigure(encoding='utf-8')
+        sys.stdout.reconfigure(encoding="utf-8")
     except Exception:
         pass
 
-# Ensure parent directory is in sys.path
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
-from config import (
-    CONFIG_FILE, BUS_OUTPUT_DIR, INCIDENT_OUTPUT_DIR,
-    MAX_TOMTOM_INCIDENT_DAILY, MAX_TOMTOM_INCIDENT_MONTHLY,
+from config.system_config import (  # noqa: E402
+    BUS_CRAWLER_SOURCE,
+    BUS_MICRO_BATCH_SIZE,
+    BUS_OUTPUT_DIR,
+    BUS_POLL_INTERVAL_SEC,
+    CONFIG_FILE,
+    HF_SYNC_INTERVAL_SEC,
+    INCIDENT_OUTPUT_DIR,
+    MAX_TOMTOM_INCIDENT_DAILY,
+    MAX_TOMTOM_INCIDENT_MONTHLY,
+    ROUTE_POLL_WORKERS,
     TOMTOM_INCIDENT_INTERVAL_SEC,
-    BUS_POLL_INTERVAL_SEC, HF_SYNC_INTERVAL_SEC,
-    BUS_MICRO_BATCH_SIZE, BUS_MICRO_BATCH_DELAY_SEC,
-    WATCHDOG_MIN_RESPONSE_RATE,
+    get_hanoi_time,
+    get_hf_token,
+    get_tomtom_api_key,
     is_operating_hours,
-    get_tomtom_api_key, get_hf_token, get_hanoi_time
 )
-from .socket_client import fetch_single_bus_raw
-from .catalog_manager import load_cluster_config
-from .incident_client import (
-    fetch_tomtom_incidents,
-    load_tomtom_quota_state, save_tomtom_quota_state,
-    render_tomtom_cli_bar, TOMTOM_CIRCUIT_OPEN
+from modules.ingestion.crawler.catalog_manager import load_cluster_config  # noqa: E402
+from modules.ingestion.crawler.crawl_engine import (  # noqa: E402
+    format_round_summary,
+    get_probe_vehicle_id,
+    poll_bus_round,
+    poll_tomtom_if_due,
+    write_jsonl,
 )
-from .hf_lake_sync import upload_batches_to_hf_native
-from ..sanitizer.telemetry_sanitizer import sanitize_and_validate_telemetry
+from modules.ingestion.crawler.hf_lake_sync import upload_batches_to_hf_status  # noqa: E402
+from modules.ingestion.crawler.incident_client import (  # noqa: E402
+    TOMTOM_CIRCUIT_OPEN,
+    load_tomtom_quota_state,
+    render_tomtom_cli_bar,
+    save_tomtom_quota_state,
+)
 
 
-def main():
+def flush_pending_chunks_to_hf(
+    *,
+    pending_bus: list[dict],
+    pending_incidents: list[dict],
+    date_tag: str,
+    time_tag: str,
+    hf_token: str,
+    quota_state: dict[str, int],
+    uploader=upload_batches_to_hf_status,
+) -> tuple[bool, str]:
+    """Upload only unsynced buffered records (never re-uploading full append-only files)."""
+    if not pending_bus and not pending_incidents:
+        return True, "skipped_empty_batch"
+    with tempfile.TemporaryDirectory(prefix="bus_local_sync_") as tmp_dir:
+        bus_chunk = os.path.join(tmp_dir, f"bus_chunk_{time_tag}.jsonl") if pending_bus else None
+        inc_chunk = os.path.join(tmp_dir, f"incident_chunk_{time_tag}.jsonl") if pending_incidents else None
+        if bus_chunk:
+            write_jsonl(bus_chunk, pending_bus, mode="w")
+        if inc_chunk:
+            write_jsonl(inc_chunk, pending_incidents, mode="w")
+        ok, detail = uploader(
+            bus_chunk,
+            inc_chunk,
+            date_tag,
+            time_tag,
+            hf_token,
+            quota_state=quota_state,
+        )
+    if ok:
+        pending_bus.clear()
+        pending_incidents.clear()
+    return ok, detail
+
+
+def main() -> int:
     run_24x7 = "--24x7" in sys.argv or "--always" in sys.argv
     single_test = "--test" in sys.argv
+    no_tomtom = "--no-tomtom" in sys.argv
 
     os.makedirs(BUS_OUTPUT_DIR, exist_ok=True)
     os.makedirs(INCIDENT_OUTPUT_DIR, exist_ok=True)
-    os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
 
     if not os.path.exists(CONFIG_FILE):
-        print(f"[ERROR] Chưa tìm thấy file cấu hình: {CONFIG_FILE}", flush=True)
-        return
+        print(f"[ERROR] Missing config file: {CONFIG_FILE}", flush=True)
+        sys.exit(1)
 
     config = load_cluster_config(CONFIG_FILE)
-    target_vehicles = config.get("vehicles", [])
-    target_route_ids = set(config.get("target_route_ids", []))
-    v_ids = [v["id"] for v in target_vehicles if "id" in v]
+    route_ids = [int(r["route_id"]) for r in config.get("routes", []) if "route_id" in r]
+    target_route_ids = set(int(rid) for rid in config.get("target_route_ids", route_ids))
+    vehicle_ids = [int(v["id"]) for v in config.get("vehicles", []) if "id" in v]
+    probe_vid = get_probe_vehicle_id(config)
     tomtom_key = get_tomtom_api_key()
     hf_token = get_hf_token()
 
-    quota_state = load_tomtom_quota_state()
+    quota_state = load_tomtom_quota_state(reconcile_remote=bool(hf_token))
     hn_init = get_hanoi_time()
     current_day = hn_init.day
     current_month = hn_init.month
-    last_tomtom_poll = 0
+    last_tomtom_poll = 0.0
     last_hf_sync = time.time()
-    kinematic_cache = {}
+    kinematic_cache: dict[int, dict] = {}
+    pending_bus: list[dict] = []
+    pending_incidents: list[dict] = []
     round_no = 1
 
     print("=" * 75, flush=True)
-    print("🚀 HỆ THỐNG CRAWLER 24/7 - MẠNG LƯỚI HÀNH LANG BÁCH KHOA (MODULAR CORE)", flush=True)
-    print(f"📍 Quy mô theo dõi: {len(target_route_ids)} tuyến hành lang ({len(v_ids)} xe buýt probe)", flush=True)
-    print(f"🌊 Cơ chế Pacing: Trải đều micro-batches (~4 req/s liên tục, phẳng tải CPU)", flush=True)
-    print(f"🚦 TomTom Incident BBox hành lang (Hạn mức: {MAX_TOMTOM_INCIDENT_DAILY}/ngày, tháng 2.5k)", flush=True)
-    print(f"⏰ Khung giờ hoạt động: {'24/7 (Bắt buộc)' if run_24x7 else '05:00 - 22:00 (Tự động ngủ ban đêm)'}", flush=True)
-    print(f"🔑 TomTom API Key: {'Đã nạp' if tomtom_key else 'Thiếu key'}", flush=True)
-    print(f"☁️ Cloud Sync (Hugging Face): {'Đã kích hoạt (Mỗi 10 phút)' if hf_token else 'Tắt (Lưu 100% trong máy)'}", flush=True)
+    print(f"LOCAL CRAWLER (source={BUS_CRAWLER_SOURCE}, routes={len(route_ids)})", flush=True)
+    print(f"TomTom daily={MAX_TOMTOM_INCIDENT_DAILY}, monthly={MAX_TOMTOM_INCIDENT_MONTHLY}, key={'OK' if tomtom_key else 'MISSING'}", flush=True)
+    print(f"HF chunk sync: {'ON' if hf_token else 'OFF'} | Hours: {'24/7' if run_24x7 else '05:00-22:00'}", flush=True)
     print("=" * 75, flush=True)
 
-    while True:
-        try:
-            now = get_hanoi_time()
-            # Reset counter on new day or month
-            if now.month != current_month:
-                quota_state["incident_month"] = 0
-                quota_state["incident_today"] = 0
-                current_month = now.month
-                current_day = now.day
+    workers = ROUTE_POLL_WORKERS if BUS_CRAWLER_SOURCE == "route_bus_gps" else BUS_MICRO_BATCH_SIZE
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        while True:
+            try:
+                now = get_hanoi_time()
+                if now.month != current_month:
+                    quota_state["incident_month"] = 0
+                    quota_state["incident_today"] = 0
+                    current_month = now.month
+                    current_day = now.day
+                    save_tomtom_quota_state(quota_state)
+                elif now.day != current_day:
+                    quota_state["incident_today"] = 0
+                    current_day = now.day
+                    save_tomtom_quota_state(quota_state)
+
+                if not is_operating_hours(now, run_24x7):
+                    print(f"[{now.strftime('%H:%M:%S')}] Outside operating hours. Sleeping 300s...", flush=True)
+                    if single_test:
+                        break
+                    time.sleep(300)
+                    continue
+
+                date_str = now.strftime("%Y-%m-%d")
+                hour_str = now.strftime("%H")
+                bus_out_file = os.path.join(BUS_OUTPUT_DIR, f"bus_telemetry_{date_str}_{hour_str}.jsonl")
+                incident_out_file = os.path.join(INCIDENT_OUTPUT_DIR, f"tomtom_incidents_{date_str}.jsonl")
+
+                round_res = poll_bus_round(
+                    route_ids=route_ids,
+                    target_route_ids=target_route_ids,
+                    kinematic_cache=kinematic_cache,
+                    executor=executor,
+                    source=BUS_CRAWLER_SOURCE,
+                    vehicle_ids=vehicle_ids,
+                    probe_vehicle_id=probe_vid,
+                    check_silent_empty=is_operating_hours(now, run_24x7),
+                )
+                if round_res.records:
+                    write_jsonl(bus_out_file, round_res.records, mode="a")
+                    pending_bus.extend(round_res.records)
+
+                now_epoch = time.time()
+                inc_recs, last_tomtom_poll, polled_ok = poll_tomtom_if_due(
+                    now_hn=now,
+                    now_epoch=now_epoch,
+                    last_poll_epoch=last_tomtom_poll,
+                    api_key=tomtom_key,
+                    quota_state=quota_state,
+                    hf_token=hf_token,
+                    interval_sec=TOMTOM_INCIDENT_INTERVAL_SEC,
+                    force=single_test and round_no == 1,
+                    no_tomtom=no_tomtom,
+                    push_live=not single_test,
+                )
+                if polled_ok and inc_recs:
+                    write_jsonl(incident_out_file, inc_recs, mode="a")
+                    pending_incidents.extend(inc_recs)
+
+                next_tomtom_in = max(0.0, TOMTOM_INCIDENT_INTERVAL_SEC - (now_epoch - last_tomtom_poll))
+                print(format_round_summary(round_no, now.strftime("%H:%M:%S"), round_res), flush=True)
+                print(f"   {render_tomtom_cli_bar(quota_state, next_tomtom_in, circuit_open=TOMTOM_CIRCUIT_OPEN)}", flush=True)
+
+                if round_res.fatal_reason:
+                    print(f"[ERROR] Fatal crawl anomaly: {round_res.fatal_reason}", flush=True)
+                    if single_test:
+                        sys.exit(2)
+
+                round_no += 1
+
+                if hf_token and not single_test and (time.time() - last_hf_sync >= HF_SYNC_INTERVAL_SEC):
+                    ok, detail = flush_pending_chunks_to_hf(
+                        pending_bus=pending_bus,
+                        pending_incidents=pending_incidents,
+                        date_tag=date_str,
+                        time_tag=now.strftime("%H%M%S"),
+                        hf_token=hf_token,
+                        quota_state=quota_state,
+                    )
+                    if not ok:
+                        print(f"[WARN] Chunk sync failed (will retry next interval): {detail}", flush=True)
+                    last_hf_sync = time.time()
+
+                if single_test:
+                    print("[INFO] --test complete. Stopping local crawler.", flush=True)
+                    break
+
+                time.sleep(max(3.0, BUS_POLL_INTERVAL_SEC - round_res.elapsed_s))
+            except KeyboardInterrupt:
+                print("\n[INFO] Interrupted. Saving TomTom quota state...", flush=True)
                 save_tomtom_quota_state(quota_state)
-            elif now.day != current_day:
-                quota_state["incident_today"] = 0
-                current_day = now.day
-                save_tomtom_quota_state(quota_state)
-
-            # Check operating hours
-            if not is_operating_hours(now, run_24x7):
-                print(f"[{now.strftime('%H:%M:%S')}] 🌙 Ngoài khung giờ xe buýt (22:00 - 05:00). Hệ thống nghỉ ngơi...", flush=True)
-                time.sleep(300)
-                continue
-
-            round_start = time.time()
-            date_str = now.strftime("%Y-%m-%d")
-            hour_str = now.strftime("%H")
-            bus_out_file = os.path.join(BUS_OUTPUT_DIR, f"bus_telemetry_{date_str}_{hour_str}.jsonl")
-            incident_out_file = os.path.join(INCIDENT_OUTPUT_DIR, f"tomtom_incidents_{date_str}.jsonl")
-
-            # 1. CRAWL BUSES VỚI PACING
-            bus_records = []
-            active_count = 0
-            depot_count = 0
-            stale_count = 0
-
-            micro_batches = [v_ids[i:i + BUS_MICRO_BATCH_SIZE] for i in range(0, len(v_ids), BUS_MICRO_BATCH_SIZE)]
-            micro_delay = 0.05 if single_test else BUS_MICRO_BATCH_DELAY_SEC
-
-            for batch in micro_batches:
-                with ThreadPoolExecutor(max_workers=BUS_MICRO_BATCH_SIZE) as executor:
-                    futures = {executor.submit(fetch_single_bus_raw, vid): vid for vid in batch}
-                    for fut in futures:
-                        vid = futures[fut]
-                        raw_res = fut.result()
-                        if raw_res:
-                            clean_rec = sanitize_and_validate_telemetry(
-                                raw_res, vid, target_route_ids, kinematic_cache
-                            )
-                            if clean_rec:
-                                bus_records.append(clean_rec)
-                                status = clean_rec["quality_status"]
-                                if status == "ACTIVE_VALID": active_count += 1
-                                elif status == "IDLE_DEPOT": depot_count += 1
-                                elif status == "STALE_PING": stale_count += 1
-                time.sleep(micro_delay)
-
-            if bus_records:
-                with open(bus_out_file, "a", encoding="utf-8") as f:
-                    for rec in bus_records:
-                        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-
-            total_vids = len(v_ids)
-            resp_rate = (len(bus_records) / total_vids) if total_vids > 0 else 0
-            if resp_rate < WATCHDOG_MIN_RESPONSE_RATE:
-                print(f"   ⚠️ [WATCHDOG] Cảnh báo: Tỷ lệ xe phản hồi thấp ({len(bus_records)}/{total_vids} = {resp_rate*100:.1f}%).", flush=True)
-
-            # 2. ĐIỀU CHỈNH CHU KỲ TOMTOM INCIDENT
-            tomtom_interval = TOMTOM_INCIDENT_INTERVAL_SEC
-            next_tomtom_in = max(0, tomtom_interval - (time.time() - last_tomtom_poll))
-
-            # 3. CRAWL TOMTOM INCIDENTS
-            if tomtom_key and not TOMTOM_CIRCUIT_OPEN and (time.time() - last_tomtom_poll >= tomtom_interval or (single_test and round_no == 1)):
-                can_incident = (quota_state["incident_today"] + 1 <= MAX_TOMTOM_INCIDENT_DAILY) and (quota_state["incident_month"] + 1 <= MAX_TOMTOM_INCIDENT_MONTHLY)
-
-                incident_records = []
-
-                if can_incident:
-                    raw_incidents = fetch_tomtom_incidents(tomtom_key)
-                    quota_state["incident_today"] += 1
-                    quota_state["incident_month"] += 1
-                    for inc in raw_incidents:
-                        props = inc.get("properties", {})
-                        geom = inc.get("geometry", {})
-                        events = props.get("events", [])
-                        desc = events[0].get("description", "") if events else ""
-                        incident_records.append({
-                            "timestamp": now.isoformat(),
-                            "incident_id": props.get("id", ""),
-                            "icon_category": props.get("iconCategory", 0),
-                            "magnitude_of_delay": props.get("magnitudeOfDelay", 0),
-                            "delay_seconds": props.get("delay", 0),
-                            "length_meters": round(props.get("length", 0), 2),
-                            "description": desc,
-                            "geometry_type": geom.get("type", "LineString"),
-                            "coordinates": geom.get("coordinates", [])
-                        })
-                    if incident_records:
-                        with open(incident_out_file, "a", encoding="utf-8") as f:
-                            for ir in incident_records:
-                                f.write(json.dumps(ir, ensure_ascii=False) + "\n")
-
-                last_tomtom_poll = time.time()
-                save_tomtom_quota_state(quota_state)
-                next_tomtom_in = tomtom_interval
-
-            # 4. DASHBOARD CLI
-            elapsed = time.time() - round_start
-            tt_dashboard = render_tomtom_cli_bar(quota_state, next_tomtom_in, circuit_open=TOMTOM_CIRCUIT_OPEN)
-            
-            print(f"[{now.strftime('%H:%M:%S')}] [Vòng {round_no:03d}] "
-                  f"🚌 Xe buýt: {len(bus_records)}/{len(v_ids)} phản hồi "
-                  f"({active_count} lăn bánh mới, {stale_count} chờ nhịp GPS, {depot_count} đỗ bãi) | "
-                  f"{elapsed:.1f}s", flush=True)
-            print(f"   {tt_dashboard}", flush=True)
-            round_no += 1
-
-            # 5. ĐỒNG BỘ ĐỊNH KỲ LÊN CLOUD
-            if hf_token and not single_test and (time.time() - last_hf_sync >= HF_SYNC_INTERVAL_SEC):
-                time_tag = now.strftime("%H%M%S")
-                upload_batches_to_hf_native(bus_out_file, incident_out_file, date_str, time_tag, hf_token)
-                last_hf_sync = time.time()
-
-            if single_test:
-                print(f"\n[INFO] Test run 1 vòng {len(v_ids)} xe hoàn tất thành công! Dừng tiến trình.", flush=True)
                 break
+            except Exception as exc:
+                print(f"[WARN] Transient loop error ({exc}). Retrying in 5s...", flush=True)
+                time.sleep(5)
+    return 0
 
-            sleep_wait = max(3, BUS_POLL_INTERVAL_SEC - elapsed)
-            time.sleep(sleep_wait)
-
-        except KeyboardInterrupt:
-            print("\n[INFO] Người dùng bấm Ctrl+C. Đang dừng Crawler an toàn...", flush=True)
-            save_tomtom_quota_state(quota_state)
-            break
-        except Exception as err:
-            print(f"⚠️ [CẢNH BÁO] Có lỗi tạm thời trong vòng lặp ({err}). Tự động tiếp tục sau 5s...", flush=True)
-            time.sleep(5)
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

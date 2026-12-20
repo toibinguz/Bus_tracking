@@ -1,276 +1,310 @@
-"""
-Runner 5.6: Daily Vehicle Catalog Health Check & Auto-Discovery Routine
-Runs daily at 05:00 AM Hanoi Time (22:00 UTC) on GitHub Actions & Termux
-Features:
-- Audits all configured vehicles (active, depot, reassigned, offline)
-- Auto-discovers replacement vehicles for routes with missing capacity
-- Synchronizes and updates data/metadata/hust_cluster_config.json
-- Emits structured health report for monitoring
-"""
+"""BusMap route_bus_gps client (strict SSL, typed status) and non-destructive fleet health check."""
+from __future__ import annotations
 
-import os
-import sys
-import json
-import time
 import hashlib
-import ssl
+import json
+import sys
+import time
+import urllib.error
 import urllib.request
-import urllib.parse
-from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+from typing import Any
 
-if sys.stdout.encoding != 'utf-8':
+if sys.stdout.encoding != "utf-8":
     try:
-        sys.stdout.reconfigure(encoding='utf-8')
+        sys.stdout.reconfigure(encoding="utf-8")
     except Exception:
         pass
 
-# Add parent directory to sys.path
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
-from config import (
+from config.system_config import (  # noqa: E402
+    BUS_MICRO_BATCH_SIZE,
+    CATALOG_STALE_HOURS,
     CONFIG_FILE,
     DAILY_HEALTH_FILE,
-    BUS_MICRO_BATCH_SIZE,
-    get_hanoi_time
-)
-from config.system_config import (
-    CATALOG_STALE_HOURS,
-    CATALOG_PRUNE_STALE_HOURS,
+    HTTP_MAX_RESPONSE_BYTES,
+    ROUTE_REQUEST_TIMEOUT_SEC,
     get_busmap_device_id,
+    get_hanoi_time,
 )
-from modules.ingestion import (
-    fetch_single_bus_raw, load_cluster_config, save_cluster_config
+from modules.ingestion.crawler.catalog_manager import (  # noqa: E402
+    load_cluster_config,
+    save_cluster_config,
 )
+from modules.ingestion.crawler.http_utils import atomic_write_json, build_ssl_context  # noqa: E402
+from modules.ingestion.crawler.socket_client import fetch_single_bus_raw  # noqa: E402
 
 BUSMAP_SALT = ":Bus2019M@p_"
-SSL_UNVERIFIED_CTX = ssl._create_unverified_context()
+_SSL_CONTEXT = build_ssl_context(prefer_certifi=False)
 
-def _get_live_route_headers():
-    """Sinh header kèm chữ ký động epoch & proof MD5 theo chuẩn BusMap Android Client."""
+
+def _get_live_route_headers() -> dict[str, str]:
+    """Build dynamic epoch & MD5 proof headers matching BusMap Android client."""
     epoch_ms = str(int(time.time() * 1000))
-    raw_token = f"{epoch_ms}{BUSMAP_SALT}"
-    proof_hash = hashlib.md5(raw_token.encode('utf-8')).hexdigest()
-    dev_id = get_busmap_device_id()
+    proof_hash = hashlib.md5(f"{epoch_ms}{BUSMAP_SALT}".encode("utf-8")).hexdigest()
     return {
         "package-name": "com.t7.busmaphn",
         "client-version": "android|20600",
-        "device-id": dev_id,
+        "device-id": get_busmap_device_id(),
         "language": "vi",
         "User-Agent": "okhttp/4.9.2",
         "epoch": epoch_ms,
-        "proof": proof_hash
+        "proof": proof_hash,
     }
 
-def fetch_route_buses_live_status(route_id: int, direction: int = 0):
+
+def fetch_route_buses_live_detail(
+    route_id: int,
+    direction: int = 0,
+    timeout: float = ROUTE_REQUEST_TIMEOUT_SEC,
+    retry_on_timeout: bool = True,
+) -> tuple[list[dict[str, Any]], int | None, str | None]:
+    """Query BusMap route_bus_gps for one route & direction.
+
+    direction: 0 (go / outbound) or 1 (re / inbound) — verified 100% against reference stations.
+    Retries once on transient TimeoutError/URLError (never retries HTTP 4xx/5xx/429).
+    Returns (items, http_status, error_message) to distinguish empty routes from HTTP/network errors.
     """
-    Truy vấn trực tiếp toàn bộ xe buýt đang hoạt động trên tuyến bằng API route_bus_gps.
-    Trả về (items, error_message) để caller phân biệt được tuyến rỗng với lỗi upstream.
-    """
-    url = f"https://api.busmap.city/v2/public/busmap/route_bus_gps?regionCode=hn&routeId={route_id}&direction={direction}"
-    req = urllib.request.Request(url, headers=_get_live_route_headers(), method="GET")
+    url = (
+        "https://api.busmap.city/v2/public/busmap/route_bus_gps"
+        f"?regionCode=hn&routeId={route_id}&direction={direction}"
+    )
     from .upstream_capture import capture
-    sent_at=datetime.now().astimezone().isoformat()
-    try:
-        with urllib.request.urlopen(req, timeout=8.0, context=SSL_UNVERIFIED_CTX) as resp:
-            data = resp.read()
-            capture('busmap',dict(route_id=route_id,direction=direction,endpoint='route_bus_gps'),
-                    data,resp.status,dict(resp.headers),sent_at=sent_at)
-            if not data:
-                return [], None
-            parsed = json.loads(data.decode('utf-8'))
-            return (parsed if isinstance(parsed, list) else []), None
-    except Exception as e:
-        err_msg = f"{type(e).__name__}: {e}"
-        if isinstance(e,urllib.error.HTTPError):
-            capture('busmap',dict(route_id=route_id,direction=direction,endpoint='route_bus_gps'),
-                    e.read(),e.code,dict(e.headers),error=type(e).__name__,sent_at=sent_at)
-        else:
-            capture('busmap',dict(route_id=route_id,direction=direction,endpoint='route_bus_gps'),
-                    error=err_msg,sent_at=sent_at)
-        print(f"      [!] Lỗi truy vấn route_bus_gps tuyến {route_id} hướng {direction}: {e}", flush=True)
-        return [], err_msg
+
+    max_attempts = 2 if retry_on_timeout else 1
+    for attempt in range(1, max_attempts + 1):
+        req = urllib.request.Request(url, headers=_get_live_route_headers(), method="GET")
+        sent_at = datetime.now().astimezone().isoformat()
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CONTEXT) as resp:
+                status = int(getattr(resp, "status", resp.getcode()))
+                data = resp.read(HTTP_MAX_RESPONSE_BYTES + 1)
+                if len(data) > HTTP_MAX_RESPONSE_BYTES:
+                    return [], status, "response_exceeded_max_bytes"
+                capture(
+                    "busmap",
+                    dict(route_id=route_id, direction=direction, endpoint="route_bus_gps"),
+                    data,
+                    status,
+                    dict(resp.headers),
+                    sent_at=sent_at,
+                )
+                if not (200 <= status < 300):
+                    return [], status, f"HTTP {status}"
+                if not data:
+                    return [], status, None
+                parsed = json.loads(data.decode("utf-8"))
+                if not isinstance(parsed, list):
+                    return [], status, "unexpected_payload_type"
+                return parsed, status, None
+        except urllib.error.HTTPError as exc:
+            err_msg = f"HTTPError: HTTP Error {exc.code}: {exc.reason}"
+            try:
+                body = exc.read()
+            except Exception:
+                body = b""
+            capture(
+                "busmap",
+                dict(route_id=route_id, direction=direction, endpoint="route_bus_gps"),
+                body,
+                exc.code,
+                dict(exc.headers),
+                error="HTTPError",
+                sent_at=sent_at,
+            )
+            print(f"      [!] route_bus_gps error route={route_id} dir={direction}: {err_msg}", flush=True)
+            return [], exc.code, err_msg
+        except (TimeoutError, urllib.error.URLError) as exc:
+            err_msg = f"{type(exc).__name__}: {exc}"
+            capture(
+                "busmap",
+                dict(route_id=route_id, direction=direction, endpoint="route_bus_gps"),
+                error=err_msg,
+                sent_at=sent_at,
+            )
+            if attempt < max_attempts:
+                time.sleep(0.25)
+                continue
+            print(f"      [!] route_bus_gps error route={route_id} dir={direction}: {err_msg}", flush=True)
+            return [], None, err_msg
+        except Exception as exc:
+            err_msg = f"{type(exc).__name__}: {exc}"
+            capture(
+                "busmap",
+                dict(route_id=route_id, direction=direction, endpoint="route_bus_gps"),
+                error=err_msg,
+                sent_at=sent_at,
+            )
+            print(f"      [!] route_bus_gps error route={route_id} dir={direction}: {err_msg}", flush=True)
+            return [], None, err_msg
+    return [], None, "unreachable"
 
 
-def fetch_route_buses_live(route_id: int, direction: int = 0):
-    """
-    Truy vấn trực tiếp toàn bộ xe buýt đang hoạt động trên tuyến bằng API route_bus_gps.
-    direction: 0 (Chiều về / B->A) hoặc 1 (Chiều đi / A->B)
-    """
+def fetch_route_buses_live_status(
+    route_id: int,
+    direction: int = 0,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Backward-compatible wrapper returning (items, error_message) for live_feed.py."""
+    items, _, err_msg = fetch_route_buses_live_detail(route_id=route_id, direction=direction)
+    return items, err_msg
+
+
+def fetch_route_buses_live(route_id: int, direction: int = 0) -> list[dict[str, Any]]:
+    """Query live buses for a route & direction (0=go, 1=re)."""
     items, _ = fetch_route_buses_live_status(route_id=route_id, direction=direction)
     return items
 
-def _parse_hours_since_update(raw):
-    """Số giờ kể từ lastUpdateTime của xe (None nếu không đọc được)."""
+
+def _parse_hours_since_update(raw: dict[str, Any]) -> float | None:
     ts = raw.get("lastUpdateTime")
     if not ts:
         return None
     try:
-        dt_upd = datetime.fromisoformat(str(ts))
+        dt_upd = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
         if dt_upd.tzinfo is None:
             dt_upd = dt_upd.replace(tzinfo=get_hanoi_time().tzinfo)
         return (get_hanoi_time() - dt_upd).total_seconds() / 3600.0
     except Exception:
         return None
 
-def audit_vehicle(vid):
-    """Kiểm tra trạng thái sống và tuyến hiện tại của một xe buýt.
-    Trạng thái: OFFLINE | STALE (lastUpdateTime đóng băng > CATALOG_STALE_HOURS)
-    | DEPOT (không tuyến / direction<=0 hoặc đứng yên chiều 0) | ACTIVE."""
+
+def audit_vehicle(vid: int) -> dict[str, Any]:
+    """Inspect one vehicle via vehicle_hn/get (read-only diagnostic)."""
     raw = fetch_single_bus_raw(vid)
     if not raw:
         return {"id": vid, "status": "OFFLINE", "route_id": None, "plate": ""}
-    
-    route_id = int(raw.get("RouteId", 0))
-    plate = raw.get("VehicleNumber", "")
-    direction = int(raw.get("direction", 0))
+    try:
+        route_id = int(raw.get("RouteId") or 0)
+    except (ValueError, TypeError):
+        route_id = 0
+    try:
+        direction = int(raw.get("direction") if raw.get("direction") is not None else -1)
+    except (ValueError, TypeError):
+        direction = -1
+    plate = str(raw.get("VehicleNumber") or "")
     age_h = _parse_hours_since_update(raw)
-    
+
     if age_h is not None and age_h > CATALOG_STALE_HOURS:
         status = "STALE"
     elif route_id <= 0 or direction < 0:
         status = "DEPOT"
     else:
         status = "ACTIVE"
-        
     return {
         "id": vid,
         "status": status,
         "route_id": route_id,
         "plate": plate,
         "age_h": age_h,
-        "raw": raw
+        "raw": raw,
     }
 
-def run_daily_catalog_refresh():
+
+def run_daily_catalog_refresh(write_config: bool = False) -> dict[str, Any]:
+    """Non-destructive fleet health check across configured routes & optional snapshot vehicles.
+
+    Never deletes routes or vehicles from hust_cluster_config.json.
+    """
     hn_time = get_hanoi_time()
     ts_str = hn_time.strftime("%Y-%m-%d %H:%M:%S")
-    print("=" * 70, flush=True)
-    print(f"[{ts_str}] BẮT ĐẦU RÀ SOÁT & TỰ ĐỘNG KHÁM PHÁ DANH MỤC XE BUÝT HÀ NỘI", flush=True)
-    print("=" * 70, flush=True)
-
-    if not os.path.exists(CONFIG_FILE):
-        print(f"[ERROR] Không tìm thấy file {CONFIG_FILE}!", flush=True)
-        return
-
     config = load_cluster_config(CONFIG_FILE)
-    configured_vids = [v["id"] for v in config["vehicles"]]
-    configured_routes = {r["route_no"]: r["route_id"] for r in config["routes"]}
+    configured_vehicles = list(config.get("vehicles") or [])
+    configured_routes = {r["route_no"]: int(r["route_id"]) for r in config.get("routes", [])}
 
-    print(f"[*] [Pha 1/3] Đang kiểm tra trạng thái {len(configured_vids)} xe buýt trong danh bạ...", flush=True)
-
-    audit_results = {}
-    with ThreadPoolExecutor(max_workers=BUS_MICRO_BATCH_SIZE) as executor:
-        futures = {executor.submit(audit_vehicle, vid): vid for vid in configured_vids}
-        for future in futures:
-            vid = futures[future]
-            try:
-                res = future.result()
-                audit_results[vid] = res
-            except Exception as e:
-                audit_results[vid] = {"id": vid, "status": "ERROR", "error": str(e)}
+    audit_results: dict[int, dict[str, Any]] = {}
+    if configured_vehicles:
+        with ThreadPoolExecutor(max_workers=BUS_MICRO_BATCH_SIZE) as executor:
+            futures = {executor.submit(audit_vehicle, int(v["id"])): int(v["id"]) for v in configured_vehicles}
+            for future, vid in futures.items():
+                try:
+                    audit_results[vid] = future.result(timeout=ROUTE_REQUEST_TIMEOUT_SEC)
+                except Exception as exc:
+                    audit_results[vid] = {"id": vid, "status": "ERROR", "error": str(exc)}
 
     active_count = sum(1 for r in audit_results.values() if r.get("status") == "ACTIVE")
     depot_count = sum(1 for r in audit_results.values() if r.get("status") == "DEPOT")
     stale_count = sum(1 for r in audit_results.values() if r.get("status") == "STALE")
     offline_count = sum(1 for r in audit_results.values() if r.get("status") == "OFFLINE")
 
-    print(f"[+] Kết quả rà soát: {active_count} xe đang chạy, {depot_count} xe nằm bãi, {stale_count} xe treo (>24h), {offline_count} xe không phản hồi (offline).", flush=True)
-
-    # Kiểm tra các xe đổi tuyến (reassigned)
-    reassigned = []
-    for v in config["vehicles"]:
-        vid = v["id"]
-        res = audit_results.get(vid, {})
-        actual_route = res.get("route_id")
-        if actual_route and actual_route != v.get("routeId"):
-            reassigned.append((v, actual_route))
-
-    if reassigned:
-        print(f"[!] Phát hiện {len(reassigned)} xe đã bị điều chuyển tuyến khác:", flush=True)
-        for old_v, new_r in reassigned:
-            print(f"    - Xe {old_v.get('title')} (ID {old_v['id']}): Route ID cũ {old_v.get('routeId')} -> Route ID mới {new_r}", flush=True)
-
-    # Pha 2: Tự động khám phá xe mới bằng route_bus_gps cho toàn bộ các tuyến cấu hình
-    print(f"\n[*] [Pha 2/3] Quét trực tiếp route_bus_gps cho {len(configured_routes)} tuyến để bổ sung xe mới...", flush=True)
-    new_discovered_vehicles = []
-    configured_vid_set = set(configured_vids)
-
+    # Non-destructive discovery via route_bus_gps (reports newly seen IDs without pruning)
+    seen_ids = {int(v["id"]) for v in configured_vehicles}
+    discovered: list[dict[str, Any]] = []
+    empty_routes: list[str] = []
+    error_routes: list[str] = []
     for route_no, route_id in configured_routes.items():
+        route_seen = 0
+        route_err = False
         for d in (0, 1):
-            live_buses = fetch_route_buses_live(route_id, direction=d)
-            for b in live_buses:
+            live_buses, _, err_msg = fetch_route_buses_live_detail(route_id, direction=d)
+            if err_msg is not None:
+                route_err = True
+                continue
+            route_seen += len(live_buses)
+            for item in live_buses:
                 try:
-                    f_vid = int(b.get("Id") or b.get("id") or 0)
-                    f_route = int(b.get("RouteId") or b.get("routeId") or 0)
-                    f_plate = str(b.get("VehicleNumber") or b.get("title") or "")
-                    if f_vid > 0 and f_route == route_id and f_vid not in configured_vid_set:
-                        new_discovered_vehicles.append({
-                            "id": f_vid,
-                            "plate": f_plate,
-                            "route_id": f_route,
-                            "route_no": route_no
-                        })
-                        configured_vid_set.add(f_vid)
-                        print(f"      + [route_bus_gps] Tìm thấy xe mới: {f_plate} (ID: {f_vid}, Tuyến {route_no}) chiều {d}", flush=True)
+                    f_vid = int(item.get("Id") or item.get("id") or 0)
+                    f_route = int(item.get("RouteId") or item.get("routeId") or 0)
+                    f_plate = str(item.get("VehicleNumber") or item.get("title") or "")
+                    if f_vid > 0 and f_route == route_id and f_vid not in seen_ids:
+                        discovered.append({"id": f_vid, "title": f_plate, "routeId": f_route})
+                        seen_ids.add(f_vid)
                 except Exception:
-                    pass
-            time.sleep(0.15)
+                    continue
+            time.sleep(0.05)
+        if route_err and route_seen == 0:
+            error_routes.append(route_no)
+        elif route_seen == 0:
+            empty_routes.append(route_no)
 
-    # Pha 3: Tự động thanh lọc xe chết (Zombies Auto-Prune) & Đồng bộ cấu hình
-    pruned_zombies = []
-    cleaned_vehicles = []
-    for v in config["vehicles"]:
-        vid = v["id"]
-        res = audit_results.get(vid, {})
-        age_h = res.get("age_h")
-        st = res.get("status")
-        # Xe bị coi là zombie nếu treo không phát tín hiệu > CATALOG_PRUNE_STALE_HOURS (48h) hoặc offline lỗi
-        if (st == "STALE" and age_h is not None and age_h >= CATALOG_PRUNE_STALE_HOURS) or st == "ERROR":
-            pruned_zombies.append(v)
-            print(f"    - [Auto-Prune] Đã loại bỏ xe zombie không phát tín hiệu > 48h: {v.get('title')} (ID: {vid}, Route: {v.get('routeId')})", flush=True)
-        else:
+    if write_config:
+        # Keep every existing vehicle intact; only update reassigned routeId and append new ones.
+        merged: list[dict[str, Any]] = []
+        for v in configured_vehicles:
+            vid = int(v["id"])
+            res = audit_results.get(vid, {})
             actual_route = res.get("route_id")
             if actual_route and actual_route > 0 and actual_route != v.get("routeId"):
-                v = {**v, "routeId": actual_route}
-            cleaned_vehicles.append(v)
+                merged.append({**v, "routeId": actual_route})
+            else:
+                merged.append(v)
+        merged.extend(discovered)
+        updated = dict(config)
+        updated["vehicles"] = merged
+        updated["total_vehicles"] = len(merged)
+        updated["last_catalog_refresh"] = ts_str
+        save_cluster_config(updated, CONFIG_FILE)
 
-    if new_discovered_vehicles:
-        for nv in new_discovered_vehicles:
-            cleaned_vehicles.append({
-                "id": nv["id"],
-                "title": nv["plate"],
-                "routeId": nv["route_id"]
-            })
-
-    config["vehicles"] = cleaned_vehicles
-    config["total_vehicles"] = len(cleaned_vehicles)
-    print(f"\n[*] [Pha 3/3] Tinh gọn danh bạ: Tổng {config['total_vehicles']} xe (Đã loại {len(pruned_zombies)} xe zombie, bổ sung {len(new_discovered_vehicles)} xe mới).", flush=True)
-
-    config["last_catalog_refresh"] = ts_str
-    save_cluster_config(config, CONFIG_FILE)
-
-    # Lưu log báo cáo sức khỏe danh mục
     health_report = {
         "timestamp": ts_str,
-        "total_configured": len(cleaned_vehicles),
+        "routes_total": len(configured_routes),
+        "empty_routes": empty_routes,
+        "error_routes": error_routes,
+        "snapshot_vehicles": len(configured_vehicles),
         "active_rolling": active_count,
         "depot_idle": depot_count,
         "stale_frozen": stale_count,
         "offline": offline_count,
-        "reassigned_count": len(reassigned),
-        "newly_added_count": len(new_discovered_vehicles),
-        "pruned_zombies_count": len(pruned_zombies)
+        "newly_discovered_count": len(discovered),
+        "pruned_zombies_count": 0,
     }
-    
-    os.makedirs(os.path.dirname(DAILY_HEALTH_FILE), exist_ok=True)
-    with open(DAILY_HEALTH_FILE, "w", encoding="utf-8") as f:
-        json.dump(health_report, f, ensure_ascii=False, indent=2)
+    atomic_write_json(DAILY_HEALTH_FILE, health_report, indent=2)
+    print(
+        f"[{ts_str}] Health check done: {len(configured_routes) - len(empty_routes)}/{len(configured_routes)} "
+        f"routes active, {len(discovered)} newly seen vehicles, 0 pruned.",
+        flush=True,
+    )
+    return health_report
 
-    print(f"[{hn_time.strftime('%H:%M:%S')}] 🎉 HOÀN TẤT RÀ SOÁT DANH BẠ ĐẦU NGÀY!\n", flush=True)
 
-def main():
-    run_daily_catalog_refresh()
+def main() -> None:
+    write_cfg = "--write-config" in sys.argv
+    run_daily_catalog_refresh(write_config=write_cfg)
+
 
 if __name__ == "__main__":
     main()

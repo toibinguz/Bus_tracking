@@ -1,31 +1,37 @@
-"""
-Module 1.1.2: Fleet Catalog & Cluster Configuration Management
-Quản lý danh bạ xe buýt 19 tuyến hành lang HUST và truy vấn tìm kiếm xe trên mạng lưới.
-"""
+"""Fleet route catalog & cluster configuration management (atomic I/O, strict SSL)."""
+from __future__ import annotations
 
 import json
 import socket
-import ssl
-from config import CONFIG_FILE
+from typing import Any
+
+from config.system_config import CONFIG_FILE, HTTP_MAX_RESPONSE_BYTES, SOCKET_TIMEOUT_SEC
 
 from .device_pool import get_busmap_device_id
+from .http_utils import (
+    atomic_write_json,
+    build_ssl_context,
+    decode_chunked_body,
+    parse_http_status_code,
+    read_http_response_capped,
+)
 
-ssl_context = ssl.create_default_context()
-ssl_context.check_hostname = False
-ssl_context.verify_mode = ssl.CERT_NONE
+_SSL_CONTEXT = build_ssl_context(prefer_certifi=False)
 
-def load_cluster_config(config_path=CONFIG_FILE):
-    """Đọc file cấu hình cụm 19 tuyến hành lang."""
-    with open(config_path, "r", encoding="utf-8") as f:
-        return json.load(f)
 
-def save_cluster_config(config, config_path=CONFIG_FILE):
-    """Ghi cập nhật file cấu hình cụm 19 tuyến hành lang."""
-    with open(config_path, "w", encoding="utf-8") as f:
-        json.dump(config, f, ensure_ascii=False, indent=2)
+def load_cluster_config(config_path: str = CONFIG_FILE) -> dict[str, Any]:
+    """Read cluster route catalog JSON."""
+    with open(config_path, "r", encoding="utf-8") as handle:
+        return json.load(handle)
 
-def search_vehicles_by_query(query, limit=50):
-    """Tìm kiếm xe buýt trên API BusMap theo mã tuyến hoặc biển số."""
+
+def save_cluster_config(config: dict[str, Any], config_path: str = CONFIG_FILE) -> None:
+    """Atomically save cluster route catalog JSON."""
+    atomic_write_json(config_path, config, indent=2)
+
+
+def search_vehicles_by_query(query: str, limit: int = 50) -> list[dict[str, Any]]:
+    """Search vehicles on BusMap API by route code or license plate."""
     dev_id = get_busmap_device_id()
     raw_req = (
         f"GET /v2/public/busmap/search_vehicle_v2?regionCode=hn&limit={limit}&vehicleId={query}&page=0 HTTP/1.1\r\n"
@@ -37,20 +43,15 @@ def search_vehicles_by_query(query, limit=50):
         "Connection: close\r\n\r\n"
     )
     try:
-        with socket.create_connection(("api.busmap.city", 443), timeout=5.0) as s:
-            with ssl_context.wrap_socket(s, server_hostname="api.busmap.city") as ss:
-                ss.sendall(raw_req.encode("utf-8"))
-                resp = b""
-                while True:
-                    d = ss.recv(4096)
-                    if not d: break
-                    resp += d
-                header, _, body = resp.partition(b"\r\n\r\n")
-                if not body: return []
-                data = json.loads(body.decode("utf-8", errors="ignore"))
-                if isinstance(data, list):
-                    return data
+        with socket.create_connection(("api.busmap.city", 443), timeout=max(5.0, SOCKET_TIMEOUT_SEC)) as sock:
+            with _SSL_CONTEXT.wrap_socket(sock, server_hostname="api.busmap.city") as ssock:
+                ssock.sendall(raw_req.encode("utf-8"))
+                header, body = read_http_response_capped(ssock, max_bytes=HTTP_MAX_RESPONSE_BYTES)
+        status = parse_http_status_code(header)
+        if status is None or not (200 <= status < 300) or not body:
+            return []
+        decoded = decode_chunked_body(header, body)
+        data = json.loads(decoded.decode("utf-8"))
+        return data if isinstance(data, list) else []
     except Exception:
         return []
-    return []
-

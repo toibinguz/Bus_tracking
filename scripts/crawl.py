@@ -43,10 +43,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     saved_argv = sys.argv
     try:
         sys.argv = [f"crawl.py {sub}", *rest]
-        mod.main()
+        rc = mod.main()
     finally:
         sys.argv = saved_argv
-    return 0
+    return rc if isinstance(rc, int) else 0
 
 
 if __name__ == "__main__":

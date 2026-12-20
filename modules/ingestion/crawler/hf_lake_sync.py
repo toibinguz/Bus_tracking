@@ -1,72 +1,158 @@
-"""
-Module 1.3.1: Cloud Lake Synchronization (Hugging Face Dataset Commit API)
-Đồng bộ batch dữ liệu, metadata và sổ cái hạn ngạch TomTom lên Hugging Face mà không cần cài thêm thư viện phụ thuộc.
-"""
+"""Cloud Lake synchronization via Hugging Face Dataset Commit API (stdlib-only, strict SSL)."""
+from __future__ import annotations
 
-import os
-import json
 import base64
-import ssl
-import urllib.request
-import urllib.parse
+import json
+import os
 import urllib.error
-from config import (
-    HF_DATASET_ID,
-    TOMTOM_QUOTA_FILE,
+import urllib.request
+from typing import Any
+
+from config.system_config import (
     CONFIG_FILE,
     DAILY_HEALTH_FILE,
+    HF_DATASET_ID,
     MAX_TOMTOM_INCIDENT_DAILY,
     MAX_TOMTOM_INCIDENT_MONTHLY,
+    TOMTOM_QUOTA_FILE,
     get_hanoi_time,
-    get_hf_token
+    get_hf_token,
 )
 
+from .http_utils import build_ssl_context
 
-ssl_context = ssl.create_default_context()
-ssl_context.check_hostname = False
-ssl_context.verify_mode = ssl.CERT_NONE
-
+_SSL_CONTEXT = build_ssl_context(prefer_certifi=False)
 LATEST_INCIDENTS_HF_PATH = "raw_data/latest_incidents.json"
 
 
-def push_latest_incidents_to_hf(incident_records, fetched_at_iso, token, dataset_id=HF_DATASET_ID):
-    """Đẩy ngay snapshot sự cố mới nhất lên Hugging Face (t = 0s) để Speed Layer đọc không phải chờ cuối phiên."""
-    if not token or not dataset_id:
-        return False
-    payload = {
-        "fetched_at": fetched_at_iso,
-        "count": len(incident_records or []),
-        "incidents": list(incident_records or []),
-    }
-    raw_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+def _post_hf_commit(
+    operations: list[dict[str, Any]],
+    summary_msg: str,
+    token: str,
+    dataset_id: str,
+    timeout: int = 30,
+) -> tuple[bool, str]:
     commit_url = f"https://huggingface.co/api/datasets/{dataset_id}/commit/main"
     ndjson_lines = [
-        json.dumps({"key": "header", "value": {"summary": f"sync(incidents): live snapshot ({len(incident_records or [])} items)", "description": ""}}).encode("utf-8"),
-        json.dumps({
+        json.dumps({"key": "header", "value": {"summary": summary_msg, "description": ""}}).encode("utf-8")
+    ]
+    for op in operations:
+        ndjson_lines.append(json.dumps(op).encode("utf-8"))
+    req = urllib.request.Request(
+        commit_url,
+        data=b"\n".join(ndjson_lines) + b"\n",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/x-ndjson",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, context=_SSL_CONTEXT, timeout=timeout) as resp:
+            code = resp.getcode()
+            if code == 200:
+                return True, f"HTTP {code}"
+            return False, f"HTTP {code}"
+    except urllib.error.HTTPError as exc:
+        return False, f"HTTPError {exc.code}: {exc.reason}"
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}"
+
+
+def _build_quota_ledger_bytes(quota_state: dict[str, int] | None) -> bytes | None:
+    """Serialize TomTom quota ledger using max(disk, in-memory quota_state) for same date/month."""
+    hn_time = get_hanoi_time()
+    today_str = hn_time.strftime("%Y-%m-%d")
+    current_month_str = hn_time.strftime("%Y-%m")
+    disk_data: dict[str, Any] = {}
+    if os.path.exists(TOMTOM_QUOTA_FILE):
+        try:
+            with open(TOMTOM_QUOTA_FILE, "r", encoding="utf-8") as handle:
+                loaded = json.load(handle)
+                if isinstance(loaded, dict):
+                    disk_data = loaded
+        except Exception:
+            disk_data = {}
+
+    if not quota_state and not disk_data:
+        return None
+
+    used_today = int(disk_data.get("incident_used_today", 0) or 0) if disk_data.get("date") == today_str else 0
+    used_month = int(disk_data.get("incident_used_month", 0) or 0) if disk_data.get("month") == current_month_str else 0
+    if quota_state:
+        used_today = max(used_today, int(quota_state.get("incident_today", 0) or 0))
+        used_month = max(used_month, int(quota_state.get("incident_month", 0) or 0))
+
+    merged = {
+        "date": today_str,
+        "month": current_month_str,
+        "incident_daily_budget": MAX_TOMTOM_INCIDENT_DAILY,
+        "incident_monthly_limit": MAX_TOMTOM_INCIDENT_MONTHLY,
+        "incident_used_today": used_today,
+        "incident_used_month": used_month,
+        "incident_remaining_today": max(0, MAX_TOMTOM_INCIDENT_DAILY - used_today),
+        "incident_remaining_month": max(0, MAX_TOMTOM_INCIDENT_MONTHLY - used_month),
+        "last_updated": hn_time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    return json.dumps(merged, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+def push_latest_incidents_to_hf(
+    incident_records: list[dict[str, Any]] | None,
+    fetched_at_iso: str,
+    token: str | None,
+    dataset_id: str = HF_DATASET_ID,
+) -> bool:
+    """Push latest incident snapshot immediately so Speed Layer does not wait for session end."""
+    if not token or not dataset_id:
+        return False
+    items = list(incident_records or [])
+    payload = {
+        "fetched_at": fetched_at_iso,
+        "count": len(items),
+        "incidents": items,
+    }
+    raw_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    operations = [
+        {
             "key": "file",
             "value": {
                 "path": LATEST_INCIDENTS_HF_PATH,
                 "encoding": "base64",
                 "content": base64.b64encode(raw_bytes).decode("ascii"),
             },
-        }).encode("utf-8"),
+        }
     ]
-    req = urllib.request.Request(
-        commit_url,
-        data=b"\n".join(ndjson_lines) + b"\n",
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/x-ndjson"},
-        method="POST",
+    q_bytes = _build_quota_ledger_bytes(None)
+    if q_bytes:
+        operations.append(
+            {
+                "key": "file",
+                "value": {
+                    "path": "metadata/tomtom_quota_tracker.json",
+                    "encoding": "base64",
+                    "content": base64.b64encode(q_bytes).decode("ascii"),
+                },
+            }
+        )
+    ok, detail = _post_hf_commit(
+        operations,
+        f"sync(incidents): live snapshot ({len(items)} items)",
+        token,
+        dataset_id,
+        timeout=15,
     )
-    try:
-        with urllib.request.urlopen(req, context=ssl_context, timeout=15) as resp:
-            return resp.getcode() == 200
-    except Exception as e:
-        print(f"[WARN] Loi push latest_incidents.json len HF: {e}", flush=True)
-        return False
+    if not ok:
+        print(f"[WARN] Failed to push {LATEST_INCIDENTS_HF_PATH} to HF: {detail}", flush=True)
+    return ok
 
 
-def fetch_latest_incidents_from_hf(dataset_id=HF_DATASET_ID, token=None, timeout=6.0):
-    """Tải snapshot sự cố mới nhất từ Hugging Face về (1 HTTP GET, không tốn TomTom quota)."""
+def fetch_latest_incidents_from_hf(
+    dataset_id: str = HF_DATASET_ID,
+    token: str | None = None,
+    timeout: float = 6.0,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Download latest incident snapshot from Hugging Face (1 HTTP GET, 0 TomTom quota)."""
     if not token:
         token = get_hf_token()
     if not dataset_id:
@@ -77,39 +163,45 @@ def fetch_latest_incidents_from_hf(dataset_id=HF_DATASET_ID, token=None, timeout
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url, headers=headers, method="GET")
     try:
-        with urllib.request.urlopen(req, context=ssl_context, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, context=_SSL_CONTEXT, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             if not isinstance(data, dict) or not isinstance(data.get("incidents"), list):
                 return None, "invalid_incident_payload"
             return data, None
-    except urllib.error.HTTPError as e:
-        return None, f"HTTPError {e.code}: {e.reason}"
-    except Exception as e:
-        return None, f"{type(e).__name__}: {e}"
+    except urllib.error.HTTPError as exc:
+        return None, f"HTTPError {exc.code}: {exc.reason}"
+    except Exception as exc:
+        return None, f"{type(exc).__name__}: {exc}"
 
-def get_hf_today_batch_count(date_tag, category, token, dataset_id=HF_DATASET_ID):
-    """Truy vấn số lượng batch (traffic, incidents, bus) đã tải lên Hugging Face hôm nay."""
+
+def get_hf_today_batch_count(
+    date_tag: str,
+    category: str,
+    token: str | None,
+    dataset_id: str = HF_DATASET_ID,
+) -> int:
+    """Count uploaded batch files for a given date/category on Hugging Face."""
     if not token or not dataset_id:
         return 0
     url = f"https://huggingface.co/api/datasets/{dataset_id}/tree/main/raw_data/{date_tag}/{category}"
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
     try:
-        with urllib.request.urlopen(req, context=ssl_context, timeout=6) as resp:
+        with urllib.request.urlopen(req, context=_SSL_CONTEXT, timeout=6) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            if isinstance(data, list):
-                return len(data)
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
+            return len(data) if isinstance(data, list) else 0
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
             return 0
     except Exception:
         pass
     return 0
 
-def fetch_hf_tomtom_quota_state(token=None, dataset_id=HF_DATASET_ID):
-    """
-    Tải file metadata/tomtom_quota_tracker.json từ Hugging Face về làm phương án dự phòng
-    khi runner mới chưa có sẵn file local hoặc bị mất lịch sử commit.
-    """
+
+def fetch_hf_tomtom_quota_state(
+    token: str | None = None,
+    dataset_id: str = HF_DATASET_ID,
+) -> dict[str, Any] | None:
+    """Fetch remote metadata/tomtom_quota_tracker.json from Hugging Face."""
     if not token:
         token = get_hf_token()
     if not token or not dataset_id:
@@ -117,7 +209,7 @@ def fetch_hf_tomtom_quota_state(token=None, dataset_id=HF_DATASET_ID):
     url = f"https://huggingface.co/datasets/{dataset_id}/raw/main/metadata/tomtom_quota_tracker.json"
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
     try:
-        with urllib.request.urlopen(req, context=ssl_context, timeout=8) as resp:
+        with urllib.request.urlopen(req, context=_SSL_CONTEXT, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             if isinstance(data, dict) and "incident_used_today" in data:
                 return data
@@ -125,39 +217,52 @@ def fetch_hf_tomtom_quota_state(token=None, dataset_id=HF_DATASET_ID):
         pass
     return None
 
-def generate_hf_readme(quota_state=None):
-    """Sinh nội dung README.md chuyên nghiệp cho Hugging Face Dataset Card với bảng số lượng request thời gian thực."""
+
+def _load_route_summary() -> tuple[int, list[str]]:
+    if not os.path.exists(CONFIG_FILE):
+        return 0, []
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as handle:
+            cfg = json.load(handle)
+        routes = cfg.get("routes") or []
+        codes = [str(r.get("route_no")) for r in routes if isinstance(r, dict) and r.get("route_no")]
+        return len(routes), codes
+    except Exception:
+        return 0, []
+
+
+def generate_hf_readme(quota_state: dict[str, int] | None = None) -> str:
+    """Generate dynamic Hugging Face Dataset Card from actual cluster config and TomTom ledger."""
     hn_time = get_hanoi_time()
     ts_str = hn_time.strftime("%Y-%m-%d %H:%M:%S")
+    route_count, route_codes = _load_route_summary()
 
     inc_today = 0
     inc_daily_budget = MAX_TOMTOM_INCIDENT_DAILY
-    inc_remaining_today = MAX_TOMTOM_INCIDENT_DAILY
     inc_month = 0
     inc_monthly_limit = MAX_TOMTOM_INCIDENT_MONTHLY
-    inc_remaining_month = MAX_TOMTOM_INCIDENT_MONTHLY
 
     if os.path.exists(TOMTOM_QUOTA_FILE):
         try:
-            with open(TOMTOM_QUOTA_FILE, "r", encoding="utf-8") as f:
-                q = json.load(f)
-                inc_today = q.get("incident_used_today", 0)
-                inc_daily_budget = q.get("incident_daily_budget", MAX_TOMTOM_INCIDENT_DAILY)
-                inc_remaining_today = q.get("incident_remaining_today", max(0, inc_daily_budget - inc_today))
-                inc_month = q.get("incident_used_month", 0)
-                inc_monthly_limit = q.get("incident_monthly_limit", MAX_TOMTOM_INCIDENT_MONTHLY)
-                inc_remaining_month = q.get("incident_remaining_month", max(0, inc_monthly_limit - inc_month))
-                ts_str = q.get("last_updated", ts_str)
+            with open(TOMTOM_QUOTA_FILE, "r", encoding="utf-8") as handle:
+                q = json.load(handle)
+            inc_today = int(q.get("incident_used_today", 0) or 0)
+            inc_daily_budget = int(q.get("incident_daily_budget", MAX_TOMTOM_INCIDENT_DAILY) or MAX_TOMTOM_INCIDENT_DAILY)
+            inc_month = int(q.get("incident_used_month", 0) or 0)
+            inc_monthly_limit = int(q.get("incident_monthly_limit", MAX_TOMTOM_INCIDENT_MONTHLY) or MAX_TOMTOM_INCIDENT_MONTHLY)
+            ts_str = str(q.get("last_updated", ts_str))
         except Exception:
             pass
 
     if quota_state:
-        inc_today = quota_state.get("incident_today", inc_today)
-        inc_month = quota_state.get("incident_month", inc_month)
-        inc_remaining_today = max(0, inc_daily_budget - inc_today)
-        inc_remaining_month = max(0, inc_monthly_limit - inc_month)
+        inc_today = int(quota_state.get("incident_today", inc_today))
+        inc_month = int(quota_state.get("incident_month", inc_month))
 
-    readme = f"""---
+    inc_remaining_today = max(0, inc_daily_budget - inc_today)
+    inc_remaining_month = max(0, inc_monthly_limit - inc_month)
+    route_label = ", ".join(route_codes) if route_codes else "configured in hust_cluster_config.json"
+
+    return f"""---
 annotations_creators:
 - machine-generated
 language:
@@ -166,8 +271,6 @@ language:
 license: mit
 multilinguality:
 - monolingual
-size_categories:
-- 10K<n<100K
 source_datasets:
 - original
 task_categories:
@@ -183,321 +286,212 @@ tags:
 pretty_name: Hanoi Bus Corridor & Traffic Telemetry (HUST Cluster)
 ---
 
-# 🚌 HUST Bus Corridor & Traffic Telemetry Dataset
+# HUST Bus Corridor & Traffic Telemetry Dataset
 
-Dataset phục vụ nghiên cứu và phát triển hệ thống **Dự đoán thời gian xe buýt đến trạm (Bus ETA Prediction)** cho 19 tuyến hành lang trọng điểm kết nối Đại học Bách Khoa Hà Nội (HUST), thu thập liên tục 24/7 kết hợp giữa dữ liệu GPS xe buýt và luồng giao thông TomTom.
+Dataset phục vụ hệ thống dự đoán thời gian xe buýt đến trạm (Bus ETA Prediction) cho **{route_count} tuyến hành lang Hà Nội**, thu thập qua `route_bus_gps` kết hợp sự cố giao thông TomTom.
 
----
+## Live API Quota & Request Ledger
 
-## 🚦 Live API Quota & Request Ledger (Sổ Cái Số Lượng Request)
+> Cập nhật: `{ts_str}` (UTC+7)
 
-> 🕒 **Thời điểm cập nhật:** `{ts_str}` (Giờ Hà Nội - UTC+7)
+| Dịch vụ API | Hôm nay | Ngân sách ngày | Còn lại ngày | Tháng | Hạn mức tháng | Còn lại tháng |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **TomTom Incident Details** | **{inc_today:,}** | {inc_daily_budget:,} | **{inc_remaining_today:,}** | **{inc_month:,}** | {inc_monthly_limit:,} | **{inc_remaining_month:,}** |
 
-| Dịch vụ API | Đã dùng hôm nay | Ngân sách ngày | Còn lại hôm nay | Đã dùng trong tháng | Hạn mức tháng | Còn lại tháng | Tần suất crawl |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **TomTom Incident Details** (`incidentDetails`) | **{inc_today:,}** | {inc_daily_budget:,} | **{inc_remaining_today:,}** | **{inc_month:,}** | {inc_monthly_limit:,} | **{inc_remaining_month:,}** | Chu kỳ 18p toàn mạng lưới (BBox) |
+## Phạm vi thu thập
 
----
+- **Số tuyến:** `{route_count}` tuyến (`{route_label}`)
+- **Nguồn xe buýt:** `route_bus_gps` (`{route_count * 2}` req/vòng, chu kỳ ~75s, giờ hoạt động 05:00–22:00 UTC+7)
 
-## 🚌 Phạm Vi Thu Thập Xe Buýt (19 Tuyến - 220 Xe)
+## Cấu trúc thư mục
 
-- **19 Tuyến buýt hành lang Bách Khoa:**
-  `01, 03A, 08A, 18, 21A, 23, 26, 31, 32, 35A, 38, 44, 51, 52A, E01, E03, E04, E08, 101`
-- **Tần suất định vị GPS:** Mỗi 60 giây / lượt qua cơ chế Micro-batching bảo vệ rate-limit.
-- **Khung giờ chạy:** 05:00 - 22:00 hàng ngày (22:00 - 05:00 chuyển chế độ Standby).
-
----
-
-## 📁 Cấu Trúc Thư Mục Dữ Liệu
-
-```
+```text
 hust-bus-data/
 ├── metadata/
-│   ├── tomtom_quota_tracker.json    # Sổ cái hạn ngạch TomTom chính xác (Sync 2 chiều)
-│   ├── hust_cluster_config.json     # Cấu hình 19 tuyến & 220 mã xe định danh
-│   └── daily_catalog_health.json    # Báo cáo kiểm tra sức khỏe danh mục xe hàng ngày
+│   ├── tomtom_quota_tracker.json
+│   └── hust_cluster_config.json
 ├── raw_data/
+│   ├── latest_incidents.json
 │   └── YYYY-MM-DD/
-│       ├── bus/                     # Batch GPS xe buýt đã tiền xử lý
-│       ├── traffic/                 # Vận tốc thực tế tại 19 nút nghẽn
-│       └── incidents/               # Tọa độ và mức độ ùn tắc sự cố
+│       ├── bus/
+│       └── incidents/
 └── README.md
 ```
 """
-    return readme
 
-def sync_hf_metadata(token=None, dataset_id=HF_DATASET_ID, quota_state=None):
-    """Đồng bộ ngay sổ cái hạn ngạch request (tomtom_quota_tracker.json) và README.md lên Hugging Face."""
+
+def sync_hf_metadata(
+    token: str | None = None,
+    dataset_id: str = HF_DATASET_ID,
+    quota_state: dict[str, int] | None = None,
+) -> bool:
+    """Sync TomTom quota ledger, route config, optional health report, and README to Hugging Face."""
     if not token:
         token = get_hf_token()
     if not token or not dataset_id:
-        print("[INFO] Không có HF_TOKEN hoặc HF_DATASET_ID. Bỏ qua đồng bộ metadata lên HF.", flush=True)
+        print("[INFO] Missing HF_TOKEN or HF_DATASET_ID; skipping metadata sync.", flush=True)
         return False
 
-    operations = []
+    operations: list[dict[str, Any]] = []
+    for local_path, remote_path in (
+        (TOMTOM_QUOTA_FILE, "metadata/tomtom_quota_tracker.json"),
+        (CONFIG_FILE, "metadata/hust_cluster_config.json"),
+        (DAILY_HEALTH_FILE, "metadata/daily_catalog_health.json"),
+    ):
+        if os.path.exists(local_path):
+            with open(local_path, "rb") as handle:
+                content = handle.read()
+            if content:
+                operations.append(
+                    {
+                        "key": "file",
+                        "value": {
+                            "path": remote_path,
+                            "encoding": "base64",
+                            "content": base64.b64encode(content).decode("ascii"),
+                        },
+                    }
+                )
 
-    if os.path.exists(TOMTOM_QUOTA_FILE):
-        with open(TOMTOM_QUOTA_FILE, "rb") as f:
-            q_bytes = f.read()
-        if q_bytes:
-            operations.append({
-                "key": "file",
-                "value": {
-                    "path": "metadata/tomtom_quota_tracker.json",
-                    "encoding": "base64",
-                    "content": base64.b64encode(q_bytes).decode("ascii")
-                }
-            })
-
-    if os.path.exists(CONFIG_FILE):
-        with open(CONFIG_FILE, "rb") as f:
-            c_bytes = f.read()
-        if c_bytes:
-            operations.append({
-                "key": "file",
-                "value": {
-                    "path": "metadata/hust_cluster_config.json",
-                    "encoding": "base64",
-                    "content": base64.b64encode(c_bytes).decode("ascii")
-                }
-            })
-
-    if os.path.exists(DAILY_HEALTH_FILE):
-        with open(DAILY_HEALTH_FILE, "rb") as f:
-            h_bytes = f.read()
-        if h_bytes:
-            operations.append({
-                "key": "file",
-                "value": {
-                    "path": "metadata/daily_catalog_health.json",
-                    "encoding": "base64",
-                    "content": base64.b64encode(h_bytes).decode("ascii")
-                }
-            })
-
-    readme_content = generate_hf_readme(quota_state=quota_state).encode("utf-8")
-    operations.append({
-        "key": "file",
-        "value": {
-            "path": "README.md",
-            "encoding": "base64",
-            "content": base64.b64encode(readme_content).decode("ascii")
+    readme_bytes = generate_hf_readme(quota_state=quota_state).encode("utf-8")
+    operations.append(
+        {
+            "key": "file",
+            "value": {
+                "path": "README.md",
+                "encoding": "base64",
+                "content": base64.b64encode(readme_bytes).decode("ascii"),
+            },
         }
-    })
+    )
 
-    q_data = {}
+    i_today = 0
+    i_month = 0
     if os.path.exists(TOMTOM_QUOTA_FILE):
         try:
-            with open(TOMTOM_QUOTA_FILE, "r", encoding="utf-8") as f:
-                q_data = json.load(f)
+            with open(TOMTOM_QUOTA_FILE, "r", encoding="utf-8") as handle:
+                q_data = json.load(handle)
+            i_today = int(q_data.get("incident_used_today", 0) or 0)
+            i_month = int(q_data.get("incident_used_month", 0) or 0)
         except Exception:
             pass
+    summary_msg = f"sync(metadata): TomTom incidents {i_today}/{MAX_TOMTOM_INCIDENT_DAILY} (month {i_month}/{MAX_TOMTOM_INCIDENT_MONTHLY})"
+    ok, detail = _post_hf_commit(operations, summary_msg, token, dataset_id, timeout=30)
+    if ok:
+        print(f"[OK] Synced metadata to Hugging Face ({dataset_id}).", flush=True)
+    else:
+        print(f"[WARN] HF metadata sync failed: {detail}", flush=True)
+    return ok
 
-    f_today = q_data.get("flow_used_today", 0)
-    f_month = q_data.get("flow_used_month", 0)
-    i_today = q_data.get("incident_used_today", 0)
-    i_month = q_data.get("incident_used_month", 0)
-    summary_msg = f"sync(metadata): live request ledger ({f_today}/600 Flow, {i_today}/75 Incidents | Month: {f_month}/20k, {i_month}/2.5k)"
 
-    commit_url = f"https://huggingface.co/api/datasets/{dataset_id}/commit/main"
-    ndjson_lines = [
-        json.dumps({"key": "header", "value": {"summary": summary_msg, "description": ""}}).encode("utf-8")
-    ]
-    for op in operations:
-        ndjson_lines.append(json.dumps(op).encode("utf-8"))
-    data = b"\n".join(ndjson_lines) + b"\n"
+def upload_batches_to_hf_status(
+    bus_chunk: str | None,
+    incident_chunk: str | None,
+    date_tag: str,
+    time_tag: str,
+    token: str | None,
+    dataset_id: str = HF_DATASET_ID,
+    quota_state: dict[str, int] | None = None,
+    include_readme: bool = False,
+) -> tuple[bool, str]:
+    """Upload non-empty bus/incident batch chunks to Hugging Face and return (ok, detail).
 
-    req = urllib.request.Request(
-        commit_url,
-        data=data,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/x-ndjson"
-        },
-        method="POST"
-    )
-
-    try:
-        with urllib.request.urlopen(req, context=ssl_context, timeout=30) as resp:
-            if resp.getcode() == 200:
-                print(f"[OK] Da dong bo thanh cong So Cai Request va Metadata len Hugging Face ({dataset_id})!", flush=True)
-                return True
-            else:
-                print(f"[WARN] HF sync metadata tra ve HTTP {resp.getcode()}", flush=True)
-                return False
-    except Exception as e:
-        print(f"[WARN] Loi sync metadata len HF Dataset: {e}", flush=True)
-        return False
-
-def upload_batches_to_hf_native(bus_chunk, incident_chunk, date_tag, time_tag, token, dataset_id=HF_DATASET_ID, quota_state=None):
-    """
-    Đẩy các file batch nén jsonl kèm metadata và bảng cập nhật số lượng request lên Hugging Face Dataset
-    hoàn toàn bằng standard library qua Commit API.
+    Skips committing metadata-only payloads when both data chunks are empty.
     """
     if not token or not dataset_id:
-        print("[INFO] Không có HF_TOKEN hoặc HF_DATASET_ID. Bỏ qua đồng bộ cloud.", flush=True)
-        return False
+        return False, "missing_credentials"
 
-    operations = []
-
+    data_ops: list[dict[str, Any]] = []
     if bus_chunk and os.path.exists(bus_chunk):
-        with open(bus_chunk, "rb") as f:
-            b_bytes = f.read()
-        if b_bytes:
-            operations.append({
-                "key": "file",
-                "value": {
-                    "path": f"raw_data/{date_tag}/bus/batch_{time_tag}.jsonl",
-                    "encoding": "base64",
-                    "content": base64.b64encode(b_bytes).decode("ascii")
+        with open(bus_chunk, "rb") as handle:
+            b_bytes = handle.read()
+        if b_bytes.strip():
+            data_ops.append(
+                {
+                    "key": "file",
+                    "value": {
+                        "path": f"raw_data/{date_tag}/bus/batch_{time_tag}.jsonl",
+                        "encoding": "base64",
+                        "content": base64.b64encode(b_bytes).decode("ascii"),
+                    },
                 }
-            })
+            )
 
     if incident_chunk and os.path.exists(incident_chunk):
-        with open(incident_chunk, "rb") as f:
-            i_bytes = f.read()
-        if i_bytes:
-            operations.append({
-                "key": "file",
-                "value": {
-                    "path": f"raw_data/{date_tag}/incidents/batch_{time_tag}.jsonl",
-                    "encoding": "base64",
-                    "content": base64.b64encode(i_bytes).decode("ascii")
+        with open(incident_chunk, "rb") as handle:
+            i_bytes = handle.read()
+        if i_bytes.strip():
+            data_ops.append(
+                {
+                    "key": "file",
+                    "value": {
+                        "path": f"raw_data/{date_tag}/incidents/batch_{time_tag}.jsonl",
+                        "encoding": "base64",
+                        "content": base64.b64encode(i_bytes).decode("ascii"),
+                    },
                 }
-            })
+            )
 
-    # Đồng bộ tomtom_quota_tracker.json lên HF trong mỗi commit
-    if os.path.exists(TOMTOM_QUOTA_FILE):
-        with open(TOMTOM_QUOTA_FILE, "rb") as f:
-            q_bytes = f.read()
-        if q_bytes:
-            operations.append({
+    if not data_ops:
+        return True, "skipped_empty_batch"
+
+    operations = list(data_ops)
+    q_bytes = _build_quota_ledger_bytes(quota_state)
+    if q_bytes:
+        operations.append(
+            {
                 "key": "file",
                 "value": {
                     "path": "metadata/tomtom_quota_tracker.json",
                     "encoding": "base64",
-                    "content": base64.b64encode(q_bytes).decode("ascii")
-                }
-            })
+                    "content": base64.b64encode(q_bytes).decode("ascii"),
+                },
+            }
+        )
 
-    # Cập nhật README.md trên HF Dataset với bảng request mới nhất
-    readme_content = generate_hf_readme(quota_state=quota_state).encode("utf-8")
-    operations.append({
-        "key": "file",
-        "value": {
-            "path": "README.md",
-            "encoding": "base64",
-            "content": base64.b64encode(readme_content).decode("ascii")
-        }
-    })
-
-    if not operations:
-        return False
+    if include_readme:
+        readme_bytes = generate_hf_readme(quota_state=quota_state).encode("utf-8")
+        operations.append(
+            {
+                "key": "file",
+                "value": {
+                    "path": "README.md",
+                    "encoding": "base64",
+                    "content": base64.b64encode(readme_bytes).decode("ascii"),
+                },
+            }
+        )
 
     i_today = quota_state.get("incident_today", 0) if quota_state else 0
-
-    commit_url = f"https://huggingface.co/api/datasets/{dataset_id}/commit/main"
-    summary_str = f"Relay Batch ({date_tag} {time_tag}): {len(operations)} files | Inc: {i_today}/{MAX_TOMTOM_INCIDENT_DAILY}"
-    ndjson_lines = [
-        json.dumps({"key": "header", "value": {"summary": summary_str, "description": ""}}).encode("utf-8")
-    ]
-    for op in operations:
-        ndjson_lines.append(json.dumps(op).encode("utf-8"))
-    data = b"\n".join(ndjson_lines) + b"\n"
-
-    req = urllib.request.Request(
-        commit_url,
-        data=data,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/x-ndjson"
-        },
-        method="POST"
+    summary_str = (
+        f"Relay Batch ({date_tag} {time_tag}): {len(data_ops)} data files "
+        f"| Inc: {i_today}/{MAX_TOMTOM_INCIDENT_DAILY}"
     )
-
-    try:
-        with urllib.request.urlopen(req, context=ssl_context, timeout=30) as resp:
-            if resp.getcode() == 200:
-                print(f"[OK] Da day thanh cong {len(operations)} files kem So Cai Request len HF Dataset: {dataset_id}", flush=True)
-                return True
-            else:
-                print(f"[WARN] HF tra ve HTTP {resp.getcode()}", flush=True)
-                return False
-    except Exception as e:
-        print(f"[WARN] Loi upload HF Dataset: {e}", flush=True)
-        return False
+    ok, detail = _post_hf_commit(operations, summary_str, token, dataset_id, timeout=30)
+    if ok:
+        print(f"[OK] Uploaded {len(operations)} files to HF Dataset: {dataset_id}", flush=True)
+    else:
+        print(f"[WARN] HF upload failed: {detail}", flush=True)
+    return ok, detail
 
 
-def sync_bus_telemetry_from_hf(
-    target_dir: str = "data/telemetry_sync/raw_batches",
-    pattern: str = "raw_data/*/bus/*.jsonl",
-    max_workers: int = 4,
-    max_batches: int = None
-):
-    """
-    Synchronizes bus telemetry jsonl batches from Hugging Face dataset.
-    Follows cloud-first architecture: local machine only keeps verification samples,
-    while the master dataset is stored on Hugging Face.
-    """
-    import glob
-    import shutil
-    token = get_hf_token()
-    if not token:
-        raise ValueError("Missing Hugging Face token in access_token_hf.txt or HF_TOKEN env var!")
-
-    os.makedirs(target_dir, exist_ok=True)
-    temp_download_dir = "data/telemetry_sync/.temp_download"
-    os.makedirs(temp_download_dir, exist_ok=True)
-
-    print(f"[*] Connecting to Hugging Face Dataset: {HF_DATASET_ID}")
-    print(f"[*] Downloading pattern: '{pattern}' ...")
-
-    from huggingface_hub import snapshot_download
-    snapshot_download(
-        repo_id=HF_DATASET_ID,
-        repo_type="dataset",
-        allow_patterns=[pattern],
-        local_dir=temp_download_dir,
-        token=token,
-        max_workers=max_workers
+def upload_batches_to_hf_native(
+    bus_chunk: str | None,
+    incident_chunk: str | None,
+    date_tag: str,
+    time_tag: str,
+    token: str | None,
+    dataset_id: str = HF_DATASET_ID,
+    quota_state: dict[str, int] | None = None,
+) -> bool:
+    """Backward-compatible wrapper returning True/False."""
+    ok, _ = upload_batches_to_hf_status(
+        bus_chunk,
+        incident_chunk,
+        date_tag,
+        time_tag,
+        token,
+        dataset_id=dataset_id,
+        quota_state=quota_state,
     )
-
-    matched_files = glob.glob(os.path.join(temp_download_dir, "raw_data", "*", "bus", "*.jsonl"))
-    if max_batches is not None and max_batches > 0:
-        matched_files = matched_files[:max_batches]
-    print(f"[*] Found {len(matched_files)} bus telemetry batch files selected for local verification.")
-
-    synced_files = []
-    total_records = 0
-
-    for file_path in matched_files:
-        parts = os.path.normpath(file_path).split(os.sep)
-        date_folder = "unknown"
-        for i, p in enumerate(parts):
-            if p == "bus" and i > 0:
-                date_folder = parts[i - 1]
-                break
-
-        dest_date_dir = os.path.join(target_dir, date_folder)
-        os.makedirs(dest_date_dir, exist_ok=True)
-        dest_file = os.path.join(dest_date_dir, os.path.basename(file_path))
-
-        if not os.path.exists(dest_file) or os.path.getsize(dest_file) != os.path.getsize(file_path):
-            shutil.copy2(file_path, dest_file)
-
-        synced_files.append(dest_file)
-
-    for sf in synced_files:
-        with open(sf, "r", encoding="utf-8", errors="ignore") as f:
-            total_records += sum(1 for _ in f)
-
-    result = {
-        "status": "SUCCESS",
-        "total_files": len(synced_files),
-        "total_records": total_records,
-        "target_dir": os.path.abspath(target_dir),
-        "dates_covered": list(set(os.path.basename(os.path.dirname(f)) for f in synced_files))
-    }
-    print(f"[OK] Step 0 (Sync): {result['total_files']} files synced, {result['total_records']:,} records across {result['dates_covered']}.")
-    return result
-
+    return ok

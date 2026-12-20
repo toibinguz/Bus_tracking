@@ -52,11 +52,19 @@ HANOI_BBOX = {
 HUST_CORRIDOR_BBOX = "105.7000,20.9400,105.9200,21.0900"
 
 # -------------------------------------------------------------
-# 4. PACING, TIMING & SCHEDULING INTERVALS (QUY MÔ ~500 XE BUÝT)
+# 4. PACING, TIMING & SCHEDULING INTERVALS
 # -------------------------------------------------------------
-BUS_MICRO_BATCH_SIZE = 18                  # 18 xe / batch (28 batches cho 504 xe)
-BUS_MICRO_BATCH_DELAY_SEC = 0.40           # 0.40s giữa các micro-batches (dàn đều ~30s cào 504 xe)
-BUS_POLL_INTERVAL_SEC = 75                 # Chu kỳ quét chuẩn 75 giây toàn mạng lưới (30s cào + 45s nghỉ)
+BUS_CRAWLER_SOURCE = os.environ.get("BUS_CRAWLER_SOURCE", "route_bus_gps").strip() or "route_bus_gps"
+ROUTE_POLL_WORKERS = 8                     # Số luồng song song quét route_bus_gps (98 req/vòng)
+ROUTE_POLL_DELAY_SEC = 0.05                # Nghỉ nhẹ giữa các nhóm request route_bus_gps (s)
+ROUTE_REQUEST_TIMEOUT_SEC = 8.0            # Timeout chuẩn route_bus_gps (chịu được blip ngắn ~6s)
+HTTP_MAX_RESPONSE_BYTES = 4 * 1024 * 1024  # Trần kích thước body HTTP an toàn (4 MiB)
+SILENT_EMPTY_MIN_OK_RATE = 0.90            # Ngưỡng tỷ lệ HTTP 200 tối thiểu để nghi lỗi chữ ký khi active_routes == 0
+SIGNATURE_PROBE_MAX_STALE_SEC = 900.0      # Tuổi tối đa (15p) của xe probe để xác nhận API BusMap vẫn sống
+
+BUS_MICRO_BATCH_SIZE = 18                  # Batch size cho chẩn đoán / fallback vehicle_hn/get
+BUS_MICRO_BATCH_DELAY_SEC = 0.40           # Giãn nhịp cho fallback vehicle_hn/get
+BUS_POLL_INTERVAL_SEC = 75                 # Chu kỳ quét chuẩn 75 giây toàn mạng lưới
 SESSION_DURATION_SEC = 540                 # 9 phút cho mỗi phiên GitHub Actions runner
 HF_SYNC_INTERVAL_SEC = 600                 # 10 phút đồng bộ lên Hugging Face
 
@@ -95,9 +103,7 @@ TOMTOM_GRID_SCALE = 500.0                    # Độ chia lưới không gian O(
 TOMTOM_BBOX_PAD_DEG = 0.00045                # Đệm khung bao không gian chiếu sự cố (~46m)
 STALE_DELTA_T_MIN_SEC = 3.0              # Khoảng cách tối thiểu để tính đạo hàm vận tốc
 STALE_DELTA_T_MAX_SEC = 300.0            # Khoảng cách tối đa (5 phút) coi là ping liên tục
-CATALOG_STALE_HOURS = 24.0                # TD-21: Xe có lastUpdateTime cũ hơn ngưỡng này bị coi là treo (STALE)
-CATALOG_PRUNE_STALE_HOURS = 48.0          # TD-24: Xe không cập nhật liên tục > 48h được coi là xe chết (ZOMBIE) cần thanh lọc
-WATCHDOG_MIN_RESPONSE_RATE = 0.60        # Cảnh báo nếu tỷ lệ phản hồi xe < 60%
+CATALOG_STALE_HOURS = 24.0                # Ngưỡng báo cáo sức khỏe xe treo (chỉ báo cáo, không xóa xe)
 EMA_ALPHA = 0.65                         # Hệ số làm mịn vận tốc: v_smooth = 0.65*v_calc + 0.35*v_prev
 SOCKET_TIMEOUT_SEC = 2.2                 # Timeout chuẩn gọi BusMap socket/HTTP
 SOCKET_RETRY_TIMEOUT_SEC = 1.5           # Timeout khi retry gặp 429
