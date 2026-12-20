@@ -6,8 +6,16 @@ import numpy as np
 import shapely
 
 from config.system_config import (
+    BATCH_HMM_HORIZON_SEC,
+    FRENET_MAX_SPEED_MPS,
+    HMM_HUB_LAYOVER_MAX_SEC,
+    HMM_TIEBREAK_DELTA,
+    MAX_CORRIDOR_CROSS_TRACK_M,
+    MAX_GPS_BACKWARD_JITTER_M,
     METERS_PER_DEG_LAT,
     METERS_PER_DEG_LON_EQUATOR,
+    STALE_DELTA_T_MAX_SEC,
+    TERMINAL_RESET_ZONE_M,
 )
 
 
@@ -302,9 +310,6 @@ class ShapeProjectionModel:
 
 
 from dataclasses import dataclass
-import numpy as np
-
-from config.system_config import MAX_CORRIDOR_CROSS_TRACK_M,MAX_GPS_BACKWARD_JITTER_M,FRENET_MAX_SPEED_MPS,TERMINAL_RESET_ZONE_M,STALE_DELTA_T_MAX_SEC
 
 
 @dataclass(frozen=True)
@@ -460,3 +465,494 @@ class RouteHMM:
         if old and dt<=STALE_DELTA_T_MAX_SEC and len(self.best_path)==1 and self.reason!='initialized':
             self.reason='terminal_reset';self.resets+=1
         return self.best_path[-1]
+
+
+@dataclass(frozen=True)
+class CyclicCandidate:
+    """One projected candidate on the compressed cyclic loop u in [0, L*)."""
+
+    u: float
+    is_hub: bool
+    hub_id: int  # 0=H_A, 1=H_B, -1=interior
+    dir_int: int  # primary direction 0=go, 1=re
+    raw_s: float
+    cross_track: float
+    segment: int
+    epoch: float
+    alt_dir_int: int = -1
+    alt_raw_s: float = 0.0
+    alt_cross_track: float = 0.0
+    alt_segment: int = -1
+
+
+@dataclass(frozen=True)
+class CyclicMatch:
+    """Causal projection result shared by Batch Silver, Spark, Speed, and Serving."""
+
+    valid: bool
+    is_hub: bool
+    hub_id: int
+    ambiguous: bool
+    used_tiebreak: bool
+    dir_int: int  # 0=go, 1=re, -1=invalid
+    raw_s: float
+    u: float
+    theta: float
+    cross_track: float
+    segment: int
+    reason: str
+
+
+def extract_route_interior_bounds(
+    stations_by_dir: dict[int, Sequence[float]],
+    lengths_by_dir: dict[int, float],
+) -> dict[int, Tuple[float, float]]:
+    """Compute per-direction interior corridor bounds [a_d, b_d] from ordered station cum_s.
+
+    Uses [st_1, st_{N-2}] when len >= 4 and b_d > a_d + 50m; otherwise falls back to [0, L_d].
+    """
+    bounds: dict[int, Tuple[float, float]] = {}
+    for d in (0, 1):
+        if d not in lengths_by_dir:
+            continue
+        length = float(lengths_by_dir[d])
+        st_s = stations_by_dir.get(d, ())
+        if len(st_s) >= 4:
+            a_d = float(st_s[1])
+            b_d = float(st_s[-2])
+            if 0.0 <= a_d and b_d <= length + 1.0 and b_d > a_d + 50.0:
+                bounds[d] = (a_d, min(b_d, length))
+                continue
+        bounds[d] = (0.0, length)
+    return bounds
+
+
+class CyclicCompressedHMM:
+    """Causal Cyclic Compressed-Loop HMM (v3) shared across Batch, Spark, Speed, and Serving.
+
+    - Maps both directions (go/re) onto one compressed circle u in [0, L*) where L* = I_0 + I_1.
+    - Terminal segments [0, a_d] and [b_d, L_d] collapse to zero-length points H_A (u=0) & H_B (u=I_0).
+    - Single uniform directed transition rule on du = (u_b - u_a) mod L*.
+    - Viterbi state scores never depend on api_dir (0 state poisoning). api_dir/station_hint is used
+      strictly as a read-only readout tie-breaker when |best_go - best_re| < delta_tiebreak.
+    - Preserves raw_s, cross_track, and segment for both corridor and hub pings so downstream
+      Baseline/Gold station bracketing and Serving live display work without schema breakage.
+    """
+
+    def __init__(
+        self,
+        shape_go: Optional[ShapeProjectionModel],
+        shape_re: Optional[ShapeProjectionModel],
+        *,
+        bounds_go: Optional[Tuple[float, float]] = None,
+        bounds_re: Optional[Tuple[float, float]] = None,
+        delta_tiebreak: float = HMM_TIEBREAK_DELTA,
+        hub_layover_max_sec: float = HMM_HUB_LAYOVER_MAX_SEC,
+        sigma: float = 15.0,
+        max_per_dir: int = 6,
+        window: int = 32,
+        horizon: float = BATCH_HMM_HORIZON_SEC,
+        backward_window_sec: float = 60.0,
+    ):
+        self.shapes: dict[int, ShapeProjectionModel] = {}
+        self.a: dict[int, float] = {}
+        self.b: dict[int, float] = {}
+        self.interior_len: dict[int, float] = {}
+
+        for d, sh, bnd in ((0, shape_go, bounds_go), (1, shape_re, bounds_re)):
+            if sh is None:
+                continue
+            self.shapes[d] = sh
+            length = float(sh._total_len)
+            if bnd is not None and bnd[1] > bnd[0] + 50.0:
+                a_d = max(0.0, float(bnd[0]))
+                b_d = min(length, float(bnd[1]))
+            else:
+                a_d, b_d = 0.0, length
+            self.a[d] = a_d
+            self.b[d] = b_d
+            self.interior_len[d] = max(1.0, b_d - a_d)
+
+        self.has_both = (0 in self.shapes) and (1 in self.shapes)
+        self.i0 = self.interior_len.get(0, 0.0)
+        self.l_star = self.interior_len.get(0, 0.0) + self.interior_len.get(1, 0.0)
+
+        ref_sh = self.shapes.get(0) or self.shapes.get(1)
+        self.kx = ref_sh.kx if ref_sh is not None else 0.0
+        self.ky = ref_sh.ky if ref_sh is not None else 0.0
+
+        self.delta = float(delta_tiebreak)
+        self.hub_layover_max_sec = float(hub_layover_max_sec)
+        self.sigma = float(sigma)
+        self.max_per_dir = int(max_per_dir)
+        self.window = int(window)
+        self.horizon = float(horizon)
+        self.backward_window_sec = float(backward_window_sec)
+
+        self.states: list[CyclicCandidate] = []
+        self.scores: list[float] = []
+        self.paths: list[list[CyclicCandidate]] = []
+        self.best_path: list[CyclicCandidate] = []
+        self.last: Optional[Tuple[float, float, float]] = None
+        self.last_interior_dir: int = -1
+        self.pending_recovery: Optional[Tuple[float, float, float, list[CyclicCandidate], list[float]]] = None
+        self.resets: int = 0
+        self.reason: str = "uninitialized"
+
+    def _shape_candidates(self, d: int, epoch: float, lat: float, lng: float) -> list[Tuple[float, float, int]]:
+        sh = self.shapes[d]
+        px = lng * sh.kx
+        py = lat * sh.ky
+        pad = MAX_CORRIDOR_CROSS_TRACK_M + 1e-4
+        cand = np.flatnonzero(
+            (px >= sh._seg_min_x - pad)
+            & (px <= sh._seg_max_x + pad)
+            & (py >= sh._seg_min_y - pad)
+            & (py <= sh._seg_max_y + pad)
+        )
+        if len(cand) == 0:
+            return []
+        u = np.clip(
+            ((px - sh._x1[cand]) * sh._dx[cand] + (py - sh._y1[cand]) * sh._dy[cand]) / sh._safe_lens_sq[cand],
+            0.0,
+            1.0,
+        )
+        dist = np.hypot(px - sh._x1[cand] - u * sh._dx[cand], py - sh._y1[cand] - u * sh._dy[cand])
+        s_vals = sh._cum_starts[cand] + u * sh._seg_lens[cand]
+        out: list[Tuple[float, float, int]] = []
+        for pos in np.argsort(dist, kind="mergesort"):
+            if dist[pos] > MAX_CORRIDOR_CROSS_TRACK_M:
+                break
+            raw_s = float(s_vals[pos])
+            if any(abs(raw_s - p[0]) < 10.0 for p in out):
+                continue
+            out.append((round(raw_s, 1), round(float(dist[pos]), 1), int(cand[pos])))
+            if len(out) >= self.max_per_dir:
+                break
+        return out
+
+    def _map_to_circle(self, d: int, s: float, ct: float, seg: int, epoch: float) -> CyclicCandidate:
+        a_d, b_d = self.a[d], self.b[d]
+        if not self.has_both:
+            return CyclicCandidate(s, False, -1, d, s, ct, seg, epoch)
+        if d == 0:
+            if s <= a_d and a_d > 0.0:
+                return CyclicCandidate(0.0, True, 0, 0, s, ct, seg, epoch)
+            if s >= b_d and b_d < self.shapes[0]._total_len:
+                return CyclicCandidate(self.i0, True, 1, 0, s, ct, seg, epoch)
+            return CyclicCandidate(s - a_d, False, -1, 0, s, ct, seg, epoch)
+        if s <= a_d and a_d > 0.0:
+            return CyclicCandidate(self.i0, True, 1, 1, s, ct, seg, epoch)
+        if s >= b_d and b_d < self.shapes[1]._total_len:
+            return CyclicCandidate(0.0, True, 0, 1, s, ct, seg, epoch)
+        return CyclicCandidate(self.i0 + (s - a_d), False, -1, 1, s, ct, seg, epoch)
+
+    @staticmethod
+    def _merge_hub(existing: CyclicCandidate, incoming: CyclicCandidate) -> CyclicCandidate:
+        if incoming.cross_track < existing.cross_track:
+            if incoming.dir_int != existing.dir_int:
+                return CyclicCandidate(
+                    incoming.u, True, incoming.hub_id,
+                    incoming.dir_int, incoming.raw_s, incoming.cross_track, incoming.segment, incoming.epoch,
+                    existing.dir_int, existing.raw_s, existing.cross_track, existing.segment,
+                )
+            return CyclicCandidate(
+                incoming.u, True, incoming.hub_id,
+                incoming.dir_int, incoming.raw_s, incoming.cross_track, incoming.segment, incoming.epoch,
+                existing.alt_dir_int, existing.alt_raw_s, existing.alt_cross_track, existing.alt_segment,
+            )
+        if incoming.dir_int != existing.dir_int and (
+            existing.alt_dir_int == -1 or incoming.cross_track < existing.alt_cross_track
+        ):
+            return CyclicCandidate(
+                existing.u, True, existing.hub_id,
+                existing.dir_int, existing.raw_s, existing.cross_track, existing.segment, existing.epoch,
+                incoming.dir_int, incoming.raw_s, incoming.cross_track, incoming.segment,
+            )
+        return existing
+
+    def _candidates(self, epoch: float, lat: float, lng: float) -> list[CyclicCandidate]:
+        interior: list[CyclicCandidate] = []
+        hubs: dict[int, CyclicCandidate] = {}
+        for d in (0, 1):
+            if d not in self.shapes:
+                continue
+            for s, ct, seg in self._shape_candidates(d, epoch, lat, lng):
+                cc = self._map_to_circle(d, s, ct, seg, epoch)
+                if cc.is_hub:
+                    prev = hubs.get(cc.hub_id)
+                    hubs[cc.hub_id] = cc if prev is None else self._merge_hub(prev, cc)
+                else:
+                    interior.append(cc)
+        for hid in (0, 1):
+            if hid in hubs:
+                interior.append(hubs[hid])
+        return interior
+
+    def _emission(self, cands: list[CyclicCandidate], lat: float, lng: float) -> list[float]:
+        if self.last is not None and lat == self.last[1] and lng == self.last[2]:
+            return [0.0] * len(cands)
+        return [-0.5 * (c.cross_track / self.sigma) ** 2 for c in cands]
+
+    def _transition(
+        self,
+        a: CyclicCandidate,
+        b: CyclicCandidate,
+        path_a: list[CyclicCandidate],
+        epoch: float,
+        dt: float,
+        move: float,
+    ) -> Optional[float]:
+        if not self.has_both:
+            if dt > STALE_DELTA_T_MAX_SEC:
+                return None
+            ds = b.u - a.u
+            if path_a and self.backward_window_sec > 0.0:
+                rec = [p.u for p in path_a if (epoch - p.epoch) <= self.backward_window_sec]
+                if rec and b.u < max(rec) - MAX_GPS_BACKWARD_JITTER_M:
+                    return None
+            if ds < -MAX_GPS_BACKWARD_JITTER_M:
+                return None
+            dist = max(0.0, ds)
+            if dist > dt * FRENET_MAX_SPEED_MPS + 3.0 * self.sigma:
+                return None
+            return -abs(dist - move) / self.sigma - max(0.0, -ds) / self.sigma
+
+        if a.is_hub and b.is_hub and a.hub_id == b.hub_id:
+            return 0.0 if dt <= self.hub_layover_max_sec else None
+
+        max_dt = self.hub_layover_max_sec if a.is_hub else STALE_DELTA_T_MAX_SEC
+        if dt > max_dt:
+            return None
+
+        du = (b.u - a.u) % self.l_star
+        back = self.l_star - du
+        max_fwd = dt * FRENET_MAX_SPEED_MPS + 3.0 * self.sigma
+
+        if du <= max_fwd:
+            if not a.is_hub and not b.is_hub and a.dir_int == b.dir_int and path_a and self.backward_window_sec > 0.0:
+                rec = [
+                    p.u
+                    for p in path_a
+                    if not p.is_hub and p.dir_int == a.dir_int and (epoch - p.epoch) <= self.backward_window_sec
+                ]
+                if rec and b.u < max(rec) - MAX_GPS_BACKWARD_JITTER_M:
+                    return None
+            if a.is_hub or b.is_hub:
+                return -max(0.0, du - move - 3.0 * self.sigma) / self.sigma
+            return -abs(du - move) / self.sigma
+        if back <= MAX_GPS_BACKWARD_JITTER_M and not a.is_hub and not b.is_hub and a.dir_int == b.dir_int:
+            return -abs(0.0 - move) / self.sigma - back / self.sigma
+        return None
+
+    @staticmethod
+    def _projection_for_dir(st: CyclicCandidate, target_dir: int) -> Optional[Tuple[int, float, float, int]]:
+        if st.dir_int == target_dir:
+            return (st.dir_int, st.raw_s, st.cross_track, st.segment)
+        if st.alt_dir_int == target_dir:
+            return (st.alt_dir_int, st.alt_raw_s, st.alt_cross_track, st.alt_segment)
+        return None
+
+    def _readout(self, d_hint: Optional[int], reason: str) -> CyclicMatch:
+        best_idx = 0
+        best_sc = self.scores[0]
+        for i in range(1, len(self.scores)):
+            if self.scores[i] > best_sc:
+                best_sc = self.scores[i]
+                best_idx = i
+
+        best_go_i = -1
+        best_go_sc = -math.inf
+        best_re_i = -1
+        best_re_sc = -math.inf
+        for i, st in enumerate(self.states):
+            if st.is_hub:
+                continue
+            if st.dir_int == 0 and self.scores[i] > best_go_sc:
+                best_go_sc = self.scores[i]
+                best_go_i = i
+            elif st.dir_int == 1 and self.scores[i] > best_re_sc:
+                best_re_sc = self.scores[i]
+                best_re_i = i
+
+        ambiguous = False
+        used_tiebreak = False
+        chosen = best_idx
+
+        if best_go_i != -1 and best_re_i != -1 and not self.states[best_idx].is_hub:
+            if abs(best_go_sc - best_re_sc) < self.delta:
+                ambiguous = True
+                if d_hint == 0:
+                    chosen = best_go_i
+                    used_tiebreak = True
+                elif d_hint == 1:
+                    chosen = best_re_i
+                    used_tiebreak = True
+
+        self.best_path = self.paths[chosen]
+        self.reason = reason
+        st = self.states[chosen]
+        theta = (2.0 * math.pi * st.u / self.l_star) if self.l_star > 0.0 else 0.0
+
+        if st.is_hub:
+            picked: Optional[Tuple[int, float, float, int]] = None
+            if self.last_interior_dir in (0, 1) and d_hint != (1 - self.last_interior_dir):
+                picked = self._projection_for_dir(st, self.last_interior_dir)
+            if picked is None and d_hint in (0, 1):
+                picked = self._projection_for_dir(st, d_hint)
+            if picked is None:
+                picked = (st.dir_int, st.raw_s, st.cross_track, st.segment)
+            out_dir, out_s, out_ct, out_seg = picked
+        else:
+            out_dir, out_s, out_ct, out_seg = st.dir_int, st.raw_s, st.cross_track, st.segment
+            self.last_interior_dir = out_dir
+
+        return CyclicMatch(
+            valid=True,
+            is_hub=st.is_hub,
+            hub_id=st.hub_id,
+            ambiguous=ambiguous,
+            used_tiebreak=used_tiebreak,
+            dir_int=out_dir,
+            raw_s=out_s,
+            u=st.u,
+            theta=theta,
+            cross_track=out_ct,
+            segment=out_seg,
+            reason=reason,
+        )
+
+    def _commit(
+        self,
+        new_cands: list[CyclicCandidate],
+        new_scores: list[float],
+        new_paths: list[list[CyclicCandidate]],
+        epoch: float,
+        lat: float,
+        lng: float,
+        d_hint: Optional[int],
+        reason: str,
+    ) -> CyclicMatch:
+        max_sc = -math.inf
+        kept_cands: list[CyclicCandidate] = []
+        kept_scores: list[float] = []
+        kept_paths: list[list[CyclicCandidate]] = []
+        for j, sc in enumerate(new_scores):
+            if math.isfinite(sc):
+                kept_cands.append(new_cands[j])
+                kept_scores.append(sc)
+                kept_paths.append(new_paths[j])
+                if sc > max_sc:
+                    max_sc = sc
+        self.states = kept_cands
+        self.scores = [sc - max_sc for sc in kept_scores]
+        self.paths = kept_paths
+        self.last = (epoch, lat, lng)
+        self.pending_recovery = None
+        return self._readout(d_hint, reason)
+
+    def update(self, epoch: float, lat: float, lng: float, d_hint: Optional[int] = None) -> CyclicMatch:
+        if not self.shapes:
+            self.reason = "missing_shape"
+            return CyclicMatch(False, False, -1, False, False, -1, 0.0, 0.0, 0.0, 0.0, -1, "missing_shape")
+        if self.last is not None and epoch <= self.last[0]:
+            if not self.states:
+                self.reason = "late_or_duplicate"
+                return CyclicMatch(False, False, -1, False, False, -1, 0.0, 0.0, 0.0, 0.0, -1, "late_or_duplicate")
+            return self._readout(d_hint, "late_or_duplicate")
+
+        cands = self._candidates(epoch, lat, lng)
+        if not cands:
+            self.reason = "outside_corridor"
+            return CyclicMatch(False, False, -1, False, False, -1, 0.0, 0.0, 0.0, 0.0, -1, "outside_corridor")
+
+        dt = (epoch - self.last[0]) if self.last is not None else None
+        move = (
+            math.hypot((lng - self.last[2]) * self.kx, (lat - self.last[1]) * self.ky)
+            if self.last is not None
+            else 0.0
+        )
+        em = self._emission(cands, lat, lng)
+
+        in_hub = bool(self.best_path) and self.best_path[-1].is_hub
+        stale_lim = self.hub_layover_max_sec if in_hub else STALE_DELTA_T_MAX_SEC
+        if not self.states or (dt is not None and dt > stale_lim):
+            if self.states:
+                self.resets += 1
+                self.last_interior_dir = -1
+            return self._commit(cands, em, [[c] for c in cands], epoch, lat, lng, d_hint, "initialized")
+
+        assert dt is not None
+        new_scores = [-math.inf] * len(cands)
+        new_paths: list[list[CyclicCandidate]] = [[] for _ in cands]
+        any_valid = False
+        for j, b in enumerate(cands):
+            best_opt = -math.inf
+            best_p = -1
+            for i, a in enumerate(self.states):
+                tsc = self._transition(a, b, self.paths[i], epoch, dt, move)
+                if tsc is not None:
+                    opt = self.scores[i] + tsc
+                    if opt > best_opt:
+                        best_opt = opt
+                        best_p = i
+            if best_p != -1 and math.isfinite(best_opt):
+                any_valid = True
+                new_scores[j] = best_opt + em[j]
+                if b.is_hub or self.states[best_p].is_hub:
+                    new_paths[j] = [b]
+                else:
+                    path = (self.paths[best_p] + [b])[-self.window :]
+                    while len(path) > 2 and (epoch - path[0].epoch) > self.horizon:
+                        path.pop(0)
+                    new_paths[j] = path
+
+        if any_valid:
+            return self._commit(cands, new_scores, new_paths, epoch, lat, lng, d_hint, "matched")
+
+        if self.pending_recovery is not None:
+            p_ep, p_lat, p_lng, p_cands, p_em = self.pending_recovery
+            r_dt = epoch - p_ep
+            if 0.0 < r_dt <= STALE_DELTA_T_MAX_SEC:
+                r_move = math.hypot((lng - p_lng) * self.kx, (lat - p_lat) * self.ky)
+                rec_scores = [-math.inf] * len(cands)
+                rec_paths: list[list[CyclicCandidate]] = [[] for _ in cands]
+                confirmed = False
+                for j, b in enumerate(cands):
+                    best_opt = -math.inf
+                    best_i = -1
+                    for i, a in enumerate(p_cands):
+                        tsc = self._transition(a, b, [a], epoch, r_dt, r_move)
+                        if tsc is None:
+                            continue
+                        du = ((b.u - a.u) % self.l_star) if self.has_both else (b.u - a.u)
+                        max_rec_fwd = r_dt * FRENET_MAX_SPEED_MPS + 3.0 * self.sigma
+                        if (30.0 <= du <= max_rec_fwd) or b.is_hub:
+                            opt = p_em[i] + tsc
+                            if opt > best_opt:
+                                best_opt = opt
+                                best_i = i
+                    if best_i != -1 and math.isfinite(best_opt):
+                        confirmed = True
+                        rec_scores[j] = best_opt + em[j]
+                        rec_paths[j] = [p_cands[best_i], b] if not b.is_hub else [b]
+                if confirmed:
+                    self.resets += 1
+                    self.last_interior_dir = -1
+                    return self._commit(cands, rec_scores, rec_paths, epoch, lat, lng, d_hint, "recovered")
+
+        self.pending_recovery = (epoch, lat, lng, cands, em)
+        self.reason = "no_feasible_transition"
+        return CyclicMatch(False, False, -1, False, False, -1, 0.0, 0.0, 0.0, 0.0, -1, "no_feasible_transition")
+
+    def best_path_for_dir(self, dir_int: int) -> dict[float, float]:
+        """Return {epoch: raw_s} along best_path for Serving MacroSpeedTracker."""
+        out: dict[float, float] = {}
+        for st in self.best_path:
+            if not st.is_hub and st.dir_int == dir_int:
+                out[st.epoch] = st.raw_s
+            elif st.is_hub:
+                proj = self._projection_for_dir(st, dir_int)
+                if proj is not None:
+                    out[st.epoch] = proj[1]
+        return out

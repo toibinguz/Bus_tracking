@@ -25,6 +25,8 @@ constexpr double GPS_MAX_SPEED_KMPH = 80.0;
 constexpr double FRENET_MAX_SPEED_MPS = GPS_MAX_SPEED_KMPH / 3.6;
 constexpr double TERMINAL_RESET_ZONE_M = 800.0;
 constexpr double STALE_DT_MAX_SEC = 300.0;
+constexpr double HMM_HUB_LAYOVER_MAX_SEC = 3600.0;
+constexpr double HMM_TIEBREAK_DELTA = 1.0;
 
 constexpr double MAX_BRIDGEABLE_GAP_SEC = 1800.0;
 constexpr double MIN_DETOUR_DISP_M = 100.0;

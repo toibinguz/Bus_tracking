@@ -55,6 +55,7 @@ def _load_native_lib() -> Optional[ctypes.CDLL]:
             lib.cpp_project_route_full.argtypes = [
                 ctypes.c_int, f64, f64, f64,
                 ctypes.c_int, f64, f64, f64,
+                ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
                 ctypes.c_int, i32, i32,
                 ctypes.c_int, i64, i32, f64, i32, f64, f64, i32,
                 ctypes.POINTER(ctypes.c_int32),
@@ -132,8 +133,9 @@ def project_route_pings_native(
     pings: Sequence[Tuple[Any, ...]],
     shapes: Mapping[str, Sequence[Tuple[float, float, float, float]]],
     st_dir: Mapping[Tuple[int, int], str],
+    interior_bounds: Optional[Mapping[int, Tuple[float, float]]] = None,
 ) -> Optional[List[Tuple[Any, ...]]]:
-    """Project raw pings of 1 route using C++17 RouteHMM; returns None if binary unavailable."""
+    """Project raw pings of 1 route using C++17 CyclicCompressedHMM; returns None if binary unavailable."""
     lib = _load_native_lib()
     if lib is None:
         return None
@@ -145,6 +147,10 @@ def project_route_pings_native(
     n_re, lat_re, lon_re, cum_re = _shape_arrays(shapes.get("re", ()))
     if n_go < 2 and n_re < 2:
         return []
+
+    b_map = interior_bounds or {}
+    a_go, b_go = b_map.get(0, (0.0, float(cum_go[-1]) if n_go >= 2 else 0.0))
+    a_re, b_re = b_map.get(1, (0.0, float(cum_re[-1]) if n_re >= 2 else 0.0))
 
     route_st = [
         (int(sid), 0 if str(d).lower() == "go" else 1)
@@ -182,6 +188,7 @@ def project_route_pings_native(
     lib.cpp_project_route_full(
         n_go, lat_go, lon_go, cum_go,
         n_re, lat_re, lon_re, cum_re,
+        float(a_go), float(b_go), float(a_re), float(b_re),
         len(sd_ids), sd_ids, sd_vals,
         n, ping_ids, veh_ids, epochs, raw_dirs, lats, lons, st_ids,
         ctypes.byref(out_cnt),

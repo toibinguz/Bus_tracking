@@ -97,17 +97,43 @@ def _get_reference_cache(reference):
     for ref_obj, cache in _REFERENCE_CACHE:
         if ref_obj is reference:
             return cache
+    from modules.ingestion.projection.route_matcher import extract_route_interior_bounds
 
     stations_by_route_dir = defaultdict(lambda: defaultdict(set))
+    station_cum_by_route_dir = defaultdict(lambda: defaultdict(list))
     for station in reference.get('stations', ()):
-        rid = station['route_id']
-        stations_by_route_dir[rid][(rid, station['station_id'])].add(station['direction'])
+        rid = int(station['route_id'])
+        d_str = str(station['direction'])
+        d_int = 0 if d_str == 'go' else (1 if d_str == 're' else -1)
+        stations_by_route_dir[rid][(rid, station['station_id'])].add(d_str)
+        if d_int in (0, 1):
+            station_cum_by_route_dir[rid][d_int].append(
+                (int(station.get('station_order', 0)), float(station.get('cum_distance_m', 0.0)))
+            )
 
     lookup_by_route = {
         rid: {key: next(iter(dirs)) for key, dirs in key_map.items() if len(dirs) == 1}
         for rid, key_map in stations_by_route_dir.items()
     }
-    cache = {'lookup_by_route': lookup_by_route, 'shape_models_by_route': {}}
+    bounds_by_route = {}
+    for rid_s, by_d in reference.get('shapes', {}).items():
+        rid = int(rid_s)
+        lengths = {}
+        for d_str, d_int in (('go', 0), ('re', 1)):
+            pts = by_d.get(d_str)
+            if pts and len(pts) >= 2:
+                lengths[d_int] = float(pts[-1][3])
+        st_ordered = {
+            d_int: [s for _, s in sorted(items, key=lambda x: x[0])]
+            for d_int, items in station_cum_by_route_dir.get(rid, {}).items()
+        }
+        bounds_by_route[rid] = extract_route_interior_bounds(st_ordered, lengths)
+
+    cache = {
+        'lookup_by_route': lookup_by_route,
+        'bounds_by_route': bounds_by_route,
+        'shape_models_by_route': {},
+    }
     _REFERENCE_CACHE.append((reference, cache))
     if len(_REFERENCE_CACHE) > 2:
         _REFERENCE_CACHE.pop(0)
@@ -132,6 +158,7 @@ def project_group(pair, reference):
 
     cache = _get_reference_cache(reference)
     lookup = cache['lookup_by_route'].get(route_id, {})
+    interior_bounds = cache['bounds_by_route'].get(route_id, {})
     raw_shapes = reference['shapes'].get(str(route_id), {})
 
     parsed_raws = [_loads_json(row['raw_json']) for row in rows]
@@ -152,7 +179,9 @@ def project_group(pair, reference):
             )
             for idx, (row, raw) in enumerate(zip(rows, parsed_raws))
         ]
-        native_rows = project_route_pings_native(route_id, route_code, pings, raw_shapes, lookup)
+        native_rows = project_route_pings_native(
+            route_id, route_code, pings, raw_shapes, lookup, interior_bounds=interior_bounds
+        )
         if native_rows is not None:
             accepted_indices = {int(r[0]) for r in native_rows}
             rejected = [
@@ -205,6 +234,7 @@ def project_group(pair, reference):
         raw_shapes,
         lookup,
         precomputed_shape_models=shape_models,
+        interior_bounds=interior_bounds,
     )
     accepted = {row.event_id for row in projected}
     rejected = [dict(reason='projection_rejected', event_id=row['event_id'], batch_id=row['batch_id'], raw_json=row['raw_json']) for row in rows if row['event_id'] not in accepted]

@@ -48,7 +48,7 @@ def test_f2_station_override_wins_over_direction_hint():
     assert output[0].direction == "re"
 
 
-def test_f3_direction_changes_reset_without_using_future_data_to_relabel():
+def test_f3_direction_glitch_resisted_causally_without_using_future_data():
     output, _ = project_route_events(
         [
             event("first", 0, 105.001, "go"),
@@ -58,10 +58,16 @@ def test_f3_direction_changes_reset_without_using_future_data_to_relabel():
         SHAPES,
         {},
     )
-    assert [row.direction for row in output] == ["go", "re", "go"]
-    prefix,_=project_route_events([event('first',0,105.001,'go'),event('glitch',10,105.002,'re')],SHAPES,{})
-    assert output[:2]==prefix
-    assert all(row.derived_speed_kmh is None for row in output)
+    # Physical motion is strictly forward on 'go'; CyclicCompressedHMM resists the single 're' glitch
+    assert [row.direction for row in output] == ["go", "go", "go"]
+    prefix, _ = project_route_events(
+        [event("first", 0, 105.001, "go"), event("glitch", 10, 105.002, "re")],
+        SHAPES,
+        {},
+    )
+    assert output[:2] == prefix
+    assert output[1].derived_speed_kmh is not None
+    assert output[2].derived_speed_kmh is not None
 
 
 def test_f4_off_corridor_event_is_excluded():
