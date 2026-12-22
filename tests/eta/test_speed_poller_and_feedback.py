@@ -223,11 +223,12 @@ def test_explicit_feedback_upstream_error_and_health(monkeypatch):
 
     from modules.eta.web_demo import app as web_app
 
-    monkeypatch.setattr(
-        web_app.speed_poller,
-        "get_health_snapshot",
-        lambda: {"status": "degraded", "circuit_state": "OPEN", "cycle_count": 1},
-    )
+    class _DegradedStore:
+        def load_health(self, now_epoch):
+            return {"status": "degraded", "circuit_state": "OPEN", "cycle_count": 1, "mode": "external"}
+
+    monkeypatch.setattr(web_app, "_SPEED_LAYER_MODE", "external")
+    monkeypatch.setattr(web_app, "speed_view_store", _DegradedStore())
     client = TestClient(web_app.app)
     r = client.get("/api/health")
     assert r.status_code == 200

@@ -301,3 +301,37 @@ def test_model_runtime_exposes_dataset_summary_on_active_release():
     assert ds["test_end"] == "2026-12-19"
     assert ds["rows_by_split"]["train"] > 0
     assert ds["test_metrics"]["model_mae"] > 0
+
+
+def test_serving_app_rejects_embedded_mode_and_supports_external_or_disabled(monkeypatch):
+    from fastapi.testclient import TestClient
+    from modules.eta.web_demo import app as web_app
+
+    assert not hasattr(web_app, "speed_poller")
+
+    monkeypatch.delenv("DISABLE_SPEED_POLLER", raising=False)
+    monkeypatch.delenv("SPEED_LAYER_MODE", raising=False)
+    assert web_app._resolve_speed_layer_mode() == "external"
+
+    monkeypatch.setenv("SPEED_LAYER_MODE", "disabled")
+    assert web_app._resolve_speed_layer_mode() == "disabled"
+
+    monkeypatch.setenv("SPEED_LAYER_MODE", "external")
+    monkeypatch.setenv("DISABLE_SPEED_POLLER", "1")
+    assert web_app._resolve_speed_layer_mode() == "disabled"
+
+    monkeypatch.delenv("DISABLE_SPEED_POLLER", raising=False)
+    monkeypatch.setenv("SPEED_LAYER_MODE", "embedded")
+    with pytest.raises(ValueError, match="Unsupported SPEED_LAYER_MODE"):
+        web_app._resolve_speed_layer_mode()
+
+    # Verify /api/health in disabled (no speed) mode stays healthy
+    monkeypatch.setattr(web_app, "_SPEED_LAYER_MODE", "disabled")
+    monkeypatch.setattr(web_app, "speed_view_store", None)
+    client = TestClient(web_app.app)
+    r = client.get("/api/health")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["poller"]["mode"] == "disabled"
+    assert body["poller"]["status"] == "disabled"
+    assert body["healthy"] is True

@@ -6,7 +6,7 @@ param(
     [switch]$NoBrowser,
     [string]$DbPath,
     [string]$ViewDbPath,
-    [switch]$EmbeddedSpeedLayer
+    [switch]$NoSpeedLayer
 )
 
 # 1. Force UTF-8 Encoding for Console & Python subprocess without emitting BOM
@@ -36,7 +36,7 @@ if ($ViewDbPath) {
 } else {
     Remove-Item Env:\SPEED_VIEW_DB_PATH -ErrorAction SilentlyContinue
 }
-$env:SPEED_LAYER_MODE = if ($EmbeddedSpeedLayer) { "embedded" } else { "external" }
+$env:SPEED_LAYER_MODE = if ($NoSpeedLayer) { "disabled" } else { "external" }
 $env:SPEED_VIEW_BACKEND = "sqlite"
 
 # 3. Locate Python executable in .venv
@@ -80,7 +80,9 @@ if ($tcpConn) {
 
 Write-Host "[*] Dang khoi dong may chu Serving Layer (SPEED_LAYER_MODE=$($env:SPEED_LAYER_MODE))..." -ForegroundColor Green
 if ($env:SPEED_LAYER_MODE -eq "external") {
-    Write-Host "[*] Hay chay run_speed_layer.bat o terminal rieng de cap nhat Real-time View 45s." -ForegroundColor Cyan
+    Write-Host "[*] Che do external speed: hay chay run_speed_layer.ps1 o terminal rieng de cap nhat Real-time View 45s." -ForegroundColor Cyan
+} else {
+    Write-Host "[*] Che do no speed (-NoSpeedLayer): Serving chay doc lap, KHONG ket noi Speed Layer." -ForegroundColor Yellow
 }
 Write-Host "[*] Giao dien Nguoi dung (Web App) : http://127.0.0.1:$targetPort" -ForegroundColor Cyan
 Write-Host "[*] Giao dien Giam sat (Debug)     : http://127.0.0.1:$targetPort/debug" -ForegroundColor Cyan

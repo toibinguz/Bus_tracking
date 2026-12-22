@@ -27,7 +27,7 @@ from modules.eta.serving import (
     GlobalIncidentSnapshotDTO,
     normalize_direction,
 )
-from modules.eta.serving.speed_poller import SpeedLayerPoller
+from modules.eta.serving.speed_poller import is_operating_hours
 from modules.eta.serving.speed_view_backend import create_speed_view
 from modules.eta.serving.speed_view_store import SpeedViewSyncer
 
@@ -35,13 +35,36 @@ from modules.eta.serving.speed_view_store import SpeedViewSyncer
 def _resolve_speed_layer_mode() -> str:
     if os.environ.get("DISABLE_SPEED_POLLER") == "1":
         return "disabled"
-    mode = (os.environ.get("SPEED_LAYER_MODE") or "embedded").strip().lower()
-    if mode not in ("external", "embedded", "disabled"):
-        return "embedded"
+    mode = (os.environ.get("SPEED_LAYER_MODE") or "external").strip().lower()
+    if mode not in ("external", "disabled"):
+        raise ValueError(
+            f"Unsupported SPEED_LAYER_MODE={mode!r}; expected 'external' or 'disabled' "
+            "(embedded speed layer mode has been removed to enforce Serving/Speed decoupling)"
+        )
     return mode
 
 
-# Initialize service singleton + Speed Layer wiring
+def _disabled_poller_snapshot() -> dict:
+    return {
+        "status": "disabled",
+        "mode": "disabled",
+        "operating_hours": is_operating_hours(time.time()),
+        "cycle_count": 0,
+        "last_cycle_epoch": None,
+        "last_cycle_age_sec": None,
+        "last_cycle_duration_sec": None,
+        "circuit_state": "CLOSED",
+        "circuit_remaining_sec": 0.0,
+        "error_streak": 0,
+        "last_error": None,
+        "counts": {},
+        "gap_routes_top": {},
+        "route_health": [],
+        "incidents": {"fetched_at": None, "count": 0, "last_sync_epoch": None, "error": None},
+    }
+
+
+# Initialize service singleton + decoupled Speed Layer reader (external or disabled only)
 _SERVING_DB_PATH = os.environ.get("SERVING_DB_PATH") or None
 _SPEED_LAYER_MODE = _resolve_speed_layer_mode()
 speed_view_store = (
@@ -50,7 +73,6 @@ speed_view_store = (
     else None
 )
 service = BusMapServingService(db_path=_SERVING_DB_PATH, speed_view_store=speed_view_store)
-speed_poller = SpeedLayerPoller(service)
 speed_view_syncer = (
     SpeedViewSyncer(service, speed_view_store)
     if speed_view_store is not None
@@ -62,14 +84,11 @@ speed_view_syncer = (
 async def lifespan(_app: FastAPI):
     if _SPEED_LAYER_MODE == "external" and speed_view_syncer is not None:
         speed_view_syncer.start()
-    elif _SPEED_LAYER_MODE == "embedded" and hasattr(service, "get_poller_route_ids"):
-        speed_poller.start()
     try:
         yield
     finally:
         if speed_view_syncer is not None:
             speed_view_syncer.stop(timeout=0.5)
-        speed_poller.stop(timeout=0.5)
         if speed_view_store is not None:
             speed_view_store.close()
 
@@ -158,7 +177,7 @@ def get_health():
     if _SPEED_LAYER_MODE == "external" and speed_view_store is not None:
         poller_snap = speed_view_store.load_health(time.time())
     else:
-        poller_snap = dict(speed_poller.get_health_snapshot(), mode=_SPEED_LAYER_MODE)
+        poller_snap = _disabled_poller_snapshot()
     model_ok = bool(getattr(service, "_runtime", None) and service._runtime.available)
     serving_info = getattr(service, "source_info", {}) or {}
     release_mode = serving_info.get("release_mode")

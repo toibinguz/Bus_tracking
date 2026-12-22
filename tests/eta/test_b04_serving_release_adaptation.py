@@ -153,8 +153,8 @@ def test_ac4_3_valid_pointer_auto_adaptation_and_health_metadata(tmp_path, monke
     from modules.eta.web_demo import app as web_app
 
     monkeypatch.setattr(web_app, "service", svc_ml)
-    monkeypatch.setattr(web_app, "_SPEED_LAYER_MODE", "embedded")
-    monkeypatch.setattr(web_app, "speed_poller", SimpleNamespace(get_health_snapshot=lambda: {"status": "running", "circuit_state": "CLOSED"}))
+    monkeypatch.setattr(web_app, "_SPEED_LAYER_MODE", "disabled")
+    monkeypatch.setattr(web_app, "speed_view_store", None)
     client = TestClient(web_app.app)
     health_ml = client.get("/api/health").json()
     assert health_ml["status"] == "healthy"

@@ -602,7 +602,7 @@ def test_dod6_graceful_degradation_health_and_syncer_sweep(tmp_path, monkeypatch
             body = r.json()
             assert body["poller"]["mode"] == "external"
             assert body["poller"]["status"] == "waiting_external"
-            assert web_app.speed_poller._thread is None
+            assert not hasattr(web_app, "speed_poller")
 
             r_live = client.get(f"/api/live-vehicles?route_id={rid}&direction=0")
             assert r_live.status_code == 200 and r_live.json()["count"] == 1
