@@ -353,10 +353,14 @@ def run_continuous_batch(
                 check_remote=True,
             )
             log.info(
-                "[hf-sync] already_local=%d downloaded=%d moved_files=%d missing_on_hf=%s extra_local=%d",
+                "[hf-sync] already_local=%d incomplete_local=%d downloaded_days=%d moved_files=%d "
+                "hash_verified=%d corrupted_fixed=%d missing_on_hf=%s extra_local=%d",
                 len(sync_report.get("already_local_days") or []),
+                len(sync_report.get("incomplete_local_days") or []),
                 len(sync_report.get("download_days") or []),
                 sync_report.get("moved_files", 0),
+                sync_report.get("hash_verified_files", 0),
+                len(sync_report.get("corrupted_files") or []),
                 sync_report.get("missing_on_hf_days"),
                 len(sync_report.get("extra_local_days") or []),
             )

@@ -17,11 +17,17 @@ from modules.lakehouse.layout import WindowPolicy
 from modules.lakehouse.pipeline.spec import PipelineSpec
 
 
-def _write_local_day(root: Path, day: str, categories=("bus", "incidents")) -> None:
+def _write_local_day(root: Path, day: str, categories=("bus", "incidents"), filename: str = "a.jsonl", content: str = '{"ok":true}\n') -> None:
     for cat in categories:
         d = root / day / cat
         d.mkdir(parents=True, exist_ok=True)
-        (d / "chunk_000.jsonl").write_text('{"ok":true}\n', encoding="utf-8")
+        (d / filename).write_text(content, encoding="utf-8")
+
+
+def _git_blob_sha1(data: bytes) -> str:
+    import hashlib
+
+    return hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest()
 
 
 def test_dataset_sync_plan_incremental_refresh_and_prune(tmp_path, monkeypatch):
@@ -47,22 +53,24 @@ def test_dataset_sync_plan_incremental_refresh_and_prune(tmp_path, monkeypatch):
         remote_files=remote,
     )
     assert plan["already_local_days"] == ["2026-10-08"]
+    assert plan["incomplete_local_days"] == []
     assert plan["missing_local_days"] == ["2026-10-12", "2026-10-13"]
     assert plan["missing_on_hf_days"] == ["2026-10-13"]
     assert plan["extra_local_days"] == ["2026-10-01", "2026-10-09"]
 
     calls = []
 
-    def fake_download(*, repo_id, repo_type, local_dir, allow_patterns, token):
+    def fake_download(*, repo_id, repo_type, local_dir, allow_patterns, token, force_download=False):
         calls.append(allow_patterns)
         for pat in allow_patterns:
-            # pat = raw_data/YYYY-MM-DD/<cat>/*.jsonl
-            _, day, cat, _ = pat.split("/")
+            # pat = raw_data/YYYY-MM-DD/<cat>/<file.jsonl or *.jsonl>
+            _, day, cat, fname = pat.split("/")
             dst = Path(local_dir) / "raw_data" / day / cat
             dst.mkdir(parents=True, exist_ok=True)
-            (dst / "fetched.jsonl").write_text('{"x":1}\n', encoding="utf-8")
+            target_name = "a.jsonl" if fname == "*.jsonl" else fname
+            (dst / target_name).write_text('{"x":1}\n', encoding="utf-8")
 
-    # Incremental: downloads ONLY missing day 2026-10-12, keeps extra dirs when prune_extra=False
+    # Incremental: downloads ONLY missing day 2026-10-12 exact files, keeps extra dirs when prune_extra=False
     rep1 = ds.sync_dates_from_hf(
         dates=["2026-10-08", "2026-10-12"],
         output_dir=out,
@@ -75,10 +83,10 @@ def test_dataset_sync_plan_incremental_refresh_and_prune(tmp_path, monkeypatch):
     assert rep1["download_days"] == ["2026-10-12"]
     assert len(calls) == 1
     assert set(calls[0]) == {
-        "raw_data/2026-10-12/bus/*.jsonl",
-        "raw_data/2026-10-12/incidents/*.jsonl",
+        "raw_data/2026-10-12/bus/a.jsonl",
+        "raw_data/2026-10-12/incidents/a.jsonl",
     }
-    assert (out / "2026-10-12" / "bus" / "fetched.jsonl").is_file()
+    assert (out / "2026-10-12" / "bus" / "a.jsonl").is_file()
     assert (out / "2026-10-01").is_dir()  # untouched because prune_extra=False
 
     # Second incremental call skips network completely
@@ -86,7 +94,9 @@ def test_dataset_sync_plan_incremental_refresh_and_prune(tmp_path, monkeypatch):
         dates=["2026-10-08", "2026-10-12"],
         output_dir=out,
         refresh=False,
+        check_remote=True,
         snapshot_download_fn=fake_download,
+        list_repo_files_fn=lambda **kw: remote,
     )
     assert rep2["download_days"] == []
     assert len(calls) == 1
@@ -106,6 +116,98 @@ def test_dataset_sync_plan_incremental_refresh_and_prune(tmp_path, monkeypatch):
     assert removed == ["2026-10-01", "2026-10-09"]
     assert (out / "2026-10-08").is_dir()
     assert (out / "2026-10-12").is_dir()
+
+
+def test_dataset_sync_two_phase_incomplete_and_hash_repair(tmp_path, monkeypatch):
+    """Phase 1 fills missing/0-byte intra-day files; Phase 2 repairs size/hash corruption."""
+    monkeypatch.setattr(ds, "get_hf_token", lambda: "fake-token")
+    out = tmp_path / "raw"
+
+    good_bus_1 = b'{"bus":1,"ok":true}\n'
+    good_bus_2 = b'{"bus":2,"ok":true}\n'
+    good_inc_1 = b'{"inc":1,"ok":true}\n'
+
+    # Local day has bus/b1.jsonl (corrupted content, same size!), bus/b2.jsonl missing,
+    # incidents/i1.jsonl empty (0 bytes -> treated as missing in Phase 1).
+    (out / "2026-11-01" / "bus").mkdir(parents=True)
+    (out / "2026-11-01" / "incidents").mkdir(parents=True)
+    (out / "2026-11-01" / "bus" / "b1.jsonl").write_bytes(b'{"bus":9,"ok":true}\n')
+    (out / "2026-11-01" / "incidents" / "i1.jsonl").write_bytes(b"")
+
+    payloads = {
+        "raw_data/2026-11-01/bus/b1.jsonl": good_bus_1,
+        "raw_data/2026-11-01/bus/b2.jsonl": good_bus_2,
+        "raw_data/2026-11-01/incidents/i1.jsonl": good_inc_1,
+    }
+    remote_meta = [
+        {"path": p, "size": len(b), "blob_id": _git_blob_sha1(b)}
+        for p, b in payloads.items()
+    ]
+
+    download_log = []
+
+    def fake_download(*, repo_id, repo_type, local_dir, allow_patterns, token, force_download=False):
+        download_log.append((list(allow_patterns), force_download))
+        for rel in allow_patterns:
+            _, day, cat, fname = rel.split("/")
+            dst = Path(local_dir) / "raw_data" / day / cat
+            dst.mkdir(parents=True, exist_ok=True)
+            (dst / fname).write_bytes(payloads[rel])
+
+    rep = ds.sync_dates_from_hf(
+        dates=["2026-11-01"],
+        output_dir=out,
+        refresh=False,
+        check_remote=True,
+        verify_hash=True,
+        snapshot_download_fn=fake_download,
+        list_repo_files_fn=lambda **kw: remote_meta,
+    )
+
+    assert rep["incomplete_local_days"] == ["2026-11-01"]
+    assert rep["missing_local_days"] == []
+    # Phase 1 fetched only b2.jsonl (missing) and i1.jsonl (0-byte), NOT b1.jsonl yet
+    assert len(download_log) == 2
+    assert set(download_log[0][0]) == {
+        "raw_data/2026-11-01/bus/b2.jsonl",
+        "raw_data/2026-11-01/incidents/i1.jsonl",
+    }
+    assert download_log[0][1] is False
+    # Phase 2 detected b1.jsonl hash mismatch and redownloaded ONLY b1.jsonl with force_download=True
+    assert download_log[1] == (["raw_data/2026-11-01/bus/b1.jsonl"], True)
+    assert rep["hash_verified_files"] == 3
+    assert rep["corrupted_files"] == ["raw_data/2026-11-01/bus/b1.jsonl"]
+    assert rep["redownloaded_files"] == 1
+    assert (out / "2026-11-01" / "bus" / "b1.jsonl").read_bytes() == good_bus_1
+
+
+def test_dataset_sync_hash_verification_fail_fast_if_still_corrupted(tmp_path, monkeypatch):
+    monkeypatch.setattr(ds, "get_hf_token", lambda: "fake-token")
+    out = tmp_path / "raw"
+    _write_local_day(out, "2026-11-02", filename="a.jsonl", content='{"bad":true}\n')
+
+    good = b'{"ok":true}\n'
+    remote_meta = [
+        {"path": "raw_data/2026-11-02/bus/a.jsonl", "size": len(good), "blob_id": _git_blob_sha1(good)},
+        {"path": "raw_data/2026-11-02/incidents/a.jsonl", "size": len(good), "blob_id": _git_blob_sha1(good)},
+    ]
+
+    def broken_download(*, repo_id, repo_type, local_dir, allow_patterns, token, force_download=False):
+        for rel in allow_patterns:
+            _, day, cat, fname = rel.split("/")
+            dst = Path(local_dir) / "raw_data" / day / cat
+            dst.mkdir(parents=True, exist_ok=True)
+            (dst / fname).write_bytes(b'{"still_broken":true}\n')
+
+    with pytest.raises(RuntimeError, match="integrity verification failed"):
+        ds.sync_dates_from_hf(
+            dates=["2026-11-02"],
+            output_dir=out,
+            check_remote=True,
+            verify_hash=True,
+            snapshot_download_fn=broken_download,
+            list_repo_files_fn=lambda **kw: remote_meta,
+        )
 
 
 def test_disjoint_causal_ranges_spec_and_validation():
