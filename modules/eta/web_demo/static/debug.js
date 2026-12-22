@@ -285,7 +285,7 @@
     renderBusMarkers(latestVehicles);
 
     if (buses.length === 0) {
-      etaTbody.innerHTML = `<tr><td colspan="7" class="empty-cell">${C.escapeHtml(d.message)}</td></tr>`;
+      etaTbody.innerHTML = `<tr><td colspan="8" class="empty-cell">${C.escapeHtml(d.message)}</td></tr>`;
       return;
     }
 
@@ -311,6 +311,26 @@
       return parts.join('<br>') || '--';
     }
 
+    function formatSpeedWindows(w3, w5, st3, st5, fb3, fb5, macroDt) {
+      const resolveState = (st, fb) => (st === 'ready' || st === 'warmup' || st === 'fallback') ? st : (fb ? 'fallback' : 'ready');
+      const fmtOne = (label, val, state) => {
+        const num = (val !== null && val !== undefined && Number.isFinite(Number(val)))
+          ? `${Math.round(Number(val))}s`
+          : '--';
+        const cls = state === 'ready' ? 'ok' : (state === 'warmup' ? 'warmup' : 'warn');
+        const suffix = state === 'ready' ? '' : (state === 'warmup' ? ' ấm' : ' FB');
+        return `<span class="chip ${cls}" style="font-size:10.5px;padding:1px 5px">${label}:${num}${suffix}</span>`;
+      };
+      const parts = [
+        fmtOne('3p', w3, resolveState(st3, fb3)),
+        fmtOne('5p', w5, resolveState(st5, fb5)),
+      ];
+      if (macroDt !== null && macroDt !== undefined && Number.isFinite(Number(macroDt))) {
+        parts.push(`<span class="mono" style="font-size:10.5px;opacity:.75">Δt:${Math.round(Number(macroDt))}s</span>`);
+      }
+      return `<div style="display:flex;flex-wrap:wrap;gap:3px;align-items:center">${parts.join('')}</div>`;
+    }
+
     etaTbody.innerHTML = buses.map((b, idx) => {
       const sw = b.safe_window || {};
       const srcTag = b.prediction_source === 'ml_calibrated'
@@ -319,6 +339,15 @@
       const telTag = b.telemetry_source === 'timbus'
         ? '<span class="chip ok">timbus</span>'
         : '<span class="chip warn">busmap</span>';
+      const winHtml = formatSpeedWindows(
+        b.speed_3m_window_sec,
+        b.speed_5m_window_sec,
+        b.speed_3m_status,
+        b.speed_5m_status,
+        b.speed_3m_fallback,
+        b.speed_5m_fallback,
+        null
+      );
       const timeHtml = formatPacketTiming(b.telemetry_source === 'timbus', b.ping_time, b.busmap_updated_at);
       return `
         <tr class="${idx === 0 ? 'is-leading' : ''}" data-vid="${b.vehicle_id}">
@@ -328,6 +357,7 @@
           <td class="mono">${Math.round(sw.p10_seconds || 0)}–${Math.round(sw.p90_seconds || 0)}s</td>
           <td class="mono">B:${Math.round(sw.buffer_seconds || 0)}s / +${Math.round(sw.delay_seconds || 0)}s</td>
           <td>${srcTag}</td>
+          <td>${winHtml}</td>
           <td>${telTag}<div style="margin-top:2px;font-size:11px;line-height:1.35">${timeHtml}</div></td>
         </tr>
       `;
@@ -378,7 +408,18 @@
         if (bmLine) timingLines.push(bmLine);
       }
       const rawSpd = v.raw_speed_kmh !== null && v.raw_speed_kmh !== undefined ? Number(v.raw_speed_kmh).toFixed(1) : '--';
-      const winDt = v.speed_window_sec !== null && v.speed_window_sec !== undefined ? `${Math.round(v.speed_window_sec)}s` : '--';
+      const resolveSt = (st, fb) => (st === 'ready' || st === 'warmup' || st === 'fallback') ? st : (fb ? 'fallback' : 'ready');
+      const fmtWinChip = (label, val, st, isFb) => {
+        const state = resolveSt(st, isFb);
+        const num = (val !== null && val !== undefined && Number.isFinite(Number(val)))
+          ? `${Math.round(Number(val))}s`
+          : '--';
+        const cls = state === 'ready' ? 'ok' : (state === 'warmup' ? 'warmup' : 'warn');
+        const suffix = state === 'ready' ? '' : (state === 'warmup' ? ' ấm' : ' FB');
+        return `<span class="chip ${cls}" style="font-size:10.5px;padding:1px 5px">${label}:${num}${suffix}</span>`;
+      };
+      const winDt = v.speed_window_sec !== null && v.speed_window_sec !== undefined ? `Δt:${Math.round(v.speed_window_sec)}s` : '';
+      const winCell = `<div style="display:flex;flex-wrap:wrap;gap:3px;align-items:center">${fmtWinChip('3p', v.speed_3m_window_sec, v.speed_3m_status, Boolean(v.speed_3m_fallback))}${fmtWinChip('5p', v.speed_5m_window_sec, v.speed_5m_status, Boolean(v.speed_5m_fallback))}${winDt ? `<span class="mono" style="font-size:10.5px;opacity:.75">${winDt}</span>` : ''}</div>`;
       return `
         <tr data-vid="${v.id}">
           <th scope="row" class="mono">${C.escapeHtml(v.plate)}</th>
@@ -386,7 +427,7 @@
           <td style="font-size:11px;line-height:1.35">${timingLines.join('<br>') || '--'}</td>
           <td class="mono">${Number(v.speed_kmh || 0).toFixed(1)} km/h</td>
           <td class="mono">${rawSpd} km/h</td>
-          <td class="mono">${winDt}</td>
+          <td>${winCell}</td>
           <td class="mono">${v.current_station_id || '-'} &rarr; ${v.next_station_id || '-'}</td>
         </tr>
       `;
@@ -542,24 +583,102 @@
     const h = res.data;
     const srv = h.serving || {};
     const model = srv.model || {};
+    const ds = model.dataset || {};
+    const rowsSplit = ds.rows_by_split || {};
+    const tm = ds.test_metrics || {};
+    const pol = h.poller || {};
+    const pCounts = pol.counts || {};
+    const pInc = pol.incidents || {};
+    const routeHealth = Array.isArray(pol.route_health) ? pol.route_health : [];
+
+    const fmtSpan = (a, b) => (a && b ? `${a} → ${b}` : (a || b || '--'));
+    const fmtCount = (n) => {
+      if (n === null || n === undefined || !Number.isFinite(Number(n))) return '';
+      const v = Number(n);
+      if (v >= 1e6) return ` (${(v / 1e6).toFixed(2)}M)`;
+      if (v >= 1e3) return ` (${(v / 1e3).toFixed(1)}K)`;
+      return ` (${v})`;
+    };
+    const fmtTriplet = (obj) => {
+      if (!obj || obj.avg === null || obj.avg === undefined) return '--';
+      return `${Math.round(obj.min)} / ${Math.round(obj.avg)} / ${Math.round(obj.max)}s`;
+    };
+
     const degraded = !h.healthy || !h.model_available;
     const relId = h.release_id ? String(h.release_id) : '';
     const relShort = relId ? (relId.length > 12 ? `${relId.slice(0, 12)}…` : relId) : '--';
     const releaseLabel = h.release_mode ? `${relShort} (${h.release_mode})` : relShort;
+    const testMetricText = (tm.model_mae !== null && tm.model_mae !== undefined)
+      ? `MAE ${tm.model_mae}s / ${tm.baseline_mae ?? '--'}s${tm.gain_pct !== null && tm.gain_pct !== undefined ? ` (-${tm.gain_pct}%)` : ''} · P90 ${tm.model_p90_ae ?? '--'}s`
+      : '--';
+
     healthBadge.classList.toggle('is-degraded', degraded);
     healthText.textContent = `${String(h.status || '').toUpperCase()} | Model ${h.model_available ? 'OK' : 'OFF'}`;
+
+    const fmtMaturity = (r, w, f, total) => {
+      const rr = Number(r ?? 0);
+      const ww = Number(w ?? 0);
+      const ff = Number(f ?? Math.max(0, Number(total ?? 0) - rr - ww));
+      return `<span style="opacity:.8">(${rr}/${ww}/${ff})</span>`;
+    };
+
+    const routeRowsHtml = routeHealth.length
+      ? routeHealth.map((r) => `
+          <tr>
+            <th scope="row" class="mono">${C.escapeHtml(r.route_code || String(r.route_id))}</th>
+            <td class="mono">${r.active_vehicles ?? 0}</td>
+            <td class="mono">${fmtTriplet(r.newest_device_age_sec)}</td>
+            <td class="mono">${fmtTriplet(r.newest_crawl_age_sec)}</td>
+            <td class="mono">${fmtTriplet(r.window_3m_span_sec)} ${fmtMaturity(r.ready_3m, r.warmup_3m, r.fallback_3m, r.active_vehicles)}</td>
+            <td class="mono">${fmtTriplet(r.window_5m_span_sec)} ${fmtMaturity(r.ready_5m, r.warmup_5m, r.fallback_5m, r.active_vehicles)}</td>
+            <td class="mono">${r.timbus_queries_cycle ?? 0}/${r.timbus_recovered_cycle ?? 0} <span style="opacity:.7">(Σ ${r.timbus_queries_total ?? 0}/${r.timbus_recovered_total ?? 0})</span></td>
+          </tr>
+        `).join('')
+      : '<tr><td colspan="7" class="empty-cell">Chưa có dữ liệu chu kỳ Speed Layer (đợi chu kỳ quét đầu tiên hoặc bật Speed Worker).</td></tr>';
+
     systemGrid.innerHTML = `
       <div class="sys-card">
-        <h3>Dịch vụ Serving</h3>
+        <h3>Dịch vụ Serving &amp; Tập dữ liệu</h3>
         <div class="kv-grid">
-          <span class="kv-k">Trạng thái</span><span class="kv-v">${C.escapeHtml(h.status || 'unknown')}</span>
+          <span class="kv-k">Trạng thái</span><span class="kv-v">${C.escapeHtml(h.status || 'unknown')} · ${(srv.baseline_routes || []).length} tuyến</span>
           <span class="kv-k">Release</span><span class="kv-v" title="${C.escapeHtml(relId)}">${C.escapeHtml(releaseLabel)}</span>
-          <span class="kv-k">Model khả dụng</span><span class="kv-v">${h.model_available ? 'TRUE' : 'FALSE'}</span>
-          <span class="kv-k">Model / Parity</span><span class="kv-v">${C.escapeHtml(h.model_status || '--')} / ${C.escapeHtml(h.baseline_parity || '--')}</span>
-          <span class="kv-k">Schema / Best iter</span><span class="kv-v">${C.escapeHtml(model.schema || '--')} (${model.best_iteration ?? '--'})</span>
-          <span class="kv-k">Baseline routes</span><span class="kv-v">${(srv.baseline_routes || []).length}</span>
-          <span class="kv-k">Fit end date</span><span class="kv-v">${C.escapeHtml(h.batch_fit_end_date || '--')}</span>
-          <span class="kv-k">Trace / Raw Capture</span><span class="kv-v">${h.capture?.backend_trace ? 'ON' : 'OFF'} / ${h.capture?.upstream_raw ? 'ON' : 'OFF'}</span>
+          <span class="kv-k">Tập Fit (Baseline)</span><span class="kv-v">${C.escapeHtml(fmtSpan(ds.fit_start, ds.fit_end || h.batch_fit_end_date))}</span>
+          <span class="kv-k">Tập Train</span><span class="kv-v">${C.escapeHtml(fmtSpan(ds.train_start, ds.train_end))}${C.escapeHtml(fmtCount(rowsSplit.train))}</span>
+          <span class="kv-k">Tập Valid</span><span class="kv-v">${C.escapeHtml(fmtSpan(ds.validation_start, ds.validation_end))}${C.escapeHtml(fmtCount(rowsSplit.validation))}</span>
+          <span class="kv-k">Tập Test</span><span class="kv-v">${C.escapeHtml(fmtSpan(ds.test_start, ds.test_end))}${C.escapeHtml(fmtCount(rowsSplit.test))}</span>
+          <span class="kv-k">Đánh giá Test (ML / Base)</span><span class="kv-v">${C.escapeHtml(testMetricText)}</span>
+        </div>
+      </div>
+      <div class="sys-card">
+        <h3>Speed Layer Poller</h3>
+        <div class="kv-grid">
+          <span class="kv-k">Trạng thái / Chế độ</span><span class="kv-v">${C.escapeHtml(pol.status || 'unknown')} (${C.escapeHtml(pol.mode || '--')})</span>
+          <span class="kv-k">Chu kỳ / Thời lượng</span><span class="kv-v">#${pol.cycle_count ?? 0} · ${pol.last_cycle_duration_sec !== null && pol.last_cycle_duration_sec !== undefined ? `${pol.last_cycle_duration_sec}s` : '--'} (age ${pol.last_cycle_age_sec !== null && pol.last_cycle_age_sec !== undefined ? `${pol.last_cycle_age_sec}s` : '--'})</span>
+          <span class="kv-k">BusMap OK / Err</span><span class="kv-v">${pCounts.busmap_ok ?? 0} / ${pCounts.busmap_error ?? 0}</span>
+          <span class="kv-k">TimBus trám (Query / Rec)</span><span class="kv-v">${pCounts.timbus_queries ?? 0} / ${pCounts.recovered_live ?? 0}</span>
+          <span class="kv-k">Gap / Parked / Err</span><span class="kv-v">${pCounts.on_corridor_gap ?? 0} / ${pCounts.parked_skip ?? 0} / ${pCounts.upstream_error ?? 0}</span>
+          <span class="kv-k">Circuit Breaker</span><span class="kv-v">${C.escapeHtml(pol.circuit_state || '--')}${pol.circuit_remaining_sec ? ` (${pol.circuit_remaining_sec}s)` : ''}</span>
+          <span class="kv-k">TomTom Incidents</span><span class="kv-v">${pInc.error ? `ERR` : `${pInc.count ?? 0} (${pInc.fetched_at ? String(pInc.fetched_at).substring(11, 19) : '--'})`}</span>
+        </div>
+      </div>
+      <div class="sys-card sys-card-full">
+        <h3>Sức khỏe truy vấn theo tuyến (Speed Layer)</h3>
+        <div class="sys-sub">Các cột tuổi bản ghi &amp; độ chín vận tốc theo định dạng <code>min / avg / max</code> (giây). Trong ngoặc ở cột 3p (≥150s) / 5p (≥270s) là <code>chín / đang ấm / fallback</code>.</div>
+        <div tabindex="0" role="region" aria-label="Bảng sức khỏe truy vấn theo tuyến" class="table-wrapper" style="max-height:260px">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Tuyến</th>
+                <th scope="col">Xe</th>
+                <th scope="col">Tuổi thiết bị (min/avg/max)</th>
+                <th scope="col">Tuổi crawl (min/avg/max)</th>
+                <th scope="col">Độ chín 3p (min/avg/max)</th>
+                <th scope="col">Độ chín 5p (min/avg/max)</th>
+                <th scope="col">TimBus trám (vòng / tổng)</th>
+              </tr>
+            </thead>
+            <tbody>${routeRowsHtml}</tbody>
+          </table>
         </div>
       </div>`;
   }

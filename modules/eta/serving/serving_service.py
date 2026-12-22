@@ -913,16 +913,28 @@ class BusMapServingService:
                 bm_speed_kmh=bm_spd,
                 route_base_spd=route_base_spd,
             )
+            w3, w5, st3, st5 = self._causal.vehicle_speed_windows(route_id, dir_int, p_norm)
             stabilized.append(
                 v.model_copy(
                     update={
                         "speed_kmh": smooth_spd,
                         "raw_speed_kmh": round(raw_spd, 1),
                         "speed_window_sec": win_sec,
+                        "speed_3m_window_sec": w3,
+                        "speed_5m_window_sec": w5,
+                        "speed_3m_fallback": (st3 == "fallback"),
+                        "speed_5m_fallback": (st5 == "fallback"),
+                        "speed_3m_status": st3,
+                        "speed_5m_status": st5,
                     }
                 )
             )
         return stabilized
+
+    def get_speed_route_health(self, now_epoch: Optional[float] = None) -> Dict[int, Dict[str, Any]]:
+        """Thống kê độ tươi & độ chín cửa sổ 3p/5p theo tuyến từ CausalFeatures."""
+        ts = time.time() if now_epoch is None else float(now_epoch)
+        return self._causal.route_query_health_snapshot(ts, route_code_fn=self._da.get_route_code)
 
     # -------------------------------------------------------------------- ETA
     def get_station_eta(
@@ -1061,6 +1073,7 @@ class BusMapServingService:
             plate_key = TimBusClient.normalize_plate(v.plate) or f"id:{v.id}"
             with self._get_causal_lock(route_id):
                 causal_res = self._causal.features(route_id, dir_int, plate_key, target_st.station_order, now_epoch)
+                w3, w5, st3, st5 = self._causal.vehicle_speed_windows(route_id, dir_int, plate_key)
             features = causal_res[0] if causal_res is not None else None
             if not self._runtime.available:
                 ml_p50, fb_reason = None, "model_unavailable"
@@ -1085,15 +1098,26 @@ class BusMapServingService:
                 ml_p50=ml_p50,
                 prediction_source=prediction_source,
                 station_orders=station_orders,
-            ).model_copy(update={"fallback_reason": fb_reason})
-            candidates.append((v, bus_state, features, prediction_source, fb_reason, dto))
+            ).model_copy(
+                update={
+                    "fallback_reason": fb_reason,
+                    "speed_3m_window_sec": w3,
+                    "speed_5m_window_sec": w5,
+                    "speed_3m_fallback": (st3 == "fallback"),
+                    "speed_5m_fallback": (st5 == "fallback"),
+                    "speed_3m_status": st3,
+                    "speed_5m_status": st5,
+                }
+            )
+            candidates.append((v, bus_state, features, prediction_source, fb_reason, dto, (w3, w5, st3, st5)))
             speeds.append(v.speed_kmh)
 
         overrides = compute_proximity_capped_etas(
             [(item[5].distance_to_station_m, item[5].eta_seconds) for item in candidates]
         )
         approaching: List[ApproachingBusDTO] = []
-        for (v, bus_state, features, prediction_source, fb_reason, dto), capped_p50 in zip(candidates, overrides):
+        for (v, bus_state, features, prediction_source, fb_reason, dto, win_info), capped_p50 in zip(candidates, overrides):
+            w3, w5, st3, st5 = win_info
             if capped_p50 is not None:
                 dto = compute_station_eta(
                     bus_state=bus_state,
@@ -1108,7 +1132,17 @@ class BusMapServingService:
                     ml_p50=capped_p50,
                     prediction_source=prediction_source,
                     station_orders=station_orders,
-                ).model_copy(update={"fallback_reason": fb_reason})
+                ).model_copy(
+                    update={
+                        "fallback_reason": fb_reason,
+                        "speed_3m_window_sec": w3,
+                        "speed_5m_window_sec": w5,
+                        "speed_3m_fallback": (st3 == "fallback"),
+                        "speed_5m_fallback": (st5 == "fallback"),
+                        "speed_3m_status": st3,
+                        "speed_5m_status": st5,
+                    }
+                )
             dto = dto.model_copy(
                 update={
                     "telemetry_source": v.telemetry_source,
@@ -1631,6 +1665,7 @@ class BusMapServingService:
                 self._tb_last_valid.pop(k, None)
                 removed += 1
         removed += self._speed_tracker.sweep_stale(now_epoch, max_idle_sec=max_idle_sec)
+        removed += self._causal.sweep_stale(now_epoch, max_idle_sec=max_idle_sec)
         return removed
 
     def _is_route_eta_feasible(self, route_id: int, route_code: str) -> bool:

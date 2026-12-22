@@ -488,6 +488,12 @@ class SpeedViewStore:
             if last_ep is not None
             else None
         )
+        if last_ep is not None and isinstance(snap.get("route_health"), list):
+            delta_sec = max(0.0, float(now_epoch) - float(last_ep))
+            if delta_sec > 0.0:
+                from modules.eta.serving.speed_poller import shift_route_health_ages
+
+                snap["route_health"] = shift_route_health_ages(snap["route_health"], delta_sec)
         if snap["operating_hours"] and hb_age > float(stale_after_sec):
             snap["status"] = "stale"
         return snap

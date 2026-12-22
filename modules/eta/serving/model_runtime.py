@@ -65,6 +65,7 @@ class ModelRuntime:
             manifest_routes: Tuple[str, ...] = ()
             baseline_build_id: Optional[str] = None
             baseline_fit_end_date: Optional[str] = None
+            dataset_summary: Optional[Dict[str, Any]] = None
             if os.path.exists(manifest_path):
                 meta = _json.loads(open(manifest_path, "r", encoding="utf-8").read())
                 prov = meta.get("provenance") or {}
@@ -82,6 +83,34 @@ class ModelRuntime:
                 raw_fit = prov.get("baseline_fit_end_date")
                 baseline_build_id = str(raw_bid).strip() if isinstance(raw_bid, str) and raw_bid.strip() else None
                 baseline_fit_end_date = str(raw_fit).strip() if isinstance(raw_fit, str) and raw_fit.strip() else None
+                eval_doc = meta.get("evaluation") if isinstance(meta.get("evaluation"), dict) else {}
+                overall = eval_doc.get("overall") if isinstance(eval_doc.get("overall"), dict) else {}
+                base_ev = overall.get("baseline") if isinstance(overall.get("baseline"), dict) else {}
+                mod_ev = overall.get("model") if isinstance(overall.get("model"), dict) else {}
+                base_mae = base_ev.get("mae")
+                mod_mae = mod_ev.get("mae")
+                gain_pct = (
+                    round((float(base_mae) - float(mod_mae)) / float(base_mae) * 100.0, 1)
+                    if isinstance(base_mae, (int, float)) and isinstance(mod_mae, (int, float)) and base_mae > 0
+                    else None
+                )
+                dataset_summary = {
+                    "fit_start": prov.get("silver_start"),
+                    "fit_end": prov.get("fit_end_date") or baseline_fit_end_date,
+                    "train_start": prov.get("from_day"),
+                    "train_end": prov.get("train_end"),
+                    "validation_start": prov.get("validation_start"),
+                    "validation_end": prov.get("validation_end"),
+                    "test_start": prov.get("test_start"),
+                    "test_end": prov.get("to_day"),
+                    "rows_by_split": eval_doc.get("rows_by_split") if isinstance(eval_doc.get("rows_by_split"), dict) else None,
+                    "test_metrics": {
+                        "baseline_mae": round(float(base_mae), 1) if isinstance(base_mae, (int, float)) else None,
+                        "model_mae": round(float(mod_mae), 1) if isinstance(mod_mae, (int, float)) else None,
+                        "model_p90_ae": round(float(mod_ev["p90_ae"]), 1) if isinstance(mod_ev.get("p90_ae"), (int, float)) else None,
+                        "gain_pct": gain_pct,
+                    } if (base_mae is not None or mod_mae is not None) else None,
+                }
 
             def _sha256(path: str) -> str:
                 with open(path, "rb") as stream:
@@ -103,6 +132,7 @@ class ModelRuntime:
                 "features": list(residual.features),
                 "baseline_build_id": baseline_build_id,
                 "baseline_fit_end_date": baseline_fit_end_date,
+                "dataset": dataset_summary,
             }
             logger.info(
                 "Đã nạp causal-eta.v1 (%d feature, best_iteration=%s, %d tuyến)",

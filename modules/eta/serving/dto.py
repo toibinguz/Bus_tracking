@@ -45,6 +45,24 @@ class BusVehicleDTO(BaseModel):
     speed_window_sec: Optional[float] = Field(
         default=None, description="Độ dài cửa sổ delta_t (giây) dùng ước lượng vận tốc vĩ mô"
     )
+    speed_3m_window_sec: Optional[float] = Field(
+        default=None, description="Khoảng thời gian tới bản ghi xa nhất trong cửa sổ 3 phút (giây)"
+    )
+    speed_5m_window_sec: Optional[float] = Field(
+        default=None, description="Khoảng thời gian tới bản ghi xa nhất trong cửa sổ 5 phút (giây)"
+    )
+    speed_3m_fallback: bool = Field(
+        default=True, description="True nếu vận tốc cửa sổ 3 phút bị fallback (None)"
+    )
+    speed_5m_fallback: bool = Field(
+        default=True, description="True nếu vận tốc cửa sổ 5 phút bị fallback (None)"
+    )
+    speed_3m_status: Literal["ready", "warmup", "fallback"] = Field(
+        default="fallback", description="Trạng thái độ chín 3p: ready (>=150s), warmup (<150s), fallback (None)"
+    )
+    speed_5m_status: Literal["ready", "warmup", "fallback"] = Field(
+        default="fallback", description="Trạng thái độ chín 5p: ready (>=270s), warmup (<270s), fallback (None)"
+    )
 
 
 class RouteItemDTO(BaseModel):
@@ -188,6 +206,24 @@ class ApproachingBusDTO(BaseModel):
     )
     speed_window_sec: Optional[float] = Field(
         default=None, description="Cửa sổ delta_t (giây) ước lượng vận tốc vĩ mô"
+    )
+    speed_3m_window_sec: Optional[float] = Field(
+        default=None, description="Khoảng thời gian tới bản ghi xa nhất trong cửa sổ 3 phút (giây)"
+    )
+    speed_5m_window_sec: Optional[float] = Field(
+        default=None, description="Khoảng thời gian tới bản ghi xa nhất trong cửa sổ 5 phút (giây)"
+    )
+    speed_3m_fallback: bool = Field(
+        default=True, description="True nếu vận tốc cửa sổ 3 phút bị fallback (None)"
+    )
+    speed_5m_fallback: bool = Field(
+        default=True, description="True nếu vận tốc cửa sổ 5 phút bị fallback (None)"
+    )
+    speed_3m_status: Literal["ready", "warmup", "fallback"] = Field(
+        default="fallback", description="Trạng thái độ chín 3p: ready (>=150s), warmup (<150s), fallback (None)"
+    )
+    speed_5m_status: Literal["ready", "warmup", "fallback"] = Field(
+        default="fallback", description="Trạng thái độ chín 5p: ready (>=270s), warmup (<270s), fallback (None)"
     )
 
 

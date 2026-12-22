@@ -415,6 +415,7 @@ html, body {
 }
 
 .chip.ok { background: var(--ok-soft); color: var(--ok); }
+.chip.warmup { background: rgba(56, 189, 248, 0.16); color: var(--accent); }
 .chip.warn { background: var(--warn-soft); color: var(--warn); }
 .chip.danger { background: var(--danger-soft); color: var(--danger); }
 
@@ -508,6 +509,16 @@ tbody tr.is-leading td:first-child {
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   padding: 12px 14px;
+}
+
+.sys-card-full {
+  grid-column: 1 / -1;
+}
+
+.sys-sub {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  margin: -4px 0 8px;
 }
 
 .sys-card h3 {

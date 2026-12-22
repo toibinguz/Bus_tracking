@@ -65,6 +65,13 @@ def run_worker(
     route_count = len(service.get_poller_route_ids())
     if resolved_view_db is not None:
         print(f"[SpeedWorker] View DB: {resolved_view_db} | routes={route_count}", flush=True)
+        hyd = poller.hydrate_from_store(lookback_sec=600.0)
+        if hyd["batches"] > 0:
+            print(
+                f"[SpeedWorker] Hydrated {hyd['batches']} batches "
+                f"({hyd['vehicles']} active vehicles / {hyd['routes']} routes, last 10m) from speed_view.db",
+                flush=True,
+            )
     else:
         print(
             f"[SpeedWorker] Backend={resolve_speed_view_backend()} "

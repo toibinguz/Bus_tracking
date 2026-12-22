@@ -17,6 +17,7 @@ import logging
 import os
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from uuid import uuid4
 
@@ -74,6 +75,26 @@ def is_operating_hours(epoch: Optional[float] = None) -> bool:
     return start_m <= hhmm < end_m
 
 
+def shift_route_health_ages(route_health: List[Dict[str, Any]], delta_sec: float) -> List[Dict[str, Any]]:
+    """Tịnh tiến tuổi thiết bị & tuổi crawl trong route_health theo thời gian trôi kể từ cuối chu kỳ."""
+    d = max(0.0, float(delta_sec))
+    if d <= 0.0 or not route_health:
+        return list(route_health)
+    shifted: List[Dict[str, Any]] = []
+    for item in route_health:
+        row = dict(item)
+        for field in ("newest_device_age_sec", "newest_crawl_age_sec"):
+            stat = row.get(field)
+            if isinstance(stat, dict):
+                row[field] = {
+                    "min": round(float(stat["min"]) + d, 1),
+                    "avg": round(float(stat["avg"]) + d, 1),
+                    "max": round(float(stat["max"]) + d, 1),
+                }
+        shifted.append(row)
+    return shifted
+
+
 class SpeedLayerPoller:
     """Background runner cho Speed Layer (45s BusMap route-query + 2-worker TimBus gap-filler)."""
 
@@ -129,6 +150,7 @@ class SpeedLayerPoller:
         self._counts = {
             "busmap_ok": 0,
             "busmap_error": 0,
+            "timbus_queries": 0,
             "recovered_live": 0,
             "parked_skip": 0,
             "on_corridor_gap": 0,
@@ -136,10 +158,122 @@ class SpeedLayerPoller:
             "persist_error": 0,
         }
         self._gap_routes: Dict[int, int] = {}
+        self._route_timbus_total: Dict[int, Dict[str, int]] = {}
+        self._route_health: List[Dict[str, Any]] = []
         self._last_incident_sync_epoch: float = 0.0
         self._incident_fetched_at: Optional[str] = None
         self._incident_count: int = 0
         self._incident_error: Optional[str] = None
+
+    def hydrate_from_store(self, lookback_sec: float = 600.0) -> Dict[str, int]:
+        """Nạp lại (hydrate) 10 phút speed_batches gần nhất từ SQLite speed_view.db khi Worker khởi động lại.
+
+        Giúp tránh reset cửa sổ vận tốc 3p/5p, giữ đồng bộ HMM/CausalFeatures với Serving và giữ nguyên
+        _prev_active + bộ đếm TimBus khi tắt/bật lại Speed Layer nhanh (chỉ áp dụng cho SQLite standalone).
+        """
+        if self._view_store is None or self._membership is not None:
+            return {"batches": 0, "routes": 0, "vehicles": 0}
+        fetch_fn = getattr(self._view_store, "fetch_batches_since", None)
+        if not callable(fetch_fn):
+            return {"batches": 0, "routes": 0, "vehicles": 0}
+
+        now_ts = self._now_fn()
+        min_ep = now_ts - max(60.0, float(lookback_sec))
+        replayed = 0
+        try:
+            batches, _, _, _, _ = fetch_fn(0, None, min_epoch=min_ep)
+        except Exception as exc:
+            logger.warning("Không thể hydrate speed_batches từ speed_view: %s", exc)
+            return {"batches": 0, "routes": 0, "vehicles": 0}
+
+        latest_active: Dict[Tuple[int, int], Dict[str, BusVehicleDTO]] = {}
+        for batch in batches:
+            if batch.get("decode_error") is not None:
+                continue
+            kind = batch.get("kind")
+            route_id = int(batch["route_id"])
+            dir_int = int(batch["dir_int"])
+            obs_epoch = float(batch["observed_epoch"])
+            payload = batch.get("payload")
+            try:
+                if kind == "busmap_route" and isinstance(payload, list):
+                    vehicles = [BusVehicleDTO.model_validate(item) for item in payload]
+                    prepared = self._service.ingest_speed_layer_vehicles(
+                        route_id, dir_int, vehicles, obs_epoch, update_live_cache=False
+                    )
+                    by_plate: Dict[str, BusVehicleDTO] = {}
+                    for v in prepared:
+                        p_norm = TimBusClient.normalize_plate(v.plate)
+                        if p_norm:
+                            by_plate[p_norm] = v
+                    latest_active[(route_id, dir_int)] = by_plate
+                    replayed += 1
+                elif kind == "timbus_hit" and isinstance(payload, dict) and "bm_v" in payload and "tb_rec" in payload:
+                    bm_v = BusVehicleDTO.model_validate(payload["bm_v"])
+                    tb_rec = SimpleNamespace(**payload["tb_rec"])
+                    self._service.ingest_speed_layer_timbus_hit(
+                        route_id, dir_int, bm_v, tb_rec, obs_epoch, update_live_cache=False
+                    )
+                    replayed += 1
+            except Exception as exc:
+                logger.debug("Bỏ qua batch lỗi khi hydrate SpeedWorker (seq=%s): %s", batch.get("seq"), exc)
+
+        # Khôi phục bộ đếm lũy kế & incidents từ poller_health gần nhất nếu còn tươi trong lookback_sec
+        prev_health = None
+        load_health_fn = getattr(self._view_store, "load_health", None)
+        if callable(load_health_fn):
+            try:
+                cand = load_health_fn(now_ts)
+                hb_age = cand.get("heartbeat_age_sec") if isinstance(cand, dict) else None
+                if isinstance(cand, dict) and hb_age is not None and float(hb_age) <= float(lookback_sec):
+                    prev_health = cand
+            except Exception:
+                prev_health = None
+
+        health_getter = getattr(self._service, "get_speed_route_health", None)
+        route_health_map = health_getter(now_ts) if callable(health_getter) else {}
+
+        with self._state_lock:
+            self._prev_active.update(latest_active)
+            if prev_health is not None:
+                prev_counts = prev_health.get("counts") or {}
+                for k in self._counts:
+                    if isinstance(prev_counts.get(k), (int, float)):
+                        self._counts[k] = int(prev_counts[k])
+                if isinstance(prev_health.get("cycle_count"), int):
+                    self._cycle_count = int(prev_health["cycle_count"])
+                if prev_health.get("last_cycle_epoch") is not None:
+                    self._last_cycle_epoch = float(prev_health["last_cycle_epoch"])
+                if prev_health.get("last_cycle_duration_sec") is not None:
+                    self._last_cycle_duration_sec = float(prev_health["last_cycle_duration_sec"])
+                for r in prev_health.get("route_health") or ():
+                    if not isinstance(r, dict) or "route_id" not in r:
+                        continue
+                    rid = int(r["route_id"])
+                    tq = int(r.get("timbus_queries_total", 0))
+                    tr = int(r.get("timbus_recovered_total", 0))
+                    if tq > 0 or tr > 0:
+                        self._route_timbus_total[rid] = {"queries": tq, "recovered": tr, "gap": 0, "error": 0}
+                prev_inc = prev_health.get("incidents") or {}
+                if isinstance(prev_inc, dict) and prev_inc.get("count"):
+                    self._incident_count = int(prev_inc["count"])
+                    self._incident_fetched_at = prev_inc.get("fetched_at")
+
+            merged_health: List[Dict[str, Any]] = []
+            for rid, base in route_health_map.items():
+                tb_tot = self._route_timbus_total.get(rid, {"queries": 0, "recovered": 0, "gap": 0, "error": 0})
+                entry = dict(base)
+                entry["timbus_queries_cycle"] = 0
+                entry["timbus_recovered_cycle"] = 0
+                entry["timbus_queries_total"] = int(tb_tot.get("queries", 0))
+                entry["timbus_recovered_total"] = int(tb_tot.get("recovered", 0))
+                merged_health.append(entry)
+            merged_health.sort(key=lambda r: str(r.get("route_code", "")))
+            if merged_health:
+                self._route_health = merged_health
+
+        total_veh = sum(int(r.get("active_vehicles", 0)) for r in route_health_map.values())
+        return {"batches": replayed, "routes": len(route_health_map), "vehicles": total_veh}
 
     def start(self) -> None:
         """Khởi động thread nền Speed Layer (an toàn khi gọi nhiều lần)."""
@@ -197,13 +331,18 @@ class SpeedLayerPoller:
         now_epoch = self._now_fn()
         with self._state_lock:
             circuit_open = self._circuit_open_until > now_epoch
+            delta_sec = (
+                max(0.0, now_epoch - self._last_cycle_epoch)
+                if self._last_cycle_epoch is not None
+                else 0.0
+            )
             return {
                 "status": self._status,
                 "operating_hours": is_operating_hours(now_epoch),
                 "cycle_count": self._cycle_count,
                 "last_cycle_epoch": self._last_cycle_epoch,
                 "last_cycle_age_sec": (
-                    round(max(0.0, now_epoch - self._last_cycle_epoch), 1)
+                    round(delta_sec, 1)
                     if self._last_cycle_epoch is not None
                     else None
                 ),
@@ -214,6 +353,7 @@ class SpeedLayerPoller:
                 "last_error": self._last_error,
                 "counts": dict(self._counts),
                 "gap_routes_top": dict(sorted(self._gap_routes.items(), key=lambda kv: -kv[1])[:5]),
+                "route_health": shift_route_health_ages(self._route_health, delta_sec),
                 "incidents": {
                     "fetched_at": self._incident_fetched_at,
                     "count": self._incident_count,
@@ -359,12 +499,14 @@ class SpeedLayerPoller:
                         self._last_error = getattr(resp, "upstream_error", None) or "busmap_upstream_error"
                     continue
                 busmap_ok += 1
+                # Đóng dấu thời điểm crawl thực tế ngay khi tuyến/chiều vừa nhận response (tránh cộng oan độ dài cả vòng)
+                route_now_ts = self._now_fn() if now_epoch is None else float(now_epoch)
                 prepared = self._service.ingest_speed_layer_vehicles(
-                    route_id, dir_int, list(getattr(resp, "vehicles", []) or []), now_ts
+                    route_id, dir_int, list(getattr(resp, "vehicles", []) or []), route_now_ts
                 )
                 if prepared and self._view_store is not None and not self._stop_event.is_set():
                     self._view_store.append_busmap_batch(
-                        self._writer_session_id, route_id, dir_int, now_ts, prepared
+                        self._writer_session_id, route_id, dir_int, route_now_ts, prepared
                     )
                 curr_by_plate: Dict[str, BusVehicleDTO] = {}
                 for v in prepared:
@@ -376,23 +518,23 @@ class SpeedLayerPoller:
                 if timbus_ok and anchors:
                     primary_anchor = anchors[0]
                     recent_tb: Set[str] = self._service.get_recent_timbus_plates(
-                        route_id, dir_int, now_ts, max_age_sec=self.poll_interval_sec
+                        route_id, dir_int, route_now_ts, max_age_sec=self.poll_interval_sec
                     )
                     prev_by_plate = self._prev_active.get((route_id, dir_int), {})
                     for p_norm, v in curr_by_plate.items():
                         if p_norm in recent_tb:
                             continue
-                        if self._is_in_cooldown(route_id, dir_int, p_norm, now_ts):
+                        if self._is_in_cooldown(route_id, dir_int, p_norm, route_now_ts):
                             continue
-                        ping_ts, _ = parse_ping_epoch(v.updated_at, now_ts)
-                        age = max(0.0, now_ts - ping_ts)
+                        ping_ts, _ = parse_ping_epoch(v.updated_at, route_now_ts)
+                        age = max(0.0, route_now_ts - ping_ts)
                         if age >= self.stale_trigger_sec:
                             candidates.append((route_id, dir_int, primary_anchor, v, age, v.matched_projection[1] if v.matched_projection else 999.0))
                     # Xe biến mất giữa tuyến từ vòng trước
                     for p_norm, prev_v in prev_by_plate.items():
                         if p_norm in curr_by_plate or p_norm in recent_tb:
                             continue
-                        if self._is_in_cooldown(route_id, dir_int, p_norm, now_ts):
+                        if self._is_in_cooldown(route_id, dir_int, p_norm, route_now_ts):
                             continue
                         if self._is_near_terminal(route_id, dir_int, prev_v):
                             continue
@@ -402,13 +544,21 @@ class SpeedLayerPoller:
 
         # Sắp xếp xe trễ lâu nhất trước và trám TimBus dàn trải
         candidates.sort(key=lambda item: -item[4])
-        tb_stats = self._run_timbus_gap_fill(candidates, now_ts)
+        route_tb_cycle: Dict[int, Dict[str, int]] = {}
+        tb_stats = self._run_timbus_gap_fill(
+            candidates,
+            now_ts,
+            route_tb_cycle=route_tb_cycle,
+            fixed_now_epoch=(float(now_epoch) if now_epoch is not None else None),
+        )
 
         duration = round(time.monotonic() - t_start, 2)
         end_ts = self._now_fn() if now_epoch is None else float(now_epoch)
         sweeper = getattr(self._service, "sweep_stale_state", None)
         if callable(sweeper):
             sweeper(end_ts)
+        health_getter = getattr(self._service, "get_speed_route_health", None)
+        route_health_map = health_getter(end_ts) if callable(health_getter) else {}
         with self._state_lock:
             expired = [k for k, exp in self._cooldowns.items() if exp <= end_ts]
             for k in expired:
@@ -418,6 +568,46 @@ class SpeedLayerPoller:
             self._last_cycle_duration_sec = duration
             self._counts["busmap_ok"] += busmap_ok
             self._counts["busmap_error"] += busmap_err
+            self._counts["timbus_queries"] += int(tb_stats.get("timbus_queries", 0))
+            for rid, r_tb in route_tb_cycle.items():
+                tot = self._route_timbus_total.setdefault(
+                    rid, {"queries": 0, "recovered": 0, "gap": 0, "error": 0}
+                )
+                for k in ("queries", "recovered", "gap", "error"):
+                    tot[k] += int(r_tb.get(k, 0))
+            all_rids = set(route_health_map.keys()) | set(self._route_timbus_total.keys())
+            merged_health: List[Dict[str, Any]] = []
+            for rid in all_rids:
+                base = route_health_map.get(rid)
+                tb_tot = self._route_timbus_total.get(rid, {"queries": 0, "recovered": 0, "gap": 0, "error": 0})
+                tb_cyc = route_tb_cycle.get(rid, {"queries": 0, "recovered": 0, "gap": 0, "error": 0})
+                if base is None:
+                    code_fn = getattr(getattr(self._service, "_da", None), "get_route_code", None)
+                    code = str(code_fn(rid)) if callable(code_fn) else str(rid)
+                    entry = {
+                        "route_id": rid,
+                        "route_code": code,
+                        "active_vehicles": 0,
+                        "newest_device_age_sec": None,
+                        "newest_crawl_age_sec": None,
+                        "window_3m_span_sec": None,
+                        "window_5m_span_sec": None,
+                        "ready_3m": 0,
+                        "warmup_3m": 0,
+                        "fallback_3m": 0,
+                        "ready_5m": 0,
+                        "warmup_5m": 0,
+                        "fallback_5m": 0,
+                    }
+                else:
+                    entry = dict(base)
+                entry["timbus_queries_cycle"] = int(tb_cyc.get("queries", 0))
+                entry["timbus_recovered_cycle"] = int(tb_cyc.get("recovered", 0))
+                entry["timbus_queries_total"] = int(tb_tot.get("queries", 0))
+                entry["timbus_recovered_total"] = int(tb_tot.get("recovered", 0))
+                merged_health.append(entry)
+            merged_health.sort(key=lambda r: str(r.get("route_code", "")))
+            self._route_health = merged_health
             circuit_open = self._circuit_open_until > now_ts
             persist_err = int(tb_stats.get("PERSIST_ERROR", 0))
             if not self._stop_event.is_set():
@@ -429,6 +619,9 @@ class SpeedLayerPoller:
             cycle_num = self._cycle_count
             status_val = self._status
             inc_display = "ERR" if self._incident_error else str(self._incident_count)
+            total_tb_queries = int(self._counts.get("timbus_queries", 0))
+            total_tb_recovered = int(self._counts.get("recovered_live", 0))
+            report_routes = list(merged_health)
 
         if self._view_store is not None and not self._stop_event.is_set():
             self._view_store.save_health(
@@ -440,13 +633,18 @@ class SpeedLayerPoller:
             self._view_store.prune_expired(end_ts, ttl_sec=3600.0)
 
         now_str = datetime.fromtimestamp(end_ts, tz=TZ_HANOI).strftime("%H:%M:%S")
-        print(
-            f"[SpeedLayer {now_str}] Cycle #{cycle_num} | status={status_val} | "
-            f"busmap={busmap_ok}/{busmap_ok + busmap_err} | "
-            f"timbus_rec={tb_stats.get('recovered_live', 0)} parked={tb_stats.get('parked_skip', 0)} "
-            f"gap={tb_stats.get('on_corridor_gap', 0)} err={tb_stats.get('upstream_error', 0)} | "
-            f"incidents={inc_display} | {duration:.2f}s",
-            flush=True,
+        self._print_cycle_report(
+            now_str=now_str,
+            cycle_num=cycle_num,
+            status_val=status_val,
+            duration=duration,
+            inc_display=inc_display,
+            busmap_ok=busmap_ok,
+            busmap_err=busmap_err,
+            tb_stats=tb_stats,
+            total_tb_queries=total_tb_queries,
+            total_tb_recovered=total_tb_recovered,
+            route_health=report_routes,
         )
 
         return {
@@ -456,6 +654,95 @@ class SpeedLayerPoller:
             **tb_stats,
             "duration_sec": duration,
         }
+
+    @staticmethod
+    def _print_cycle_report(
+        *,
+        now_str: str,
+        cycle_num: int,
+        status_val: str,
+        duration: float,
+        inc_display: str,
+        busmap_ok: int,
+        busmap_err: int,
+        tb_stats: Dict[str, int],
+        total_tb_queries: int,
+        total_tb_recovered: int,
+        route_health: List[Dict[str, Any]],
+    ) -> None:
+        """In báo cáo sức khỏe đầy đủ, rõ nghĩa cho từng chu kỳ Speed Layer."""
+        active_rt = [r for r in route_health if int(r.get("active_vehicles", 0)) > 0]
+        total_veh = sum(int(r.get("active_vehicles", 0)) for r in active_rt)
+        total_r3 = sum(int(r.get("ready_3m", 0)) for r in active_rt)
+        total_w3 = sum(int(r.get("warmup_3m", 0)) for r in active_rt)
+        total_f3 = sum(int(r.get("fallback_3m", max(0, int(r.get("active_vehicles", 0)) - int(r.get("ready_3m", 0)) - int(r.get("warmup_3m", 0))))) for r in active_rt)
+        total_r5 = sum(int(r.get("ready_5m", 0)) for r in active_rt)
+        total_w5 = sum(int(r.get("warmup_5m", 0)) for r in active_rt)
+        total_f5 = sum(int(r.get("fallback_5m", max(0, int(r.get("active_vehicles", 0)) - int(r.get("ready_5m", 0)) - int(r.get("warmup_5m", 0))))) for r in active_rt)
+
+        def _overall_triplet(field: str) -> str:
+            mins, maxs = [], []
+            w_sum, w_cnt = 0.0, 0
+            for r in active_rt:
+                stat = r.get(field)
+                cnt = int(r.get("active_vehicles", 0))
+                if not isinstance(stat, dict) or cnt <= 0:
+                    continue
+                mins.append(float(stat["min"]))
+                maxs.append(float(stat["max"]))
+                w_sum += float(stat["avg"]) * cnt
+                w_cnt += cnt
+            if w_cnt <= 0:
+                return "min=-- | avg=-- | max=--"
+            return f"min={min(mins):.0f}s | avg={w_sum / w_cnt:.0f}s | max={max(maxs):.0f}s"
+
+        def _fmt_cell(stat: Optional[Dict[str, Any]]) -> str:
+            if not isinstance(stat, dict):
+                return "   -- /   -- /   --"
+            return f"{float(stat['min']):5.0f} /{float(stat['avg']):5.0f} /{float(stat['max']):5.0f}"
+
+        lines = [
+            f"[SpeedLayer {now_str}] Cycle #{cycle_num} | status={status_val} | duration={duration:.2f}s | incidents={inc_display}",
+            f"  BusMap queries          : ok={busmap_ok}/{busmap_ok + busmap_err} (error={busmap_err}) | active_routes={len(active_rt)} | active_vehicles={total_veh}",
+            (
+                f"  TimBus gap-fill queries : cycle_queries={tb_stats.get('timbus_queries', 0)} "
+                f"(recovered={tb_stats.get('RECOVERED_LIVE', 0)}, parked={tb_stats.get('TERMINAL_OR_DEPOT_PARKED', 0)}, "
+                f"on_corridor_gap={tb_stats.get('ON_CORRIDOR_GAP', 0)}, error={tb_stats.get('UPSTREAM_ERROR', 0)}) | "
+                f"total_queries={total_tb_queries} (total_recovered={total_tb_recovered})"
+            ),
+            f"  Newest age (device_time): {_overall_triplet('newest_device_age_sec')}",
+            f"  Newest age (crawl_at)   : {_overall_triplet('newest_crawl_age_sec')}",
+            f"  Velocity window 3-min   : {_overall_triplet('window_3m_span_sec')} | ready(>=150s)={total_r3} warmup={total_w3} fallback={total_f3} / {total_veh}",
+            f"  Velocity window 5-min   : {_overall_triplet('window_5m_span_sec')} | ready(>=270s)={total_r5} warmup={total_w5} fallback={total_f5} / {total_veh}",
+        ]
+        if route_health:
+            lines.append(
+                "  Per-route health (unit: seconds | min/avg/max | R/W/F = ready/warmup/fallback):"
+            )
+            lines.append(
+                "    Route  Veh | DeviceAge(min/avg/max) | CrawlAge(min/avg/max) | Win3m(min/avg/max)   R/W/F  | Win5m(min/avg/max)   R/W/F  | TimBus(cycle / total)"
+            )
+            for r in route_health:
+                veh = int(r.get("active_vehicles", 0))
+                if veh == 0 and int(r.get("timbus_queries_total", 0)) == 0:
+                    continue
+                code = str(r.get("route_code") or r.get("route_id"))
+                r3, w3 = int(r.get("ready_3m", 0)), int(r.get("warmup_3m", 0))
+                f3 = int(r.get("fallback_3m", max(0, veh - r3 - w3)))
+                r5, w5 = int(r.get("ready_5m", 0)), int(r.get("warmup_5m", 0))
+                f5 = int(r.get("fallback_5m", max(0, veh - r5 - w5)))
+                s3_tag = f"{r3}/{w3}/{f3}"
+                s5_tag = f"{r5}/{w5}/{f5}"
+                tb_c = f"{int(r.get('timbus_queries_cycle', 0))}/{int(r.get('timbus_recovered_cycle', 0))}"
+                tb_t = f"{int(r.get('timbus_queries_total', 0))}/{int(r.get('timbus_recovered_total', 0))}"
+                lines.append(
+                    f"    {code:<6s} {veh:3d} | {_fmt_cell(r.get('newest_device_age_sec'))}    | "
+                    f"{_fmt_cell(r.get('newest_crawl_age_sec'))}   | "
+                    f"{_fmt_cell(r.get('window_3m_span_sec'))}  {s3_tag:<7s} | "
+                    f"{_fmt_cell(r.get('window_5m_span_sec'))}  {s5_tag:<7s} | "
+                    f"{tb_c:>5s} / {tb_t}"
+                )
+        print("\n".join(lines), flush=True)
 
     def _maybe_sync_incidents(self, now_ts: float) -> None:
         """Đồng bộ TomTom live incidents từ Hugging Face (0 TomTom API call); retry ở vòng sau nếu lỗi."""
@@ -582,8 +869,11 @@ class SpeedLayerPoller:
         self,
         candidates: List[Tuple[int, int, int, BusVehicleDTO, float, float]],
         now_ts: float,
+        route_tb_cycle: Optional[Dict[int, Dict[str, int]]] = None,
+        fixed_now_epoch: Optional[float] = None,
     ) -> Dict[str, int]:
         stats = {
+            "timbus_queries": 0,
             "RECOVERED_LIVE": 0,
             "TERMINAL_OR_DEPOT_PARKED": 0,
             "ON_CORRIDOR_GAP": 0,
@@ -599,17 +889,18 @@ class SpeedLayerPoller:
                 stats["skipped_circuit"] = len(candidates)
                 return stats
 
-        def _query_one(item: Tuple[int, int, int, BusVehicleDTO, float, float]) -> str:
+        def _query_one(item: Tuple[int, int, int, BusVehicleDTO, float, float]) -> Tuple[int, bool, str]:
             if self._stop_event.is_set():
-                return "STOPPED"
+                return item[0], False, "STOPPED"
             route_id, dir_int, anchor_sid, bm_v, _, ct_m = item
             if self.stagger_delay_sec > 0 and self._stop_event.wait(self.stagger_delay_sec):
-                return "STOPPED"
+                return route_id, False, "STOPPED"
             if self._stop_event.is_set():
-                return "STOPPED"
+                return route_id, False, "STOPPED"
+            check_ts = fixed_now_epoch if fixed_now_epoch is not None else self._now_fn()
             with self._state_lock:
-                if self._circuit_open_until > now_ts:
-                    return "SKIPPED_CIRCUIT"
+                if self._circuit_open_until > check_ts:
+                    return route_id, False, "SKIPPED_CIRCUIT"
             p_norm = TimBusClient.normalize_plate(bm_v.plate)
             tb_map, _, err_cnt, last_err = self._timbus_fetcher(
                 station_ids=[anchor_sid],
@@ -618,9 +909,10 @@ class SpeedLayerPoller:
                 timeout=3,
             )
             if self._stop_event.is_set():
-                return "STOPPED"
+                return route_id, True, "STOPPED"
+            tb_now_ts = fixed_now_epoch if fixed_now_epoch is not None else self._now_fn()
             tb_rec = tb_map.get(p_norm)
-            return self._classify_and_record(route_id, dir_int, bm_v, ct_m, tb_rec, err_cnt, last_err, now_ts)
+            return route_id, True, self._classify_and_record(route_id, dir_int, bm_v, ct_m, tb_rec, err_cnt, last_err, tb_now_ts)
 
         pool = ThreadPoolExecutor(max_workers=self.timbus_workers)
         try:
@@ -630,9 +922,20 @@ class SpeedLayerPoller:
                     for pending in futs:
                         pending.cancel()
                 try:
-                    label = fut.result()
+                    rid, queried, label = fut.result()
                 except CancelledError:
                     continue
+                if queried:
+                    stats["timbus_queries"] += 1
+                    if route_tb_cycle is not None:
+                        rc = route_tb_cycle.setdefault(rid, {"queries": 0, "recovered": 0, "gap": 0, "error": 0})
+                        rc["queries"] += 1
+                        if label == "RECOVERED_LIVE":
+                            rc["recovered"] += 1
+                        elif label == "ON_CORRIDOR_GAP":
+                            rc["gap"] += 1
+                        elif label == "UPSTREAM_ERROR":
+                            rc["error"] += 1
                 if label == "SKIPPED_CIRCUIT":
                     stats["skipped_circuit"] += 1
                 elif label in stats:

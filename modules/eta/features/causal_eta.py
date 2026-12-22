@@ -333,6 +333,135 @@ class CausalFeatures:
             return None
         return Speed(kmh, duration, start.s, end.s, (start_obs.source, end_obs.source))
 
+    @staticmethod
+    def _window_span_sec(state, seconds):
+        """Return span (s) from newest point to farthest point within `seconds` (+tolerance); 0.0 on 1 ping."""
+        points = state.matcher.best_path
+        if len(points) < 2:
+            return 0.0
+        end = points[-1]
+        in_range = [pt for pt in points[:-1] if 0.0 <= (end.epoch - pt.epoch) <= (seconds + WINDOW_TOLERANCE)]
+        if not in_range:
+            return 0.0
+        oldest = min(in_range, key=lambda pt: pt.epoch)
+        return max(0.0, float(end.epoch - oldest.epoch))
+
+    @staticmethod
+    def _window_maturity_status(speed_obj, target_sec):
+        """Classify velocity window into 3 states: 'ready' (>= target - tol), 'warmup' (shortened), 'fallback' (None)."""
+        if speed_obj is None:
+            return "fallback"
+        if float(speed_obj.seconds) >= float(target_sec) - float(WINDOW_TOLERANCE):
+            return "ready"
+        return "warmup"
+
+    def vehicle_speed_windows(self, route_id, direction, vehicle):
+        """Return (win_3m_sec, win_5m_sec, status_3m, status_5m) for one vehicle in CausalFeatures."""
+        with self._lock:
+            state = self._states.get((route_id, vehicle))
+            if state is None or state.last is None or state.last.direction != direction:
+                return None, None, "fallback", "fallback"
+            s3 = self.speed(state, 180)
+            s5 = self.speed(state, 300)
+            w3 = round(float(s3.seconds), 1) if s3 is not None else round(self._window_span_sec(state, 180), 1)
+            w5 = round(float(s5.seconds), 1) if s5 is not None else round(self._window_span_sec(state, 300), 1)
+            st3 = self._window_maturity_status(s3, 180)
+            st5 = self._window_maturity_status(s5, 300)
+            return w3, w5, st3, st5
+
+    def sweep_stale(self, now_epoch, max_idle_sec=3600.0):
+        """Evict idle vehicle states/fingerprints older than max_idle_sec to keep RAM bounded 24/7."""
+        cutoff = float(now_epoch) - float(max_idle_sec)
+        removed = 0
+        with self._lock:
+            stale_ids = [
+                key
+                for key, st in self._states.items()
+                if (st.last is not None and float(st.last.received) < cutoff)
+                or (st.last is None and float(st.last_epoch) < cutoff)
+            ]
+            for key in stale_ids:
+                self._states.pop(key, None)
+                self._directions.pop(key, None)
+                removed += 1
+            stale_fps = [k for k, obs in self._fingerprints.items() if float(obs.received) < cutoff]
+            for k in stale_fps:
+                self._fingerprints.pop(k, None)
+                removed += 1
+        return removed
+
+    def route_query_health_snapshot(self, now_epoch, route_code_fn=None):
+        """Compute per-route active-vehicle freshness & 3-state (ready/warmup/fallback) 3m/5m maturity stats."""
+        def _agg(vals):
+            if not vals:
+                return None
+            return {
+                "min": round(min(vals), 1),
+                "avg": round(sum(vals) / len(vals), 1),
+                "max": round(max(vals), 1),
+            }
+
+        with self._lock:
+            by_route = {}
+            for (route_id, _vehicle), state in self._states.items():
+                last = state.last
+                if last is None:
+                    continue
+                dev_age = max(0.0, float(now_epoch) - float(last.epoch))
+                if dev_age > MAX_POSITION_AGE:
+                    continue
+                crawl_age = max(0.0, float(now_epoch) - float(last.received))
+                s3 = self.speed(state, 180)
+                s5 = self.speed(state, 300)
+                span3 = float(s3.seconds) if s3 is not None else self._window_span_sec(state, 180)
+                span5 = float(s5.seconds) if s5 is not None else self._window_span_sec(state, 300)
+                st3 = self._window_maturity_status(s3, 180)
+                st5 = self._window_maturity_status(s5, 300)
+                rec = by_route.setdefault(
+                    int(route_id),
+                    {
+                        "dev": [], "crawl": [], "w3": [], "w5": [],
+                        "r3": 0, "wm3": 0, "fb3": 0,
+                        "r5": 0, "wm5": 0, "fb5": 0,
+                    },
+                )
+                rec["dev"].append(dev_age)
+                rec["crawl"].append(crawl_age)
+                rec["w3"].append(span3)
+                rec["w5"].append(span5)
+                if st3 == "ready":
+                    rec["r3"] += 1
+                elif st3 == "warmup":
+                    rec["wm3"] += 1
+                else:
+                    rec["fb3"] += 1
+                if st5 == "ready":
+                    rec["r5"] += 1
+                elif st5 == "warmup":
+                    rec["wm5"] += 1
+                else:
+                    rec["fb5"] += 1
+
+        out = {}
+        for rid, rec in by_route.items():
+            code = str(route_code_fn(rid)) if callable(route_code_fn) else str(rid)
+            out[rid] = {
+                "route_id": rid,
+                "route_code": code,
+                "active_vehicles": len(rec["dev"]),
+                "newest_device_age_sec": _agg(rec["dev"]),
+                "newest_crawl_age_sec": _agg(rec["crawl"]),
+                "window_3m_span_sec": _agg(rec["w3"]),
+                "window_5m_span_sec": _agg(rec["w5"]),
+                "ready_3m": rec["r3"],
+                "warmup_3m": rec["wm3"],
+                "fallback_3m": rec["fb3"],
+                "ready_5m": rec["r5"],
+                "warmup_5m": rec["wm5"],
+                "fallback_5m": rec["fb5"],
+            }
+        return out
+
     def features(self, route_id, direction, vehicle, target_order, now):
         with self._lock:
             return self._features_locked(route_id, direction, vehicle, target_order, now)
