@@ -437,3 +437,48 @@ def test_route_fetcher_retries_once_on_timeout_not_http_error(monkeypatch):
     monkeypatch.setattr(catalog_refresher.urllib.request, "urlopen", fake_urlopen_429)
     items, status, err = catalog_refresher.fetch_route_buses_live_detail(2, 0)
     assert attempts["n"] == 1 and status == 429 and err is not None
+
+
+def test_hf_commit_retries_timeout_and_skips_auth_error(monkeypatch):
+    import io
+    import urllib.error
+
+    class _OkResp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def getcode(self):
+            return 200
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(hf_lake_sync.time, "sleep", lambda s: sleeps.append(s))
+
+    # 1. Transient TimeoutError -> retries and succeeds on attempt 2
+    calls = {"n": 0}
+
+    def fake_timeout_then_ok(req, context=None, timeout=90):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise TimeoutError("The read operation timed out")
+        return _OkResp(b"{}")
+
+    monkeypatch.setattr(hf_lake_sync.urllib.request, "urlopen", fake_timeout_then_ok)
+    ok, detail = hf_lake_sync._post_hf_commit([], "test", "tok", "user/ds", timeout=90, max_attempts=3, backoff_base=3.0)
+    assert ok is True and detail == "HTTP 200"
+    assert calls["n"] == 2 and sleeps == [3.0]
+
+    # 2. Permanent HTTP 401 -> must NOT retry
+    calls["n"] = 0
+    sleeps.clear()
+
+    def fake_401(req, context=None, timeout=90):
+        calls["n"] += 1
+        raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, io.BytesIO(b""))
+
+    monkeypatch.setattr(hf_lake_sync.urllib.request, "urlopen", fake_401)
+    ok, detail = hf_lake_sync._post_hf_commit([], "test", "tok", "user/ds", timeout=90, max_attempts=3, backoff_base=3.0)
+    assert ok is False and "401" in detail
+    assert calls["n"] == 1 and sleeps == []

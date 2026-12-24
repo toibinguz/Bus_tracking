@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from typing import Any
@@ -25,12 +26,17 @@ _SSL_CONTEXT = build_ssl_context(prefer_certifi=False)
 LATEST_INCIDENTS_HF_PATH = "raw_data/latest_incidents.json"
 
 
+_RETRYABLE_HTTP_CODES = {408, 412, 429, 500, 502, 503, 504}
+
+
 def _post_hf_commit(
     operations: list[dict[str, Any]],
     summary_msg: str,
     token: str,
     dataset_id: str,
-    timeout: int = 30,
+    timeout: int = 90,
+    max_attempts: int = 3,
+    backoff_base: float = 3.0,
 ) -> tuple[bool, str]:
     commit_url = f"https://huggingface.co/api/datasets/{dataset_id}/commit/main"
     ndjson_lines = [
@@ -38,25 +44,49 @@ def _post_hf_commit(
     ]
     for op in operations:
         ndjson_lines.append(json.dumps(op).encode("utf-8"))
-    req = urllib.request.Request(
-        commit_url,
-        data=b"\n".join(ndjson_lines) + b"\n",
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/x-ndjson",
-        },
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, context=_SSL_CONTEXT, timeout=timeout) as resp:
-            code = resp.getcode()
-            if code == 200:
-                return True, f"HTTP {code}"
-            return False, f"HTTP {code}"
-    except urllib.error.HTTPError as exc:
-        return False, f"HTTPError {exc.code}: {exc.reason}"
-    except Exception as exc:
-        return False, f"{type(exc).__name__}: {exc}"
+    payload = b"\n".join(ndjson_lines) + b"\n"
+
+    attempts = max(1, int(max_attempts))
+    last_detail = "unknown_error"
+    for attempt in range(1, attempts + 1):
+        req = urllib.request.Request(
+            commit_url,
+            data=payload,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/x-ndjson",
+            },
+            method="POST",
+        )
+        retryable = False
+        try:
+            with urllib.request.urlopen(req, context=_SSL_CONTEXT, timeout=timeout) as resp:
+                code = resp.getcode()
+                if code == 200:
+                    return True, f"HTTP {code}"
+                last_detail = f"HTTP {code}"
+                retryable = code in _RETRYABLE_HTTP_CODES
+        except urllib.error.HTTPError as exc:
+            last_detail = f"HTTPError {exc.code}: {exc.reason}"
+            retryable = exc.code in _RETRYABLE_HTTP_CODES
+        except (TimeoutError, urllib.error.URLError, OSError) as exc:
+            last_detail = f"{type(exc).__name__}: {exc}"
+            retryable = True
+        except Exception as exc:
+            last_detail = f"{type(exc).__name__}: {exc}"
+            retryable = False
+
+        if not retryable or attempt >= attempts:
+            return False, last_detail
+
+        delay = backoff_base * (2 ** (attempt - 1))
+        print(
+            f"[WARN] HF commit attempt {attempt}/{attempts} failed ({last_detail}); retrying in {delay:.1f}s...",
+            flush=True,
+        )
+        time.sleep(delay)
+
+    return False, last_detail
 
 
 def _build_quota_ledger_bytes(quota_state: dict[str, int] | None) -> bytes | None:
@@ -140,7 +170,8 @@ def push_latest_incidents_to_hf(
         f"sync(incidents): live snapshot ({len(items)} items)",
         token,
         dataset_id,
-        timeout=15,
+        timeout=30,
+        max_attempts=2,
     )
     if not ok:
         print(f"[WARN] Failed to push {LATEST_INCIDENTS_HF_PATH} to HF: {detail}", flush=True)
@@ -376,7 +407,7 @@ def sync_hf_metadata(
         except Exception:
             pass
     summary_msg = f"sync(metadata): TomTom incidents {i_today}/{MAX_TOMTOM_INCIDENT_DAILY} (month {i_month}/{MAX_TOMTOM_INCIDENT_MONTHLY})"
-    ok, detail = _post_hf_commit(operations, summary_msg, token, dataset_id, timeout=30)
+    ok, detail = _post_hf_commit(operations, summary_msg, token, dataset_id, timeout=90, max_attempts=3)
     if ok:
         print(f"[OK] Synced metadata to Hugging Face ({dataset_id}).", flush=True)
     else:
@@ -467,7 +498,7 @@ def upload_batches_to_hf_status(
         f"Relay Batch ({date_tag} {time_tag}): {len(data_ops)} data files "
         f"| Inc: {i_today}/{MAX_TOMTOM_INCIDENT_DAILY}"
     )
-    ok, detail = _post_hf_commit(operations, summary_str, token, dataset_id, timeout=30)
+    ok, detail = _post_hf_commit(operations, summary_str, token, dataset_id, timeout=90, max_attempts=3)
     if ok:
         print(f"[OK] Uploaded {len(operations)} files to HF Dataset: {dataset_id}", flush=True)
     else:
