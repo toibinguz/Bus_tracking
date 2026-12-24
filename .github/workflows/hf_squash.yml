@@ -1,0 +1,36 @@
+name: HF Dataset Weekly History Squash
+
+on:
+  workflow_dispatch:
+  # Bỏ chú thích 2 dòng dưới khi muốn bật tự động chạy lúc 03:00 sáng Chủ nhật (giờ VN = 20:00 UTC Thứ Bảy)
+  schedule:
+    - cron: '0 20 * * 6'
+
+concurrency:
+  group: hust-bus-crawler-relay
+  cancel-in-progress: false
+
+jobs:
+  squash_hf_history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Super-Squash Hugging Face Dataset History
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_DATASET_ID: ${{ secrets.HF_DATASET_ID }}
+        run: |
+          set -euo pipefail
+          DATASET_ID="${HF_DATASET_ID:-Toibinguz/hust-bus-data}"
+          echo "Squashing git history for dataset: ${DATASET_ID} (branch=main)..."
+          curl --fail --silent --show-error \
+            --connect-timeout 15 \
+            --max-time 120 \
+            -X POST \
+            -H "Authorization: Bearer ${HF_TOKEN}" \
+            -H "Content-Type: application/json" \
+            "https://huggingface.co/api/datasets/${DATASET_ID}/super-squash/main" \
+            -d '{"message":"chore(lake): scheduled weekly super-squash git history"}'
+          echo ""
+          echo "[OK] Completed super-squash for ${DATASET_ID}."
